@@ -65,6 +65,12 @@ public final class GateChainInterceptor implements HandlerInterceptor {
                 localRoleTokenResolver);
     }
 
+    /** See {@link RouteActionGate#withReadOnlyApiPort}. */
+    public GateChainInterceptor withReadOnlyApiPort(int port) {
+        gate.withReadOnlyApiPort(port);
+        return this;
+    }
+
     /**
      * The decision itself lives in {@link RouteActionGate}, shared with {@link NexusRouteActionAuthorizationManager}; this
      * interceptor is the rollback path ({@code ui2.security.spring-authz-manager.enabled=false}).

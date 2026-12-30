@@ -198,19 +198,12 @@ public final class GateChain {
             return new GateOutcome.Refused("PWD", 403, body);
         }
 
-        // E2: action identity.
-        Optional<ActionDescriptor> maybeAction = actionRegistry.find(request.actionId());
-        if (maybeAction.isEmpty()) {
-            return refuse("E2", 404, "ACTION_UNKNOWN", "action_id not present in the registry");
+        // E2 and E3.
+        Optional<GateOutcome.Refused> inadmissible = refuseInadmissible(request.actionId());
+        if (inadmissible.isPresent()) {
+            return inadmissible.get();
         }
-        ActionDescriptor action = maybeAction.get();
-
-        // E3: taxonomy admissibility -- class 1 refused unconditionally,
-        // every role, and this decision is final: E4 never runs for this
-        // request (test 12, H5c).
-        if (!action.consoleSubmittable()) {
-            return refuseAction("E3", 403, "ACTION_REFUSED", action.actionId(), "recovery_write_not_console_submittable");
-        }
+        ActionDescriptor action = actionRegistry.find(request.actionId()).orElseThrow();
 
         // E4: the four D7 outcomes.
         RbacEvaluator.Decision decision = action.alternativeRoleTokens().isEmpty()
@@ -243,6 +236,28 @@ public final class GateChain {
         // check here without changing this chain's shape.
 
         return new GateOutcome.Proceed(sessionId, actorFingerprint);
+    }
+
+    /**
+     * E2 and E3 for one action. {@link #evaluate} runs it after the session; the read-only API port runs it alone (C3 Amendment
+     * A-2026-12-30), because a request there has a key instead of a session and the closed route list instead of E4.
+     */
+    public Optional<GateOutcome.Refused> refuseInadmissible(String actionId) {
+        // E2: action identity.
+        Optional<ActionDescriptor> maybeAction = actionRegistry.find(actionId);
+        if (maybeAction.isEmpty()) {
+            return Optional.of(refuse("E2", 404, "ACTION_UNKNOWN", "action_id not present in the registry"));
+        }
+        ActionDescriptor action = maybeAction.get();
+
+        // E3: taxonomy admissibility -- class 1 refused unconditionally,
+        // every role, and this decision is final: E4 never runs for this
+        // request (test 12, H5c).
+        if (!action.consoleSubmittable()) {
+            return Optional.of(refuseAction("E3", 403, "ACTION_REFUSED", action.actionId(),
+                    "recovery_write_not_console_submittable"));
+        }
+        return Optional.empty();
     }
 
     private volatile Map<ProductModuleId, java.util.Set<String>> rolesByModule;

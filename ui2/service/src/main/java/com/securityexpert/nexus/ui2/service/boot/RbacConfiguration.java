@@ -112,9 +112,10 @@ public class RbacConfiguration {
     public SecurityWebMvcConfig securityWebMvcConfig(GateChain gateChain,
             LocalIdentityResolver localIdentityResolver, LocalRoleTokenResolver localRoleTokenResolver,
             com.securityexpert.nexus.ui2.service.security.AdminWindowBypass adminWindowBypass,
-            @Value("${ui2.security.spring-authz-manager.enabled:true}") boolean springAuthzManagerEnabled) {
+            @Value("${ui2.security.spring-authz-manager.enabled:true}") boolean springAuthzManagerEnabled,
+            @Value("${ui2.read-api.port:0}") int readOnlyApiPort) {
         return new SecurityWebMvcConfig(gateChain, localIdentityResolver, localRoleTokenResolver, adminWindowBypass,
-                !springAuthzManagerEnabled);
+                !springAuthzManagerEnabled).withReadOnlyApiPort(readOnlyApiPort);
     }
 
     @Bean
@@ -122,9 +123,11 @@ public class RbacConfiguration {
             name = "ui2.security.spring-authz-manager.enabled", havingValue = "true", matchIfMissing = true)
     public com.securityexpert.nexus.ui2.service.security.NexusRouteActionAuthorizationManager nexusRouteActionAuthorizationManager(
             GateChain gateChain, LocalIdentityResolver localIdentityResolver, LocalRoleTokenResolver localRoleTokenResolver,
-            org.springframework.beans.factory.ObjectProvider<org.springframework.web.servlet.HandlerMapping> handlerMappings) {
+            org.springframework.beans.factory.ObjectProvider<org.springframework.web.servlet.HandlerMapping> handlerMappings,
+            @Value("${ui2.read-api.port:0}") int readOnlyApiPort) {
         return new com.securityexpert.nexus.ui2.service.security.NexusRouteActionAuthorizationManager(
-                SecurityWebMvcConfig.routeGate(gateChain, localIdentityResolver, localRoleTokenResolver),
+                SecurityWebMvcConfig.routeGate(gateChain, localIdentityResolver, localRoleTokenResolver)
+                        .withReadOnlyApiPort(readOnlyApiPort),
                 new com.securityexpert.nexus.ui2.service.security.DispatcherHandlerKindResolver(handlerMappings));
     }
 

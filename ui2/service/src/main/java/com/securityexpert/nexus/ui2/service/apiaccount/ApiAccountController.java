@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -33,6 +34,7 @@ public final class ApiAccountController {
     /** A key id is unique by itself, and the route gate matches one wildcard segment only. */
     static final String KEYS = "/api/v2/api-account-keys";
     static final String ACCESS = "/api/v2/api-access";
+    static final String USAGE = "/api/v2/api-account-usage";
 
     /** {@code revision} counts for a change only. */
     public record AccountRequest(@JsonProperty("display_name") String displayName, @JsonProperty("purpose") String purpose,
@@ -62,7 +64,8 @@ public final class ApiAccountController {
     }
 
     public record AccessRequest(@JsonProperty("enabled") Boolean enabled,
-            @JsonProperty("key_validity_days") Integer keyValidityDays, @JsonProperty("reason") String reason) {
+            @JsonProperty("key_validity_days") Integer keyValidityDays,
+            @JsonProperty("usage_retention_days") Integer usageRetentionDays, @JsonProperty("reason") String reason) {
         @Override
         public String toString() {
             return "AccessRequest[redacted]";
@@ -89,6 +92,14 @@ public final class ApiAccountController {
     @GetMapping(ACCOUNTS)
     public ResponseEntity<Map<String, Object>> accounts(HttpServletRequest request) {
         return permitted(request, ActionRegistry.API_ACCOUNT_READ, actor -> service.view());
+    }
+
+    /** The record of every request, by the right that reads the audit log: addresses and search text the callers sent. */
+    @GetMapping(USAGE)
+    public ResponseEntity<Map<String, Object>> usage(@RequestParam(name = "account_id", required = false) String accountId,
+            @RequestParam(name = "before", required = false) String before,
+            @RequestParam(name = "before_id", required = false) Long beforeId, HttpServletRequest request) {
+        return permitted(request, ActionRegistry.AUDIT_LOG_READ, actor -> service.usage(accountId, before, beforeId));
     }
 
     @PostMapping(ACCOUNTS)
@@ -128,7 +139,8 @@ public final class ApiAccountController {
 
     @PutMapping(ACCESS)
     public ResponseEntity<Map<String, Object>> saveAccess(@RequestBody AccessRequest body, HttpServletRequest request) {
-        return write(request, actor -> service.saveAccess(actor, body.enabled(), body.keyValidityDays(), body.reason()));
+        return write(request, actor -> service.saveAccess(actor, body.enabled(), body.keyValidityDays(),
+                body.usageRetentionDays(), body.reason()));
     }
 
     @PostMapping(ACCESS + "/revoke-all")

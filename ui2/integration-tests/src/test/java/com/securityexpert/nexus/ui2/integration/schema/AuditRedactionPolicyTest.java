@@ -118,6 +118,9 @@ class AuditRedactionPolicyTest {
             "api_account.changed_at", "api_account_key.key_id", "api_account_key.account_id", "api_account_key.reason",
             "api_account_key.created_by", "api_account_key.created_at", "api_account_key.expires_at",
             "api_account_key.revoked_at", "api_account_key.revoked_by", "api_account_key.revoke_reason",
+            // V504: how long usage is kept, and which key was used from where: the frozen contract wants the audit log to say it.
+            "api_access_setting.usage_retention_days", "api_account_key_address.key_id",
+            "api_account_key_address.client_address", "api_account_key_address.first_seen_at",
             // artefact_retention_ledger
             "artefact_retention_ledger.artefact_id", "artefact_retention_ledger.event",
             "artefact_retention_ledger.ledger_id", "artefact_retention_ledger.occurred_at",

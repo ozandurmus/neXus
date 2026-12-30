@@ -60,6 +60,19 @@ class CorrelationIdFilterTest {
         }
     }
 
+    /** A key of an API account has 64 allowed characters; it must never become the id every log line carries. */
+    @Test
+    void aKeyOfAnApiAccountIsNoRequestId() throws Exception {
+        for (String prefix : List.of("owk_", "OWK_", "x.owk_")) {
+            String keyShaped = (prefix + "0".repeat(16) + "_" + "A".repeat(43)).substring(0, 64);
+            MockHttpServletRequest request = new MockHttpServletRequest("GET", "/healthz");
+            request.addHeader("X-Request-Id", keyShaped);
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            new CorrelationIdFilter().doFilter(request, response, (req, res) -> assertNotEquals(keyShaped, MDC.get("correlation_id")));
+            assertNotEquals(keyShaped, response.getHeader("X-Request-Id"));
+        }
+    }
+
     @Test
     void rejectsInvalidOrMissingRequestIdGeneratesUuidEchoesHeaderAndClearsAfter() throws Exception {
         CorrelationIdFilter filter = new CorrelationIdFilter();

@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.apiaccount;
 
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -12,6 +13,11 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.securityexpert.nexus.ui2.persistence.identity.ApiAccessRepository;
+import com.securityexpert.nexus.ui2.persistence.identity.ApiAccessRepository.StoredUsage;
+import com.securityexpert.nexus.ui2.persistence.identity.ApiAccessRepository.UsageQuery;
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository;
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository.Account;
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository.Key;
@@ -20,8 +26,8 @@ import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository.Ou
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository.Settings;
 
 /**
- * Administration of the read-only API accounts (READ_ONLY_API_ACCOUNT_CONTRACT_2026_12_30.md, lane 1). A key is in exactly one
- * answer, the one that made it. No key opens anything yet: there is no API port.
+ * Administration of the read-only API accounts (READ_ONLY_API_ACCOUNT_CONTRACT_2026_12_30.md) and the reader of their usage
+ * record. A key is in exactly one answer, the one that made it. What a key opens is decided by {@link ReadOnlyApiFilter}.
  */
 public final class ApiAccountService {
 
@@ -30,6 +36,9 @@ public final class ApiAccountService {
     static final int MAX_TEXT = 500;
     static final int MAX_NETWORKS = 1000;
     static final int MAX_VALIDITY_DAYS = 3650;
+    static final int MIN_RETENTION_DAYS = 30;
+    static final int MAX_RETENTION_DAYS = 730;
+    static final int USAGE_PAGE = 200;
 
     static final int DEFAULT_REQUESTS = 600;
     static final int DEFAULT_DEVICE_LISTS = 30;
@@ -64,12 +73,16 @@ public final class ApiAccountService {
         }
     }
 
+    private static final ObjectMapper JSON = new ObjectMapper();
+
     private final ApiAccountRepository repository;
+    private final ApiAccessRepository usage;
     private final Function<String, String> personName;
 
     /** {@code personName}: the sign-in name behind an actor fingerprint, or the fingerprint itself. */
-    public ApiAccountService(ApiAccountRepository repository, Function<String, String> personName) {
+    public ApiAccountService(ApiAccountRepository repository, ApiAccessRepository usage, Function<String, String> personName) {
         this.repository = repository;
+        this.usage = usage;
         this.personName = personName;
     }
 
@@ -80,12 +93,64 @@ public final class ApiAccountService {
         Map<String, Object> product = new LinkedHashMap<>();
         product.put("enabled", access.enabled());
         product.put("key_validity_days", access.keyValidityDays());
+        product.put("usage_retention_days", access.usageRetentionDays());
+        product.put("usage_table_bytes", usage.usageTableBytes());
         product.put("reason", access.reason());
         product.put("changed_by", person.apply(access.changedBy()));
         product.put("changed_at", text(access.changedAt()));
+        Map<String, Instant> lastUses = new HashMap<>();
+        usage.lastUses().forEach(use -> lastUses.put(use.keyId(), use.at()));
+        Map<String, Long> limitHits = new HashMap<>();
+        usage.limitHitsOfTheLastDay().forEach(hits -> limitHits.put(hits.accountId(), hits.requests()));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("access", product);
-        body.put("accounts", repository.accounts().stream().map(account -> account(account, person)).toList());
+        body.put("accounts", repository.accounts().stream().map(account -> account(account, person, lastUses, limitHits)).toList());
+        return body;
+    }
+
+    /**
+     * One page of the usage record, newest first. {@code accountId} null: every account and every refusal without one.
+     * {@code before} and {@code beforeId}: the last row of the page before.
+     */
+    public Map<String, Object> usage(String accountId, String before, Long beforeId) {
+        Instant end = null;
+        if (before != null && !before.isBlank()) {
+            try {
+                end = Instant.parse(before);
+            } catch (DateTimeParseException noTime) {
+                throw new Refusal(400, "BEFORE_INVALID", "Send the time of the last row you have.");
+            }
+        }
+        String account = accountId == null || accountId.isBlank() ? null : accountId;
+        List<StoredUsage> rows = usage.usage(new UsageQuery(account, end, beforeId, USAGE_PAGE + 1));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("rows", rows.stream().limit(USAGE_PAGE).map(ApiAccountService::usageRow).toList());
+        body.put("more", rows.size() > USAGE_PAGE);
+        return body;
+    }
+
+    private static Map<String, Object> usageRow(StoredUsage stored) {
+        var row = stored.usage();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("usage_id", stored.usageId());
+        body.put("occurred_at", text(row.occurredAt()));
+        body.put("duration_ms", row.durationMillis());
+        body.put("account_id", row.accountId());
+        body.put("key_id", row.keyId());
+        body.put("client_address", row.clientAddress());
+        body.put("method", row.method());
+        body.put("route", row.route());
+        body.put("route_ids", row.routeIds());
+        try {
+            body.put("parameters", JSON.readValue(row.parametersJson(), Map.class));
+        } catch (JsonProcessingException impossible) {
+            throw new IllegalStateException("a usage row holds no JSON object");
+        }
+        body.put("result", row.result());
+        body.put("status", row.status());
+        body.put("rows", row.rows());
+        body.put("bytes", row.bytes());
+        body.put("requests", row.requests());
         return body;
     }
 
@@ -129,10 +194,18 @@ public final class ApiAccountService {
         return view();
     }
 
-    /** The product switch and the validity of keys made from now on; existing keys keep their end. */
-    public Map<String, Object> saveAccess(String actor, Boolean enabled, Integer keyValidityDays, String reason) {
+    /**
+     * The product switch, the validity of keys made from now on (existing keys keep their end) and how long usage rows are kept
+     * ({@code usageRetentionDays} null: as it is).
+     */
+    public Map<String, Object> saveAccess(String actor, Boolean enabled, Integer keyValidityDays, Integer usageRetentionDays,
+            String reason) {
+        if (usageRetentionDays != null && (usageRetentionDays < MIN_RETENTION_DAYS || usageRetentionDays > MAX_RETENTION_DAYS)) {
+            throw new Refusal(400, "USAGE_RETENTION_INVALID", "Enter how many days API usage is kept: " + MIN_RETENTION_DAYS
+                    + " to " + MAX_RETENTION_DAYS + ".");
+        }
         repository.saveAccess(actor, onOrOff(enabled), number(keyValidityDays, null, MAX_VALIDITY_DAYS, "KEY_VALIDITY_INVALID",
-                "how many days a new key is valid"), reason(reason));
+                "how many days a new key is valid"), usageRetentionDays, reason(reason));
         return view();
     }
 
@@ -152,7 +225,8 @@ public final class ApiAccountService {
         return body;
     }
 
-    private static Map<String, Object> account(Account account, Function<String, String> person) {
+    private static Map<String, Object> account(Account account, Function<String, String> person, Map<String, Instant> lastUses,
+            Map<String, Long> limitHits) {
         Settings s = account.settings();
         Map<String, Object> limits = new LinkedHashMap<>();
         limits.put("requests_per_minute", s.requestsPerMinute());
@@ -174,11 +248,14 @@ public final class ApiAccountService {
         body.put("changed_by", person.apply(account.changedBy()));
         body.put("changed_at", text(account.changedAt()));
         body.put("warnings", warnings(s));
-        body.put("keys", account.keys().stream().map(key -> key(key, person)).toList());
+        body.put("last_used_at", text(account.keys().stream().map(key -> lastUses.get(key.keyId())).filter(Objects::nonNull)
+                .max(Instant::compareTo).orElse(null)));
+        body.put("limit_refusals_last_day", limitHits.getOrDefault(account.accountId(), 0L));
+        body.put("keys", account.keys().stream().map(key -> key(key, person, lastUses)).toList());
         return body;
     }
 
-    private static Map<String, Object> key(Key key, Function<String, String> person) {
+    private static Map<String, Object> key(Key key, Function<String, String> person, Map<String, Instant> lastUses) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("key_id", key.keyId());
         body.put("state", key.state().name());
@@ -186,6 +263,7 @@ public final class ApiAccountService {
         body.put("created_by", person.apply(key.createdBy()));
         body.put("created_at", text(key.createdAt()));
         body.put("expires_at", text(key.expiresAt()));
+        body.put("last_used_at", text(lastUses.get(key.keyId())));
         body.put("revoked_by", person.apply(key.revokedBy()));
         body.put("revoked_at", text(key.revokedAt()));
         body.put("revoke_reason", key.revokeReason());

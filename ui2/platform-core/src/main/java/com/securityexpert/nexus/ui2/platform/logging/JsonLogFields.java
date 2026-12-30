@@ -22,6 +22,9 @@ public final class JsonLogFields {
     public static final String REQUEST_ID_HEADER = "X-Request-Id";
     public static final Pattern REQUEST_ID_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{8,64}$");
 
+    /** A key of an API account has the length and characters of a request id; one sent by mistake must not reach a log line. */
+    private static final Pattern API_KEY = Pattern.compile("(?i)owk_");
+
     public static final String CORRELATION_ID = "correlation_id";
     public static final String JOB_ID = "job_id";
     public static final String JOB_KIND = "job_kind";
@@ -64,7 +67,7 @@ public final class JsonLogFields {
 
     /** True when {@code candidate} is a well-formed inbound {@code X-Request-Id} header value. */
     public static boolean isValidRequestId(String candidate) {
-        return candidate != null && REQUEST_ID_PATTERN.matcher(candidate).matches();
+        return candidate != null && REQUEST_ID_PATTERN.matcher(candidate).matches() && !API_KEY.matcher(candidate).find();
     }
 
     /** Returns {@code candidate} when it matches {@link #REQUEST_ID_PATTERN}; otherwise generates a fresh UUID. */

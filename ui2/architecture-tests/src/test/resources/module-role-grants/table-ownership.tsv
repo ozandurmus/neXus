@@ -166,3 +166,5 @@ protected_site_settings	platform-shared	OWNED	service	V486; written by the rule 
 api_access_setting	platform-shared	OWNED	service	V502; granted through the module grant function; the product switch and the validity of new keys
 api_account	platform-shared	OWNED	service	V502; granted through the module grant function; the read-only API accounts
 api_account_key	platform-shared	OWNED	service	V502; granted through the module grant function; their keys, digest only; the service updates the revocation columns only
+api_account_key_address	platform-shared	OWNED	service	V504; granted through the module grant function; the first use of a key from an address
+api_account_usage	platform-shared	OWNED	service	V504; granted through the module grant function; one row per request on the read-only API port; no update and no delete

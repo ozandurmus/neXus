@@ -34,6 +34,12 @@ record AllowedNetwork(String address, int length, boolean ipv6) {
         }
     }
 
+    boolean contains(AllowedNetwork single) {
+        if (single.ipv6 != ipv6 || single.length < length) return false;
+        AllowedNetwork cut = read(single.address + "/" + length);
+        return cut != null && cut.address.equals(address);
+    }
+
     boolean wide() {
         return length < (ipv6 ? WIDE_IPV6 : WIDE_IPV4);
     }

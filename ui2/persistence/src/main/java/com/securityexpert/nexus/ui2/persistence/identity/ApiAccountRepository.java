@@ -17,8 +17,8 @@ public interface ApiAccountRepository {
 
     enum Outcome { DONE, NOT_FOUND, CHANGED_MEANWHILE, TWO_LIVE_KEYS }
 
-    /** The product switch and the validity of new keys. */
-    record Access(boolean enabled, int keyValidityDays, String reason, String changedBy, Instant changedAt) {
+    /** The product switch, the validity of new keys and how long usage rows are kept. */
+    record Access(boolean enabled, int keyValidityDays, int usageRetentionDays, String reason, String changedBy, Instant changedAt) {
     }
 
     /** What a person sets on an account. {@code allowedAddresses}: networks as {@code address/length}; empty means no access. */
@@ -76,7 +76,8 @@ public interface ApiAccountRepository {
     /** Revokes every key of the account and switches it off. */
     Outcome revokeAccount(String actor, String accountId, String reason);
 
-    void saveAccess(String actor, boolean enabled, int keyValidityDays, String reason);
+    /** {@code usageRetentionDays} null keeps the stored number. */
+    void saveAccess(String actor, boolean enabled, int keyValidityDays, Integer usageRetentionDays, String reason);
 
     /** Revokes every key of every account and turns the product switch off; returns how many keys were revoked. */
     int revokeAll(String actor, String reason);
