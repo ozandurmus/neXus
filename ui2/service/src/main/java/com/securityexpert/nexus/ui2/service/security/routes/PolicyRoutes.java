@@ -92,6 +92,11 @@ public final class PolicyRoutes {
             Map.entry("POST /api/v2/policy/policies/*/splunk-log", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("POST /api/v2/policy/policies/*/splunk-log/cancel", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("GET /api/v2/policy/policies/*/splunk-log.csv", ActionRegistry.POLICY_OFFLINE_WRITE),
+            // The traffic of one rule since its last install (RULE_ACTIVITY_CHECKER_2026_12_30): asked like the above.
+            Map.entry("GET /api/v2/policy/policies/*/rule-activity", ActionRegistry.POLICY_OFFLINE_WRITE),
+            Map.entry("POST /api/v2/policy/policies/*/rule-activity", ActionRegistry.POLICY_OFFLINE_WRITE),
+            Map.entry("POST /api/v2/policy/policies/*/rule-activity/cancel", ActionRegistry.POLICY_OFFLINE_WRITE),
+            Map.entry("GET /api/v2/policy/policies/*/rule-activity.csv", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("POST /api/v2/policy/offline-analyses", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("GET /api/v2/policy/offline-analyses", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/offline-analyses", ActionRegistry.POLICY_READ),

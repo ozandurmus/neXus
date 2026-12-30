@@ -1,0 +1,49 @@
+# Rule activity checker: the accesses that passed on one rule since its last install
+
+## Status
+
+DRAFT - 2026-12-30. Not implementation authority beyond the lane that built it; the record
+`PO_DECISION_RECORD_2026_12_27_SPLUNK_RULE_LOG_QUERY.md` stays binding.
+
+## What the search asks
+
+One fixed, read-only search per press of the button on a rule (Rule activity screen). The same settings, token, pinned
+certificates, search guard and run places as "Ask Splunk for this rule". Rows are not stored, nothing is scheduled, the
+replay viewer may not ask, and who may ask is who may upload a log for the policy.
+
+Check Point, by the stored UID (Palo Alto: its fixed index, `rule="<name>"` and `transport` instead of `proto`):
+
+    search index=<index> sourcetype=<source type> rule_uid="<uid>" action=allowed
+    | fillnull value="-" dest_port proto
+    | stats count min(_time) as first max(_time) as last by src dest dest_port proto
+    | table src dest dest_port proto count first last
+
+`-` stands for a port or protocol the log does not have (ICMP) so that `stats` keeps the event; the service turns it back
+into an empty value.
+
+## How it differs from the 2026-12-27 record
+
+| | 2026-12-27 | Here |
+| --- | --- | --- |
+| Period | 31, 62 or 93 days, ending at the collection day | From the package's last install until the press |
+| Unknown install time | not used | The person enters the start |
+| Protocols | tcp and udp | All |
+| Rows | per day | One per source, destination, port and protocol, with count, first and last |
+| Answer | a file, dropped once fetched | A view of the 1,000 rows with the highest count and a CSV of all, held ten minutes |
+
+"Click on a rule" means the press of the button that sends the question.
+
+## Limits
+
+- At most 93 days; a longer time since the install is cut to the last 93 days and the answer says so.
+- Parts of at most 31 days, one after another; all are whole or there is no answer.
+- At most 500,000 merged rows and 100 MB of CSV. All held answers together at most 200 MB; the oldest goes first.
+- One question per person: a new one here replaces their own earlier one from this screen. An "Ask Splunk for this rule"
+  question that still runs is not replaced. Two questions run in all.
+- No traffic found does not prove a rule is unused: logging can be off and logs can arrive late.
+- A Palo Alto rule is asked by its name; a rule of the same name on another firewall is in the answer too.
+
+## Open
+
+The install time of a virtual system is not read. It needs the device read GI-1, which is not approved. Until then the
+person enters the start where no install time is known.
