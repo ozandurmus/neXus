@@ -1124,3 +1124,29 @@ weakens no gate. The LDAP mechanism of §2 and §4.4 is unchanged, including the
 trust-store gap reported in
 `docs/design/LDAP_TLS_TRUST_STORE_PIN_GAP_2026_09_12.md`, which now blocks one
 of two Phase 1 mechanisms rather than the only one.
+
+---
+
+## Amendment A-2026-12-30 — a second path through the gate, for the read-only API port only
+
+**FROZEN — PRODUCT OWNER APPROVED, 2026-12-30**, together with
+`docs/design/READ_ONLY_API_ACCOUNT_CONTRACT_2026_12_30.md` (FROZEN), which owns
+every detail named here. It amends §6.1. It applies to requests that arrive on
+the API port of that contract and to no other request.
+
+| Gate | On the API port |
+|---|---|
+| `E1` | Instead of a session: a valid key, an account that is switched on, and a source address on the account's list. No session row, cookie, CSRF token or single-session rule (§3) is involved, and a session cookie presented there is refused. Failure: `401 API_KEY_REFUSED`. |
+| `E2`, `E3` | Unchanged checks against the same action registry, run by a `GateChain` method that takes no session. |
+| `E4` | Instead of the role evaluation of §5.1: the closed list of read routes of that contract, methods `GET` and `HEAD` only. An API account has no role binding. Failure: `403 API_ROUTE_NOT_ALLOWED`. |
+| `E5`, `E6` | Unchanged. |
+
+The record of a request on this path is one row in `api_account_usage`, not in
+`authz_decisions` (§5.3), whose `session_id` it cannot supply. Without that row
+no data leaves.
+
+`AG-J2` is extended, not relaxed: it also asserts that every route reachable on
+the API port passes this path, and that a key is never read on any other port.
+Sessions, roles, `authz_decisions` and the chain of §6.1 for people and for the
+machine session are unchanged, and no other route or port may use this path
+without a further amendment.
