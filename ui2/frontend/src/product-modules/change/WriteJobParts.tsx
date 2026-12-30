@@ -74,6 +74,31 @@ function RehearsalFacts({ facts }: { readonly facts: NonNullable<RuleJobWrite["r
   </>;
 }
 
+/** Panorama: what the manager's validation job answered, so a person can read why the job stopped. */
+export function ValidationLines({ order }: { readonly order: RuleJobWrite }) {
+  const lines = order.validationLines ?? [];
+  if (!lines.length) return null;
+  const warnings = lines.filter((line) => line.kind === "WARNING").length;
+  return (
+    <Card sx={cardSx} data-testid="validation-lines">
+      <Typography component="h3" sx={{ ...TYPE.section }}>Validation job lines ({plural(warnings, "warning line")}, {plural(lines.length - warnings, "detail line")})</Typography>
+      <Box sx={{ overflow: "auto", maxHeight: 440 }}>
+        <Table size="small" stickyHeader aria-label="Validation job lines">
+          <Heads names={["Kind", "The manager's words", "What of this job it names"]} />
+          <TableBody>
+            {lines.map((line, n) => (
+              <TableRow key={n}>
+                {[line.kind === "WARNING" ? "Warning" : "Detail", line.text, line.about ?? "—"]
+                  .map((value, at) => <TableCell key={at} sx={cellSx}>{value}</TableCell>)}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Box>
+    </Card>
+  );
+}
+
 /** The order as it is stored: the new rules with their place and cells, the new objects and the label. */
 export function WriteOrder({ order, paloAlto }: { readonly order: RuleJobWrite; readonly paloAlto?: boolean }) {
   const there = order.rules.filter((rule) => rule.state === "SKIPPED").length;

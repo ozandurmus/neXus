@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
@@ -64,7 +65,7 @@ final class RuleChangeJobView {
      * rules in the plan's order, so each takes its state from the item at the same place of its kind.
      */
     RuleChangeJobApi.WriteView write(RuleChangeJobRepository.Write order, EditPlan plan, List<String> openFacts,
-            List<RuleChangeJobApi.RehearsalFact> rehearsalFacts) {
+            List<RuleChangeJobApi.RehearsalFact> rehearsalFacts, List<String> liveNotes) {
         var header = order.header();
         var objectItems = order.items().stream().filter(i -> "OBJECT".equals(i.kind())).toList();
         var ruleItems = order.items().stream().filter(i -> "RULE".equals(i.kind())).toList();
@@ -101,7 +102,7 @@ final class RuleChangeJobView {
                         : ruleName(header.anchorName()),
                 header.changeCount(), rules, objects, label, plan.warnings().stream()
                         .map(w -> new RuleChangeJobApi.WriteWarning(w.code(), withheld(w.text()))).toList(),
-                rehearsalFacts);
+                rehearsalFacts, validationLines(liveNotes));
     }
 
     /**
@@ -132,6 +133,25 @@ final class RuleChangeJobView {
                 anchor == null ? null : anchor.number(),
                 header.anchorName() == null || header.anchorName().isBlank() ? null : ruleName(header.anchorName()),
                 rules, comment, objects);
+    }
+
+    /** The validation job's lines as the run noted them in the job's live lines. */
+    private List<RuleChangeJobApi.ValidationLine> validationLines(List<String> notes) {
+        List<RuleChangeJobApi.ValidationLine> lines = new ArrayList<>();
+        String about = null;
+        for (String note : notes) {
+            if (note.startsWith(RuleChangeLiveLines.VALIDATION_DETAIL)) {
+                lines.add(new RuleChangeJobApi.ValidationLine("DETAIL", null,
+                        withheld(note.substring(RuleChangeLiveLines.VALIDATION_DETAIL.length()))));
+            } else if (note.startsWith(RuleChangeLiveLines.VALIDATION_WARNING_ABOUT)) {
+                about = note.substring(note.indexOf(": ") + 2);
+            } else if (about != null && note.startsWith(RuleChangeLiveLines.MANAGER_WARNING)) {
+                lines.add(new RuleChangeJobApi.ValidationLine("WARNING", about,
+                        withheld(note.substring(RuleChangeLiveLines.MANAGER_WARNING.length()))));
+                about = null;
+            }
+        }
+        return lines;
     }
 
     private String withheld(String text) {

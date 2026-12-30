@@ -188,7 +188,16 @@ public final class RuleChangeJobApi {
      */
     public record WriteView(boolean rehearsal, boolean realRunAllowed, List<String> realRunBlockedBy, String requestNumber, String layer,
             Integer anchorNumber, String anchorName, int changes, List<WriteRule> rules, List<WriteObject> objects,
-            WriteLabel label, List<WriteWarning> warnings, List<RehearsalFact> rehearsalFacts) {
+            WriteLabel label, List<WriteWarning> warnings, List<RehearsalFact> rehearsalFacts,
+            List<ValidationLine> validationLines) {
+    }
+
+    /**
+     * One line the manager's validation job answered. {@code kind}: DETAIL or WARNING. {@code about}: of a warning, what
+     * of this job it names, in words without a name; else null. {@code text}: the manager's words, secrets removed;
+     * withheld for the masked persona.
+     */
+    public record ValidationLine(String kind, String about, String text) {
     }
 
     /** One thing a Palo Alto rehearsal has to show: the request lines it proves, in words, and whether it is proven. */

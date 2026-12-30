@@ -139,6 +139,8 @@ public final class PanRunDriver implements VendorDriver {
         private boolean lockSet;
         /** The list showed the lock of the batch under way, so a later list can prove that it is gone. */
         private boolean lockRecognised;
+        /** A read of the lock list after the removal showed our lock gone. */
+        private boolean lockRemovalRead;
 
         private Run(RunFrame frame) {
             this.frame = frame;
@@ -158,6 +160,10 @@ public final class PanRunDriver implements VendorDriver {
         }
 
         /** Whether the lock of the batch under way was accepted or listed. */
+        boolean lockRemovalRead() {
+            return lockRemovalRead;
+        }
+
         boolean lockSet() {
             return lockSet;
         }
@@ -166,6 +172,7 @@ public final class PanRunDriver implements VendorDriver {
         void newBatch() {
             lockSet = false;
             lockRecognised = false;
+            lockRemovalRead = false;
         }
 
         /** The next sign-in is a new one, as the proof after a commit needs. */
@@ -354,6 +361,7 @@ public final class PanRunDriver implements VendorDriver {
                 return false;
             }
             if (reply instanceof Reply.Accepted<Void>) {
+                lockRemovalRead = true;
                 frame.note("released: " + answered + " and the list does not show the lock"
                         + (listed ? "" : " (it was not listed before the removal either)"));
                 return true;
@@ -361,9 +369,11 @@ public final class PanRunDriver implements VendorDriver {
             if (reply instanceof Reply.Refused<Void>) {
                 frame.note("was not there: the list does not show this job's lock and " + answered
                         + "; if commits are still refused there, look at the manager");
+                lockRemovalRead = listed;
                 return listed;
             }
             if (listed) {
+                lockRemovalRead = true;
                 frame.settled();
                 frame.note("released: " + answered + ", and the list showed the lock before and does not show it now");
                 return true;
@@ -1241,6 +1251,7 @@ public final class PanRunDriver implements VendorDriver {
                 return Optional.of(false);
             }
             lockSet = false;
+            lockRemovalRead = listed.equals(Optional.of(false));
             frame.lockHeld(false);
             frame.settled();
             return Optional.of(true);

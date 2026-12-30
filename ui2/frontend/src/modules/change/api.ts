@@ -165,6 +165,8 @@ export interface RuleJobWrite {
   readonly warnings: readonly { readonly code: string; readonly text: string }[];
   /** Panorama only: what the rehearsal of this order has to show, each line proven or open. */
   readonly rehearsalFacts?: readonly { readonly lines: string; readonly words: string; readonly proven: boolean }[];
+  /** Panorama only: what the manager's validation job answered; `text` is withheld in the masked view. */
+  readonly validationLines?: readonly { readonly kind: "DETAIL" | "WARNING"; readonly about: string | null; readonly text: string }[];
 }
 
 const JOBS = "/api/v2/change/rule-jobs";
