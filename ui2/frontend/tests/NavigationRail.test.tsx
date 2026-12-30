@@ -157,6 +157,7 @@ describe("the 232 px modular sidebar (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md §3
     ["changes", "?screen=changes", "Changes and install"],
     ["operations", "?screen=operations&tab=policy-install", "Changes and install"],
     ["rule_usage", "?screen=rule_usage", "Rule object usage"],
+    ["rule_activity", "?screen=rule_activity", "Rule activity"],
     ["zone_matrix", "?screen=zone_matrix", "Zone matrix"],
     ["cutover", "?screen=cutover", "Cutover impact"],
     ["backups", "?screen=backups", "Backup fleet"],

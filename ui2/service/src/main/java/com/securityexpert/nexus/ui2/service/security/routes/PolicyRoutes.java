@@ -92,6 +92,11 @@ public final class PolicyRoutes {
             Map.entry("POST /api/v2/policy/policies/*/splunk-log", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("POST /api/v2/policy/policies/*/splunk-log/cancel", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("GET /api/v2/policy/policies/*/splunk-log.csv", ActionRegistry.POLICY_OFFLINE_WRITE),
+            // The traffic of one rule since its last install (RULE_ACTIVITY_CHECKER_2026_12_30): asked like the above.
+            Map.entry("GET /api/v2/policy/policies/*/rule-activity", ActionRegistry.POLICY_OFFLINE_WRITE),
+            Map.entry("POST /api/v2/policy/policies/*/rule-activity", ActionRegistry.POLICY_OFFLINE_WRITE),
+            Map.entry("POST /api/v2/policy/policies/*/rule-activity/cancel", ActionRegistry.POLICY_OFFLINE_WRITE),
+            Map.entry("GET /api/v2/policy/policies/*/rule-activity.csv", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("POST /api/v2/policy/offline-analyses", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("GET /api/v2/policy/offline-analyses", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/offline-analyses", ActionRegistry.POLICY_READ),
@@ -113,6 +118,8 @@ public final class PolicyRoutes {
             Map.entry("PUT /api/v2/cutover/settings", ActionRegistry.CUTOVER_SETTINGS_WRITE),
             Map.entry("GET /api/v2/policy/hygiene-summary", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/ha-pairs", ActionRegistry.POLICY_READ),
+            // Rule comments searched over every stored policy; the controller refuses aiview.
+            Map.entry("GET /api/v2/policy/rule-activity", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/local-gateways/coverage", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/hygiene", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/hygiene.csv", ActionRegistry.POLICY_READ),

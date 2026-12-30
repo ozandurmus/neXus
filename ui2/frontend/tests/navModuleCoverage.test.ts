@@ -66,6 +66,7 @@ const LEAF_OWNER_REGISTRY: ReadonlyArray<readonly [string, ProductModuleId]> = [
   ["changes", "policy"],
   ["operations-policy-install", "policy"],
   ["rule-usage", "policy"],
+  ["rule-activity", "policy"],
   ["zone-matrix", "policy"],
   ["cutover", "policy"],
   ["backups", "recovery"],
@@ -314,8 +315,8 @@ describe("OVERWATCH_MODULE_STRUCTURE_CONTRACT §2.2 exhaustiveness & uniqueness"
     for (const mod of ACTIVE_BUSINESS_MODULE_IDS) {
       const rail = MODULE_RAILS[mod];
       expect(rail.length, `${mod} rail length`).toBeGreaterThanOrEqual(3);
-      // Operations holds a seventh entry, Rule changes (the Product Owner's request of 2026-12-26).
-      expect(rail.length, `${mod} rail length`).toBeLessThanOrEqual(mod === "operations" ? 7 : 6);
+      // Operations holds a seventh entry, Rule changes (the Product Owner's request of 2026-12-26); Policy a seventh, Rule activity (2026-12-30).
+      expect(rail.length, `${mod} rail length`).toBeLessThanOrEqual(mod === "operations" || mod === "policy" ? 7 : 6);
 
       const manifest = manifestsByModule[mod];
       expect(

@@ -196,6 +196,7 @@
   "/api/v2/policy/policies/synthetic-ref/rules.csv",
   "/api/v2/policy/policies/synthetic-ref/rules.xlsx",
   "/api/v2/policy/proposals/synthetic-ref",
+  "/api/v2/policy/rule-activity",
   "/api/v2/policy/rule-usage-ledger-settings",
   "/api/v2/policy/schedule-settings",
   "/api/v2/policy/sources",
