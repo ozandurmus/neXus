@@ -212,7 +212,11 @@ export interface CleanupStep {
   readonly reportRunId: string | null;
   readonly reportSha256: string | null;
   readonly occurredAt: string | null;
-  readonly summary?: { readonly movePreview?: { readonly packageVerdict: string; readonly moves: number; readonly notProven: number } };
+  readonly summary?: {
+    /** Items of an approved stage per option word. */
+    readonly options?: Record<string, number>;
+    readonly movePreview?: { readonly packageVerdict: string; readonly moves: number; readonly notProven: number };
+  };
 }
 
 export interface CleanupRunDetail extends CleanupRunHeader {

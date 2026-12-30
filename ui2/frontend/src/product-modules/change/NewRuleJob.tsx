@@ -9,7 +9,7 @@ import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 
-import { navigateTo } from "../../app-shell/urlParams";
+import { navigateTo, urlParam } from "../../app-shell/urlParams";
 import { dropRuleJobHandover, peekRuleJobHandover, type RuleJobHandover } from "../../contracts/ruleJobHandover";
 import { createRuleJob, resolveRuleList, type RuleJobAction, type RuleListAnswer } from "../../modules/change/api";
 import { m3 } from "../../theme/m3Theme";
@@ -17,6 +17,8 @@ import { TYPE } from "../../theme/tokens";
 import { M3Button } from "../../ui-kit/M3Widgets";
 import { ScreenHeader, ScreenRoot } from "../../ui-kit/ScreenLayout";
 import { StatePanel } from "../../ui-kit/States";
+import { CleanupStageCard } from "./CleanupStageCard";
+import { CleanupStageRefusal, cleanupStageRules, planHasAction, readCleanupStage, type CleanupAction, type CleanupStageHandover } from "./cleanupHandover";
 import { LargeJobWarning, PolicyChoice, StepBar, cardSx } from "./RuleJobParts";
 import { MAX_LINES, RULE_JOBS_PATH, errorText, plural, ruleJobPath } from "./ruleChangeModel";
 import { readRuleList } from "./ruleListFile";
@@ -56,6 +58,46 @@ export function NewRuleJob({ canPrepare }: { readonly canPrepare: boolean }) {
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const sequence = useRef(0);
+  // A link of a cleanup run names the run and the stage only; the stage is read here.
+  const [link] = useState(() => {
+    const runId = urlParam("run_id"), stage = Number(urlParam("stage"));
+    return runId && Number.isInteger(stage) && stage > 0 ? { runId, stage } : null;
+  });
+  const [cleanup, setCleanup] = useState<{ readonly read: CleanupStageHandover; readonly action: CleanupAction } | null>(null);
+  const [reading, setReading] = useState(link !== null && canPrepare);
+  const [readFailure, setReadFailure] = useState<string | null>(null);
+  /** The policy of the cleanup run: it stays chosen while it holds every found rule, though others may hold them too. */
+  const runPolicy = useRef<string>();
+
+  const fill = (read: CleanupStageHandover, of: CleanupAction) => {
+    runPolicy.current = read.policyId;
+    setCleanup({ read, action: of });
+    setAction(of);
+    setList(cleanupStageRules(read.items, of).uids.join("\n"));
+    setCandidateId(read.policyId);
+    setProposal(read.policyId);
+    setProposalNote(null);
+    setFileNote(null);
+  };
+
+  useEffect(() => {
+    if (!link || !canPrepare) return undefined;
+    let stale = false;
+    setReading(true);
+    readCleanupStage(link.runId, link.stage).then(
+      (read) => {
+        if (stale) return;
+        fill(read, planHasAction(read.items, "DISABLE") ? "DISABLE" : "DELETE");
+        setReading(false);
+      },
+      (error) => {
+        if (stale) return;
+        setReadFailure(error instanceof CleanupStageRefusal ? error.message : errorText(error));
+        setReading(false);
+      },
+    );
+    return () => { stale = true; };
+  }, [link, canPrepare]);
 
   // Blank lines are sent too, so that the line numbers of the answer are those of the pasted list.
   const lines = useMemo(() => list.split(/\r?\n/), [list]);
@@ -69,14 +111,20 @@ export function NewRuleJob({ canPrepare }: { readonly canPrepare: boolean }) {
     setFinding(true);
     const proposed = proposal !== undefined && proposal === candidateId ? proposal : undefined;
     const withdraw = (note: string) => { setProposal(undefined); setCandidateId(undefined); setProposalNote(note); };
+    const fromRun = proposed !== undefined && proposed === runPolicy.current;
+    const source = fromRun ? "cleanup run" : "plan";
     const timer = setTimeout(() => {
       resolveRuleList(lines, candidateId).then(
         (answer) => {
           if (current !== sequence.current) return;
-          if (proposed && !(answer.candidates.length === 1 && answer.candidates[0].candidateId === proposed)) {
-            withdraw(answer.candidates.some((c) => c.candidateId === proposed)
-              ? "More than the plan's policy holds these rules, so the policy of the plan is not chosen for you."
-              : "These rules do not resolve to the policy of the plan.");
+          const held = answer.candidates.find((c) => c.candidateId === proposed);
+          const { lines: asked, NOT_FOUND, DUPLICATE_LINE } = answer.counts;
+          const kept = fromRun ? held !== undefined && held.lineCount >= asked - NOT_FOUND - DUPLICATE_LINE
+            : answer.candidates.length === 1 && held !== undefined;
+          if (proposed && !kept) {
+            withdraw(!held ? `These rules do not resolve to the policy of the ${source}.`
+              : fromRun ? "The policy of the cleanup run does not hold all of these rules, so it is not chosen for you."
+              : "More than the plan's policy holds these rules, so the policy of the plan is not chosen for you.");
             return;
           }
           setFound(answer);
@@ -84,7 +132,7 @@ export function NewRuleJob({ canPrepare }: { readonly canPrepare: boolean }) {
         },
         (error) => {
           if (current !== sequence.current) return;
-          if (proposed) { withdraw("The list could not be looked up with the policy of the plan, so it is not chosen."); return; }
+          if (proposed) { withdraw(`The list could not be looked up with the policy of the ${source}, so it is not chosen.`); return; }
           setFindFailure(errorText(error));
           setFinding(false);
         },
@@ -149,6 +197,9 @@ export function NewRuleJob({ canPrepare }: { readonly canPrepare: boolean }) {
         actions={<M3Button emphasis="text" onClick={() => navigateTo(RULE_JOBS_PATH)}>Back to jobs</M3Button>} />
       <StepBar active={0} />
       {fromPlan ? <PlanCautions handover={fromPlan} /> : null}
+      {reading ? <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}><CircularProgress size={18} aria-label="Reading the cleanup stage" /><Typography sx={TYPE.body}>Reading the cleanup stage…</Typography></Box> : null}
+      {readFailure ? <StatePanel variant="error" title="The cleanup stage was not filled in" body={readFailure} /> : null}
+      {cleanup ? <CleanupStageCard read={cleanup.read} action={cleanup.action} onFill={(of) => fill(cleanup.read, of)} /> : null}
 
       <Card sx={cardSx}>
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, alignItems: "center" }}>
@@ -166,11 +217,11 @@ export function NewRuleJob({ canPrepare }: { readonly canPrepare: boolean }) {
         <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>
           One rule per line: a rule UID (best), a rule name, or #12 for the rule number once a policy is chosen.
         </Typography>
-        <Box component="textarea" aria-label="Rules, one per line" rows={10} value={list} spellCheck={false}
+        <Box component="textarea" aria-label="Rules, one per line" rows={10} value={list} spellCheck={false} disabled={reading}
           onChange={(e: { target: { value: string } }) => paste(e.target.value)}
           sx={{ width: "100%", boxSizing: "border-box", resize: "vertical", p: 1.5, ...TYPE.mono, color: m3.onSurface, bgcolor: m3.scLowest, border: `1px solid ${m3.outline}`, borderRadius: "8px" }} />
         <Box sx={{ display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap" }}>
-          <Button component="label" variant="outlined" sx={{ textTransform: "none", borderRadius: "20px" }}>
+          <Button component="label" variant="outlined" disabled={reading} sx={{ textTransform: "none", borderRadius: "20px" }}>
             Choose a file
             <input type="file" hidden aria-label="Rule list file" accept=".txt,.csv,.xlsx"
               onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} />

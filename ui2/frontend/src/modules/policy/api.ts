@@ -4,6 +4,7 @@
  * Split out of adminApi.ts unchanged; adminApi.ts re-exports this file, so existing importers keep working.
  */
 import { call, csrfToken, fetchWithTimeout, maskingEpoch, noteMasking, type ApiError } from "../../auth/apiClient";
+import type { CleanupRunStages } from "../../contracts/cleanupStageRead";
 
 /** Secondary field: the recorded serial of an enrolled Palo Alto firewall shown by its hostname. */
 export interface PolicyTarget { deviceId: string; name: string; context: string; syncStatus: string; serial?: string }
@@ -783,6 +784,10 @@ export const proposeAndApprovePolicyProposal = (policyId: string, body: PolicyPr
 
 export const getStoredPolicyProposal = (proposalId: string) =>
   call<StoredProposalDetail>(`/api/v2/policy/proposals/${encodeURIComponent(proposalId)}`, "GET");
+
+/** A cleanup run as far as the New job form of Rule changes reads it (registered in app-shell/cleanupStageReads.ts). */
+export const getPolicyCleanupRunStages = (runId: string) =>
+  call<CleanupRunStages>(`/api/v2/policy/cleanup-runs/${encodeURIComponent(runId)}`, "GET");
 
 export const updatePolicyProposal = (proposalId: string, body: PolicyProposalWriteRequest) =>
   call<StoredProposalDetail>(`/api/v2/policy/proposals/${encodeURIComponent(proposalId)}`, "PUT", body);
