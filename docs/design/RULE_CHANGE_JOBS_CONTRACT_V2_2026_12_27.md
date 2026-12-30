@@ -3,7 +3,8 @@
 ## Status
 
 `FROZEN -- PO APPROVED 2026-12-27`. It supersedes `RULE_CHANGE_JOBS_CONTRACT_V2_DRAFT_2026_12_27.md`.
-Amended 2026-12-28 (how many rules a job holds) and 2026-12-29 (numbers warn in rule writing too); the sections at the end.
+Amended 2026-12-28 (how many rules a job holds), 2026-12-29 (numbers warn in rule writing too) and 2026-12-30 (a negated source or
+destination); the sections at the end.
 
 Authority: `AGENTS.md`, amendment of 2026-12-27; `PO_DECISION_RECORD_2026_12_27_POLICY_EDITING_ENGINE.md`, amendment "rule
 writing" (decisions a-g). `RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md` (FROZEN, "the first contract") stays in force for disable,
@@ -382,3 +383,14 @@ It replaces, for writing new rules, every place above that refuses by a number:
 A warning is shown before approval, can be approved, and is written to the run's log when a real run passes the figure.
 Every proof, the rehearsal of the same order, the switches and the approval with the typed number are unchanged. Point 5 of
 the amendment 2026-12-28 ("every limit on writing new rules") is replaced by this.
+
+## Amendment 2026-12-30: a negated source or destination
+
+The Product Owner said yes on 2026-12-30 to narrowing and writing for a rule whose source or destination is an exclusion (NOT).
+It replaces "has a negated cell" in section 2:
+
+1. A negated source or destination is accepted when every new rule names addresses of its own in that cell. A new rule that would
+   keep the negated cell, a negated service and a negated content are refused as before.
+2. The new rules are not negated and the narrowed rule keeps its negation. No request, field or gate row is added.
+3. The proof, on the stored policy and again live, is that no new address is among the excluded ones; an excluded object that
+   cannot be read is not proven.

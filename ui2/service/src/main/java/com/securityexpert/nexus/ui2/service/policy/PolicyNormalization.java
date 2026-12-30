@@ -887,10 +887,13 @@ final class PolicyNormalization {
         private final String panSnapshot;
         /**
          * Shadowing only: ICMP services, Palo Alto source ports and negated address
-         * cells resolve (see {@link #service}, {@link #cell}). Lookup, NAT and path analysis keep the plain resolver,
+         * cells resolve (see {@link #service}, {@link #cell}). Narrowing a rule from a log reads the negated address cells
+         * too, and nothing else of this ({@link #narrowing}). Lookup, NAT and path analysis keep the plain resolver,
          * whose queries read the "ipv4", "tcp" and "udp" families only, so for them these stay unresolved as before.
          */
         final boolean extended;
+        /** A negated source or destination resolves to its complement: with {@link #extended}, and for {@link #narrowing}. */
+        private final boolean negatedAddresses;
         /**
          * What a cluster's members read of the gateway objects the management lists no complete address set for
          * ({@link ClusterMemberBounds}). Read only by the upper bounds ({@link #gatewayBound}); {@link #object} never sees it.
@@ -912,9 +915,18 @@ final class PolicyNormalization {
         /** The snapshot is Check Point's, so its comparison port forms are read ({@link PortExpression}). */
         private final boolean checkPoint;
         Resolver(Map<String, PolicyObject> objects, Budget budget) { this(objects, budget, false); }
-        Resolver(Map<String, PolicyObject> objects, Budget budget, boolean checkPoint) { this(objects, budget, null, false, checkPoint); }
-        private Resolver(Map<String, PolicyObject> objects, Budget budget, String panSnapshot, boolean extended, boolean checkPoint) {
-            this.objects = objects; this.budget = budget; this.panSnapshot = panSnapshot; this.extended = extended; this.checkPoint = checkPoint;
+        Resolver(Map<String, PolicyObject> objects, Budget budget, boolean checkPoint) { this(objects, budget, null, false, false, checkPoint); }
+        private Resolver(Map<String, PolicyObject> objects, Budget budget, String panSnapshot, boolean extended, boolean negatedAddresses, boolean checkPoint) {
+            this.objects = objects; this.budget = budget; this.panSnapshot = panSnapshot; this.extended = extended;
+            this.negatedAddresses = negatedAddresses; this.checkPoint = checkPoint;
+        }
+        /**
+         * The resolver of narrowing one rule from a log ({@code RuleTighteningAnalysis}): the plain one, with a negated
+         * source or destination read as its complement (Product Owner 2026-12-30). Every other extended construct stays
+         * unresolved, and so does a negated service or application.
+         */
+        static Resolver narrowing(Map<String, PolicyObject> objects, Budget budget) {
+            return new Resolver(objects, budget, null, false, true, false);
         }
         /** The plain resolver of one stored snapshot: lookup, NAT and offline analysis. */
         static Resolver plain(PolicySnapshot snapshot, Budget budget) {
@@ -928,11 +940,11 @@ final class PolicyNormalization {
         static Resolver shadowing(PolicySnapshot snapshot, Budget budget) {
             var metadata = snapshot.metadata();
             boolean pan = metadata.vendor().equals("PAN") && metadata.id() != null && !metadata.id().isBlank();
-            return new Resolver(snapshot.objects(), budget, pan ? metadata.id() : null, EXTENDED.get(), "CP".equals(metadata.vendor()));
+            return new Resolver(snapshot.objects(), budget, pan ? metadata.id() : null, EXTENDED.get(), EXTENDED.get(), "CP".equals(metadata.vendor()));
         }
         Selector cell(Cell cell, String family) {
             if (cell.negated()) {
-                if (!extended || !family.equals("address")) throw new Unknown("negated selector");
+                if (!negatedAddresses || !family.equals("address")) throw new Unknown("negated selector");
                 return complement(cell(new Cell(cell.refs(), false), family));
             }
             if (cell.refs().isEmpty()) throw new Unknown("missing selector");

@@ -1299,7 +1299,9 @@ export interface RuleTighteningResult {
   status: string; reasons: string[]; ruleId: string; collectedAt?: string; limitations: string[]; evidenceGaps?: string[];
   distinctFlows?: number; rulesNeeded?: number; proposedRules?: TighteningRule[]; singleRule?: TighteningSingleRule; placement?: string;
   combinationsBefore?: string; combinationsAfter?: string; flowsSeenOnOneDay?: number;
-  evidence?: { observedDays: number; periodStart: string; periodEnd: string; ruleRows: number; rowCount: number; leftOutRows?: number };
+  evidence?: { observedDays: number; periodStart: string; periodEnd: string; ruleRows: number; rowCount: number; leftOutRows?: number;
+    /** Only for a rule with a NOT source or destination: the rows left out because the rule excludes one of their addresses. */
+    excludedAddressRows?: number };
   afterRemoval?: { outcome: string; laterAllowRules: number; undecidedRules: number; coveredByLaterAllow: boolean };
   /** Names the offered rules; sent back so that the server refuses another result. */
   resultSha256?: string;

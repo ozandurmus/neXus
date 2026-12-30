@@ -319,7 +319,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
             refusal = "OLD_RULE_OPENS_INLINE_LAYER";
         } else if (!showsConditions(json)) {
             refusal = "OLD_RULE_CONDITION_NOT_SHOWN";
-        } else if (negated(json)) {
+        } else if (negatedForGood(json)) {
             refusal = "OLD_RULE_NEGATED";
         } else if (!onlyAny(json.path("vpn")) || !onlyAny(json.path("content")) || !onlyAny(json.path("time"))) {
             refusal = "OLD_RULE_HAS_A_CONDITION";
@@ -331,6 +331,16 @@ final class CpWriteRun implements VendorDriver.VendorRun {
             frame.tell("check that the rule can be narrowed", write.anchorName(), refusal);
             throw RunStop.stopped(refusal);
         }
+    }
+
+    /**
+     * A NOT that stops the job: of the service or the content, or of a source or destination that a new rule would keep.
+     * A negated source or destination that every new rule replaces is compared by the proof (Product Owner 2026-12-30).
+     */
+    private boolean negatedForGood(ObjectNode json) {
+        return negate(json, "service") || negate(json, "content") || Stream.of("source", "destination")
+                .anyMatch(column -> negate(json, column) && order.rules().stream()
+                        .anyMatch(rule -> tokens(rule, column).stream().anyMatch(token -> token.startsWith("same:"))));
     }
 
     /**
@@ -455,9 +465,9 @@ final class CpWriteRun implements VendorDriver.VendorRun {
         for (String column : COLUMNS) {
             boolean narrowed = order.rules().stream()
                     .anyMatch(rule -> !tokens(rule, column).stream().allMatch(token -> token.startsWith("same:")));
-            old.add(Containment.Cell.of(narrowed
-                    ? elements(before.json().path(column)).stream().map(reader::resolve).toList()
-                    : List.of(ResolvedObject.UNKNOWN)));
+            old.add(narrowed ? new Containment.Cell(false, negate(before.json(), column),
+                    elements(before.json().path(column)).stream().map(reader::resolve).toList())
+                    : Containment.Cell.of(List.of(ResolvedObject.UNKNOWN)));
         }
         List<String> installOn = before.cell("install-on").stream().sorted().toList();
         Containment.Conditions conditions = new Containment.Conditions(List.of(), List.of(), List.of(), installOn,
@@ -1357,8 +1367,11 @@ final class CpWriteRun implements VendorDriver.VendorRun {
     }
 
     private static boolean negated(JsonNode rule) {
-        return rule.path("source-negate").asBoolean(false) || rule.path("destination-negate").asBoolean(false)
-                || rule.path("service-negate").asBoolean(false) || rule.path("content-negate").asBoolean(false);
+        return Stream.of("source", "destination", "service", "content").anyMatch(column -> negate(rule, column));
+    }
+
+    private static boolean negate(JsonNode rule, String column) {
+        return rule.path(column + "-negate").asBoolean(false);
     }
 
     /** Every negate flag and every condition column is in the answer: a missing one is not "unrestricted". */

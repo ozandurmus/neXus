@@ -7,6 +7,7 @@ and 10: uncommitted work and the day number; section 10: predefined services and
 differs from the older text, the amendment counts. Amended 2026-12-30 by
 `PO_DECISION_RECORD_2026_12_30_PAN_VALIDATION_WARNING_ASKS.md` (decision d): a warning of the validation job (V2) is
 shown and a person decides; wherever this document says that such a warning takes everything back, that record counts.
+Amended 2026-12-30 (section 10: a narrowed rule with a negated source or destination).
 
 Authority: `AGENTS.md`, amendment of 2026-12-27 (rule writing); `PO_DECISION_RECORD_2026_12_29_PAN_RULE_WRITING_REQUESTS.md`
 (RATIFIED). Until then it was a draft; the request texts are those the Product Owner approved, unchanged.
@@ -353,3 +354,15 @@ The number of new rules one job writes (the setting, 3 while nothing is stored) 
 warn before approval and refuse nothing, like the day number (the Product Owner's standing decision, quoted in
 `RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27`, amendment 2026-12-29). What a rehearsal has to show before a real run is listed
 per request line in `PanRehearsalFacts`; the service, the change program and the job page read the same list.
+
+### Amendment 2026-12-30: a negated source or destination
+
+The Product Owner said yes on 2026-12-30 to narrowing and writing for a rule whose source or destination is an exclusion (NOT).
+It replaces "a negated source or destination" in the refusals of section 1:
+
+1. Such a rule may be the narrowed rule when every new rule names addresses of its own in the negated cell. A new rule that would
+   keep the negated cell is refused.
+2. The new rules carry `negate-source` or `negate-destination` `no` where the narrowed rule says `yes` and the list is replaced. It
+   is a field of the narrowed rule's own content sent with A4; no request line changes. The narrowed rule keeps its negation.
+3. The proof, on the stored policy and again live, is that no new address is among the excluded ones. An excluded object that
+   cannot be read is refused as before.

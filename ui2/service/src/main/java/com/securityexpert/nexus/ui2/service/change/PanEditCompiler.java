@@ -143,6 +143,10 @@ final class PanEditCompiler {
                 refuse("END_NOT_YET", uid, "A rule with an end date cannot be planned yet; it is not written without one.");
                 continue;
             }
+            if (EditCompiler.keepsNegated(add, anchor.rule())) {
+                refuse("ANCHOR_NEGATED", uid, EditCompiler.KEEPS_NEGATED);
+                continue;
+            }
             if (applicationDefault(anchor.rule()) && !(add.service().get(0) instanceof CellTerm.Same)) {
                 refuse("APPLICATION_DEFAULT", uid, "The service of the rule is application-default; explicit ports could "
                         + "allow an application outside its default ports.");
@@ -259,9 +263,6 @@ final class PanEditCompiler {
         }
         if (!"allow".equals(rule.action())) {
             return refuseAnchor("ANCHOR_NOT_ALLOW", uid, "The rule does not allow traffic.");
-        }
-        if (rule.source().negated() || rule.destination().negated()) {
-            return refuseAnchor("ANCHOR_NEGATED", uid, "The rule has a negated source or destination.");
         }
         if (rule.extras().containsKey("schedule")) {
             return refuseAnchor("ANCHOR_HAS_SCHEDULE", uid, "The rule has a schedule.");

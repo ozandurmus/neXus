@@ -113,11 +113,35 @@ is refused, and fewer rules are ticked. A typed reason stays at 2000 characters.
 
 ## 5. Not covered
 
-- IPv6, ICMP and other protocols; user, time, URL category and negated cells; Palo Alto `application-default`; dynamic objects.
+- IPv6, ICMP and other protocols; user, time, URL category and negated cells (a negated source or destination is covered since
+  2026-12-30, see the addendum below); Palo Alto `application-default`; dynamic objects.
 - Application and zones are carried over unchanged, so they stay as broad as they were.
 - NAT, routing, implicit and default rules, other ordered layers, and the security profile of a later rule.
 - A change of a group's members during the log period is not detected, unless a flow then falls outside the stored rule.
 - Cisco ASA and FortiGate.
+
+### Addendum 2026-12-30: an excluded (NOT) source or destination
+
+Product Owner, 2026-12-30: yes to exactly the changes of this addendum. Everything else keeps its name, place and behaviour.
+
+- **Eligibility.** A negated source or destination of a Check Point or Palo Alto rule is read as its complement
+  (`PolicyNormalization.Resolver.narrowing`), and nothing else is read more: a negated service or application, and an exclusion that
+  cannot be resolved (dynamic object, FQDN, unresolved name, group with exclusion, Any), stay `NOT_ELIGIBLE` with their reason.
+- **Rows to or from an excluded address** are rows outside the original rule (`FLOWS_OUTSIDE_STORED_RULE`).
+  `evidence.excludedAddressRows` counts those of `outsideRuleRows` with an address the rule excludes, and the screen says so. The key
+  is present only for such a rule.
+- **Proposed rules name addresses directly**, without NOT, and hold no excluded address. Every level is checked against the original
+  rule with the exclusion taken out, so a known network that holds an excluded address is not written. A `narrowing` option that would
+  keep the negated cell is not offered.
+- **IPv6.** The complement holds every IPv6 address. As for an Any cell, IPv6 rows give `FLOWS_NOT_IPV4_TCP_UDP`, combinations count
+  IPv4 only, and the limitations say that nothing is said about IPv6.
+- **Button.** Also shown for an unknown level when the source or destination is negated. The permissiveness word and its reasons stay
+  UNKNOWN.
+- **Writing.** The planners and both writers accept such a rule as the anchor; the containment proof reads a negated old cell as
+  "outside what it names". `ANCHOR_NEGATED` stays for a negated service (Check Point) and for a new rule that would keep the negated
+  cell. The original rule keeps its NOT. No new command.
+- **Splunk question.** 1 and 7 days beside 31, 62 and 93; the default stays 93 and the row limit 500,000. An answer that is too large
+  names the next shorter period. The screen says that a short period does not show rare traffic.
 
 ## 6. Product Owner decisions (2026-12-24)
 
@@ -134,7 +158,7 @@ Source: Ozan (Product Owner), commit `76221b30e` on branch `seat/ozan`. Decision
 Notes for the review:
 
 - The stored I14 counts and `DEFINITION_VERSION` are unchanged; no migration.
-- The button is shown on the detail of a broad rule (I6) and on the Overview of the ordinary rule detail of a High, Medium or Low rule (Low: Product Owner, 2026-12-28; an unknown level gets no button) that is an enabled allow rule of a completely collected Check Point or Palo Alto security rulebase.
+- The button is shown on the detail of a broad rule (I6) and on the Overview of the ordinary rule detail of a High, Medium or Low rule (Low: Product Owner, 2026-12-28; an unknown level gets no button, except with a negated source or destination since 2026-12-30) that is an enabled allow rule of a completely collected Check Point or Palo Alto security rulebase.
 - A chosen result is exported as CSV. While rules can be ticked, the file holds only the ticked rules, with their screen numbers. Sending it into a cleanup run is section 7.
 
 ## 7. Sending a choice into a cleanup run (draft)

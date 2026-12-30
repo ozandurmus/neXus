@@ -85,6 +85,10 @@ class PanWriteRunTest {
 
     /** The synthetic estate; the narrowed rule holds these service members. */
     private void estate(String services) {
+        estate(services, "GRP-SOURCES", "");
+    }
+
+    private void estate(String services, String source, String extra) {
         panorama = new PanoramaSimulator(BEHAVIOUR);
         panorama.account(ACCOUNT, PASSWORD, true);
         panorama.account("other-admin", PASSWORD, true);
@@ -95,11 +99,12 @@ class PanWriteRunTest {
         panorama.object(PanoramaSimulator.SHARED, "service", "SVC-LOW",
                 "<protocol><tcp><port>1-1023</port></tcp></protocol>");
         panorama.object(PARENT, "service", "SVC-DNS", "<protocol><udp><port>53</port></udp></protocol>");
+        panorama.object(PanoramaSimulator.SHARED, "address", "NET-EXCLUDED", "<ip-netmask>203.0.113.0/24</ip-netmask>");
         panorama.object(DG, "address", "NET-WIDE", "<ip-netmask>192.0.2.0/24</ip-netmask>");
         panorama.object(DG, "address-group", "GRP-SOURCES", "<static><member>NET-WIDE</member></static>");
         panorama.rule(DG, PanoramaSimulator.PRE, "rule-above");
         anchorUid = panorama.rule(DG, PanoramaSimulator.PRE, OLD, "<to><member>zone-b</member></to>"
-                + "<from><member>zone-a</member></from><source><member>GRP-SOURCES</member></source>"
+                + "<from><member>zone-a</member></from><source><member>" + source + "</member></source>" + extra
                 + "<destination><member>OBJ-SERVER-01</member></destination><application><member>any</member></application>"
                 + "<service>" + services + "</service><action>allow</action>"
                 + "<description>" + OLD_TEXT + "</description>");
@@ -490,6 +495,30 @@ class PanWriteRunTest {
         assertEquals("REHEARSAL_FACT_OPEN", records.reasons.get(records.reasons.size() - 1));
         assertTrue(window().contains("Open fact P4: The configuration lock is removed again"), window());
         assertEquals(List.of(), panorama.kinds());
+    }
+
+    // ---- a narrowed rule with an excluded (NOT) source -----------------------------------------------------------------
+
+    @Test
+    void aNegatedSourceIsReplacedByPlainAddressesAndTheOldRuleKeepsItsNot() {
+        panorama.close();
+        estate("<member>SVC-LOW</member><member>SVC-DNS</member>", "NET-EXCLUDED", "<negate-source>yes</negate-source>");
+
+        assertEquals(JobStatus.DONE, runSwitchedOn(rehearsedRealJob()), () -> records.reasons + " " + window());
+
+        List<PanoramaSimulator.Rule> rules = panorama.running(DG, PanoramaSimulator.PRE);
+        assertEquals(List.of("rule-above", "RULE-A", "RULE-B", OLD, "rule-below"), runningNames());
+        assertEquals("no", rules.get(1).text("negate-source"));
+        assertEquals("no", rules.get(2).text("negate-source"));
+        assertEquals("yes", rules.get(3).text("negate-source"));
+    }
+
+    @Test
+    void aNewRuleWithAnExcludedAddressIsNeverWritten() {
+        panorama.close();
+        estate("<member>SVC-LOW</member><member>SVC-DNS</member>", "GRP-SOURCES", "<negate-source>yes</negate-source>");
+
+        nothingWritten("WOULD_BE_WIDER_SOURCE", job("job-1", true, order()));
     }
 
     // ---- predefined services --------------------------------------------------------------------------------------

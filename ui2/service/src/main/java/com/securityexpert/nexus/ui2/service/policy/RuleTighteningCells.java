@@ -25,6 +25,7 @@ import java.util.TreeSet;
  * only some cells"). For each combination of cells the observed relations are projected on those cells and synthesized by
  * {@link RuleTightening}, so the relation between the narrowed cells is kept; a cell that is not narrowed stays exactly as in the
  * rule today and is written as null. Such a rule allows combinations that were never seen in the kept cells. The operator decides.
+ * A negated cell is always narrowed: kept, it would make the new rule a negated one, and proposed rules name addresses directly.
  */
 final class RuleTighteningCells {
     private RuleTighteningCells() {}
@@ -92,7 +93,9 @@ final class RuleTighteningCells {
         }
 
         var options = new ArrayList<Option>();
-        for (int set : OPTIONS) if ((set & ~free) == 0) options.add(option(set, set == free, flows, match, box, full, limits));
+        // Its complement holds every IPv6 address too, so a negated cell is never "already narrow" and stays in free.
+        int negated = (match.rule().source().negated() ? 1 : 0) | (match.rule().destination().negated() ? 2 : 0);
+        for (int set : OPTIONS) if ((set & ~free) == 0 && (set & negated) == negated) options.add(option(set, set == free, flows, match, box, full, limits));
         Option best = null;
         for (Option option : options) {
             boolean advised = option.available();

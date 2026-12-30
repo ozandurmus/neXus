@@ -273,6 +273,11 @@ public final class CheckPointSimulator extends SimulatedManager {
         find(layerOf(layerUid).published(), ruleUid).fields.put(field, List.of(objectUids));
     }
 
+    /** Negates {@code source}, {@code destination}, {@code service} or {@code content} of a published rule. */
+    public synchronized void negate(String layerUid, String ruleUid, String column) {
+        find(layerOf(layerUid).published(), ruleUid).fields.put(column + "-negate", true);
+    }
+
     private static Map<String, Object> trackOf(String type) {
         return map("type", type, "accounting", false, "alert", "none", "per-connection", true, "per-session", false,
                 "enable-firewall-session", false);

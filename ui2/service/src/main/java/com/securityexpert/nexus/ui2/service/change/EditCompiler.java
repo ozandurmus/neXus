@@ -123,6 +123,10 @@ final class EditCompiler {
                 refuse("END_NOT_YET", uid, "A rule with an end date cannot be planned yet; it is not written without one.");
                 continue;
             }
+            if (keepsNegated(add, anchor.rule())) {
+                refuse("ANCHOR_NEGATED", uid, KEEPS_NEGATED);
+                continue;
+            }
             try {
                 EditPlan.RulePlan plan = rule(add, anchor, n);
                 if (plan != null) {
@@ -207,8 +211,8 @@ final class EditCompiler {
             return refuseAnchor("ANCHOR_NOT_IN_ACCESS_LAYER", uid,
                     "The rule is not in an ordinary access layer (it is in an inline layer or another rulebase).");
         }
-        if (rule.source().negated() || rule.destination().negated() || rule.service().negated()) {
-            return refuseAnchor("ANCHOR_NEGATED", uid, "The rule has a negated source, destination or service.");
+        if (rule.service().negated()) {
+            return refuseAnchor("ANCHOR_NEGATED", uid, "The rule has a negated service.");
         }
         if (conditional(rule, "content")) {
             return refuseAnchor("ANCHOR_HAS_CONTENT", uid, "The rule has a content condition.");
@@ -396,6 +400,15 @@ final class EditCompiler {
     }
 
     // ---- small ----
+
+    static final String KEEPS_NEGATED = "The rule has a negated source or destination, and a new rule would keep it "
+            + "unchanged. A new rule names addresses directly, so that cell must be narrowed too.";
+
+    /** A new rule that takes over a negated source or destination as it is: its objects would be written without the NOT. */
+    static boolean keepsNegated(EditOperation.AddRule add, PolicySnapshot.Rule anchor) {
+        return anchor.source().negated() && add.source().stream().anyMatch(CellTerm.Same.class::isInstance)
+                || anchor.destination().negated() && add.destination().stream().anyMatch(CellTerm.Same.class::isInstance);
+    }
 
     static boolean wider(EditPlan.Proof proof) {
         return Containment.State.WIDER.name().equals(proof.state());

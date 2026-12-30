@@ -199,11 +199,41 @@ class PanEditCompilerTest {
         assertRefused("ANCHOR_NOT_ALLOW", plan());
 
         panorama.action = "allow";
-        panorama.ruleExtra = "<negate-destination>yes</negate-destination>";
-        assertRefused("ANCHOR_NEGATED", plan());
-
         panorama.ruleExtra = "<schedule>SCH-NIGHT</schedule>";
         assertRefused("ANCHOR_HAS_SCHEDULE", plan());
+    }
+
+    @Test
+    void aNegatedSourceOrDestinationTakesNewRulesOutsideWhatItExcludes() {
+        var outside = new CellTerm.Address("203.0.113.10");
+        panorama.ruleExtra = "<negate-source>yes</negate-source>";
+        var plan = plan(outside, SERVER, HTTPS);
+        assertTrue(plan.refusals().isEmpty(), plan.refusals()::toString);
+        assertEquals("INSIDE", plan.rules().get(0).notWider().state());
+        for (CellTerm excluded : List.of(CLIENT, new CellTerm.Network("198.51.0.0", 16))) {
+            var wider = plan(excluded, SERVER, HTTPS);
+            assertEquals(List.of("WIDER_THAN_OLD_RULE"), codes(wider.refusals()));
+            assertEquals("source", wider.rules().get(0).notWider().cell());
+            assertTrue(wider.newObjects().isEmpty());
+        }
+        assertRefused("ANCHOR_NEGATED", plan(SAME_CELL, SERVER, HTTPS));
+        assertTrue(plan(outside, SAME_CELL, HTTPS).refusals().isEmpty(), "a cell that is not negated may stay");
+
+        panorama.ruleExtra = "<negate-destination>yes</negate-destination>";
+        assertTrue(plan(CLIENT, outside, HTTPS).refusals().isEmpty());
+        assertEquals(List.of("WIDER_THAN_OLD_RULE"), codes(plan().refusals()));
+    }
+
+    @Test
+    void anExcludedObjectThatCannotBeProvenIsRefused() {
+        var outside = new CellTerm.Address("203.0.113.10");
+        panorama.ruleExtra = "<negate-destination>yes</negate-destination>";
+        panorama.address(CHILD, "NET-SERVERS", "203.0.113.0/24");
+        assertEquals(List.of("NOT_PROVEN"), codes(plan(CLIENT, outside, HTTPS).refusals()));
+
+        panorama.object("Shared", "address-group", "GRP-DYNAMIC", "<dynamic><filter>'tag-a'</filter></dynamic>");
+        panorama.destination = List.of("GRP-DYNAMIC");
+        assertRefused("ANCHOR_HAS_DYNAMIC_GROUP", plan(CLIENT, outside, HTTPS));
     }
 
     @Test

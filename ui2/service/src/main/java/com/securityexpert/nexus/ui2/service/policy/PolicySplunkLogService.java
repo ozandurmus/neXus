@@ -43,7 +43,7 @@ import com.securityexpert.nexus.ui2.service.splunk.SplunkSearchJob;
 public final class PolicySplunkLogService implements AutoCloseable {
 
     static final int PART_DAYS = 31;
-    static final List<Integer> PERIODS = List.of(31, 62, 93);
+    static final List<Integer> PERIODS = List.of(1, 7, 31, 62, 93);
     static final int MAX_ROWS = 500_000;
     static final Duration HELD = Duration.ofMinutes(10);
     /** All held files together; the oldest goes first. */
@@ -92,6 +92,7 @@ public final class PolicySplunkLogService implements AutoCloseable {
         final String ruleId;
         final String uid;
         final String period;
+        final int days;
         final String fileName;
         final int parts;
         final List<String> columns;
@@ -107,14 +108,15 @@ public final class PolicySplunkLogService implements AutoCloseable {
         byte[] file;
         ScheduledFuture<?> expiry;
 
-        Run(String actor, String policyId, String ruleId, String uid, String period, String fileName, int parts,
-                List<String> columns, Instant started) {
+        Run(String actor, String policyId, String ruleId, String uid, String period, int days, String fileName,
+                int parts, List<String> columns, Instant started) {
             this.started = started;
             this.actor = actor;
             this.policyId = policyId;
             this.ruleId = ruleId;
             this.uid = uid;
             this.period = period;
+            this.days = days;
             this.fileName = fileName;
             this.parts = parts;
             this.columns = columns;
@@ -134,6 +136,7 @@ public final class PolicySplunkLogService implements AutoCloseable {
     private final SplunkRuleSearchLog log;
     private final SplunkRunSlots slots;
     private final SplunkSearchJob job;
+    private final SplunkSearchJob.Limits limits;
     private final int maxRows;
     private final Duration held;
     /** For the elapsed time and the order of held files; nothing is judged by it. */
@@ -155,6 +158,7 @@ public final class PolicySplunkLogService implements AutoCloseable {
         this.log = log;
         this.slots = slots;
         this.job = new SplunkSearchJob(connection, limits);
+        this.limits = limits;
         this.maxRows = maxRows;
         this.held = held;
         timer.setRemoveOnCancelPolicy(true);
@@ -176,7 +180,7 @@ public final class PolicySplunkLogService implements AutoCloseable {
 
     /** Answers at once; the parts run on their own thread. */
     Map<String, Object> start(String actor, PolicySnapshot snapshot, String ruleId, int days) {
-        if (!PERIODS.contains(days)) throw new Refusal(400, "PERIOD_INVALID", "Choose 31, 62 or 93 days.");
+        if (!PERIODS.contains(days)) throw new Refusal(400, "PERIOD_INVALID", "Choose 1, 7, 31, 62 or 93 days.");
         boolean byName = "PAN".equals(snapshot.metadata().vendor());
         if (!byName && !"CP".equals(snapshot.metadata().vendor())) {
             throw new Refusal(409, "UNSUPPORTED_VENDOR", "Only a Check Point or Palo Alto rule can be asked for.");
@@ -203,8 +207,8 @@ public final class PolicySplunkLogService implements AutoCloseable {
         }
         SplunkSearchGuard.Checked search = byName ? paloAlto(rule.name()) : checkPoint(settings, uid);
         int parts = (days + PART_DAYS - 1) / PART_DAYS;
-        Run run = new Run(actor, snapshot.metadata().id(), ruleId, uid, period, fileName(rule, from, to), parts,
-                byName ? PALO_ALTO_COLUMNS : COLUMNS, clock.instant());
+        Run run = new Run(actor, snapshot.metadata().id(), ruleId, uid, period, days, fileName(rule, from, to),
+                parts, byName ? PALO_ALTO_COLUMNS : COLUMNS, clock.instant());
         synchronized (this) {
             try {
                 run.ticket = slots.take(actor);
@@ -272,10 +276,13 @@ public final class PolicySplunkLogService implements AutoCloseable {
                 SplunkSearchJob.Result result =
                         job.run(run.actor, search, Long.toString(earliest), Long.toString(latest), run.cancel);
                 if (!result.whole()) {
-                    throw new NoFile("Part " + part + " of " + run.parts + ": " + String.join(" ", result.notes()));
+                    // One part alone can pass the limit; any other cut result is not helped by a shorter period.
+                    boolean large = result.rows().size() >= limits.rows() || result.bytes() >= limits.bytes();
+                    throw new NoFile("Part " + part + " of " + run.parts + ": " + String.join(" ", result.notes())
+                            + (large ? " " + shorter(run.days) : ""));
                 }
                 rows += result.rows().size();
-                if (rows > maxRows) throw new NoFile(tooLarge());
+                if (rows > maxRows) throw new NoFile(tooLarge(run.days));
                 append(file, result, part, run);
             }
             state = State.DONE;
@@ -329,7 +336,7 @@ public final class PolicySplunkLogService implements AutoCloseable {
             cells.clear();
             for (int column : at) cells.add(column < row.length ? row[column] : "");
             write(file, cells);
-            if (file.size() > OfflineCsv.MAX_BYTES) throw new NoFile(tooLarge());
+            if (file.size() > OfflineCsv.MAX_BYTES) throw new NoFile(tooLarge(run.days));
         }
     }
 
@@ -342,8 +349,16 @@ public final class PolicySplunkLogService implements AutoCloseable {
         file.writeBytes(line.append("\r\n").toString().getBytes(StandardCharsets.UTF_8));
     }
 
-    private static String tooLarge() {
-        return "The rule has more traffic than one file holds (500,000 rows or 100 MB). Ask for a shorter period.";
+    private static String tooLarge(int days) {
+        return "The rule has more traffic than one file holds (500,000 rows or 100 MB). " + shorter(days);
+    }
+
+    /** What to ask for instead: the next shorter period of the list. */
+    static String shorter(int days) {
+        int at = PERIODS.indexOf(days);
+        if (at <= 0) return "There is no shorter period to ask for; upload a log export of a part of the day instead.";
+        int next = PERIODS.get(at - 1);
+        return "Ask for a shorter period: " + next + (next == 1 ? " day." : " days.");
     }
 
     synchronized Map<String, Object> cancel(String actor, String runId) {

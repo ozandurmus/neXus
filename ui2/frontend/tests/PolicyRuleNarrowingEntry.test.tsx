@@ -58,7 +58,17 @@ describe("Narrowing from the ordinary rule detail", () => {
     expect(await screen.findByRole("button", NARROW)).toBeTruthy();
   });
 
+  it.each<[string, Partial<PolicyRule>]>([["source", { source: { refs: [], negated: true } }], ["destination", { destination: { refs: [], negated: true } }]])(
+    "is offered for an Unknown rule with an excluded %s", async (_name, cells) => {
+      server();
+      render(panel({ rule: { permissiveness: { level: "Unknown", reasons: ["Negated cell"] }, ...cells } }));
+      expect(await screen.findByRole("button", NARROW)).toBeTruthy();
+      expect(screen.getAllByText(/UNKNOWN/).length).toBeGreaterThan(0);
+    });
+
   it.each<[string, Given]>([
+    ["an Unknown rule with an excluded service only", { rule: { permissiveness: { level: "Unknown", reasons: [] }, service: { refs: [], negated: true } } }],
+    ["a deny rule with an excluded source", { rule: { action: "Drop", permissiveness: { level: "Unknown", reasons: [] }, source: { refs: [], negated: true } } }],
     ["an Unknown rule", { rule: { permissiveness: { level: "Unknown", reasons: [] } } }],
     ["a rule without an assessment", { rule: { permissiveness: undefined } }],
     ["a disabled rule", { rule: { enabled: false } }],

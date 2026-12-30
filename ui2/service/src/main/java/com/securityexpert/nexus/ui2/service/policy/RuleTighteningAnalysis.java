@@ -60,6 +60,9 @@ final class RuleTighteningAnalysis {
         + " carried over from the original rule unchanged and stay as broad as they are. NAT, routing and the vendor's implicit rules are not evaluated.";
     static final String PLACEMENT = "Directly above the original rule, which stays enabled and logged until its remaining traffic was reviewed.";
     static final List<String> LIMITATIONS = List.of(CAUTION, SCOPE);
+    /** Said for a rule whose source or destination names what it does not match. */
+    static final String EXCLUSION = "The original rule excludes addresses (a NOT cell). The proposed rules name addresses directly, without NOT, and never hold an excluded"
+        + " address; a NOT cell cannot stay as it is in a new rule, so only choices that narrow it are offered. The original rule also allows every IPv6 address there, as an Any cell does; this analysis reads IPv4 only and says nothing about IPv6.";
     private static final Set<String> VENDORS = Set.of("CP", "PAN"), ACCEPTED = Set.of("accept", "accepted", "allow", "allowed", "permit", "permitted");
     private static final int WORK = 250_000;
     private static final String PASS = RuleTighteningValidator.PASS;
@@ -111,12 +114,14 @@ final class RuleTighteningAnalysis {
         out.put("limitations", LIMITATIONS);
         Eligible eligible = eligible(snapshot, target);
         if (eligible.reason() != null) return end(out, Status.NOT_ELIGIBLE, List.of(eligible.reason()));
+        boolean excluding = rule.source().negated() || rule.destination().negated();
+        if (excluding) out.put("limitations", List.of(CAUTION, SCOPE, EXCLUSION));
 
         Map<String, Set<String>> names = names(snapshot);
         Map<Flow, Seen> flows = new HashMap<>(); Set<LocalDate> days = new HashSet<>();
         Map<LocalDate, Integer> dayIndex = new HashMap<>(); List<LocalDate> indexed = new ArrayList<>();
         Map<Flow, RuleTighteningPractical.Daily> daily = new HashMap<>();
-        long rows = 0, invalid = 0, accepted = 0, otherRule = 0, unknownRule = 0, unknownInside = 0, unidentified = 0, notAccepted = 0, unrecognised = 0, unsupported = 0, outside = 0, untimed = 0;
+        long rows = 0, invalid = 0, accepted = 0, otherRule = 0, unknownRule = 0, unknownInside = 0, unidentified = 0, notAccepted = 0, unrecognised = 0, unsupported = 0, outside = 0, excluded = 0, untimed = 0;
         Instant first = null, last = null;
         var csv = new OfflineCsv(input, OfflineCsv.MAX_BYTES); var headers = csv.next(); var columns = OfflineCsv.mapping(headers, fields);
         if (replies != null) replies.resolve(headers, columns);
@@ -152,7 +157,7 @@ final class RuleTighteningAnalysis {
                 if (!ACCEPTED.contains(action)) { if (CutoverAssessment.DROP_ACTIONS.contains(action)) notAccepted++; else unrecognised++; continue; }
             }
             // The log names this rule for a flow the stored rule cannot match: another version of the rule, or translated addresses.
-            if (!inside) { outside++; continue; }
+            if (!inside) { outside++; if (excluding && excluded(rule, eligible.box(), from, to)) excluded++; continue; }
             accepted++;
             if (time == null) untimed++;
             else { days.add(day(time)); if (first == null || time.isBefore(first)) first = time; if (last == null || time.isAfter(last)) last = time; }
@@ -193,6 +198,8 @@ final class RuleTighteningAnalysis {
         evidence.put("unidentifiedRows", unidentified); evidence.put("notAcceptedRows", notAccepted); evidence.put("unsupportedRows", unsupported);
         evidence.put("outsideRuleRows", outside); evidence.put("invalidRows", invalid); evidence.put("observedDays", days.size());
         evidence.put("periodStart", first == null ? "" : first.toString()); evidence.put("periodEnd", last == null ? "" : last.toString());
+        // Part of outsideRuleRows: the ones whose source or destination is an address the rule excludes.
+        if (excluding) evidence.put("excludedAddressRows", excluded);
         if (replies != null) evidence.put("leftOutRows", leftOut);
         out.put("evidence", evidence); out.put("distinctFlows", flows.size());
         if (answers != null) out.put("replies", answers);
@@ -250,6 +257,11 @@ final class RuleTighteningAnalysis {
     private static boolean contains(Box box, String protocol, long source, long destination, int port) {
         return box.contains(List.of("ipv4", "ipv4", protocol, "any"), new long[]{source, destination, port, 0});
     }
+    /** The address lies in a negated cell's list: it is not in the complement the box holds. */
+    private static boolean excluded(Rule rule, Box box, long source, long destination) {
+        return rule.source().negated() && !box.dims().get(0).contains("ipv4", source)
+            || rule.destination().negated() && !box.dims().get(1).contains("ipv4", destination);
+    }
     /** True only for a readable IPv4 tcp or udp flow that the stored rule does not match. */
     private static boolean clearlyOutside(Box box, List<String> row, Map<String, Integer> columns) {
         try {
@@ -297,7 +309,7 @@ final class RuleTighteningAnalysis {
         if (!Boolean.TRUE.equals(rule.enabled())) return refuse("RULE_NOT_ENABLED");
         if (!PolicyNormalization.ALLOWING_ACTIONS.contains(rule.action())) return refuse("NOT_AN_ALLOW_RULE");
         try {
-            Match match = PolicyNormalization.normalize(snapshot, target.section(), rule, new Resolver(snapshot.objects(), new Budget(WORK)));
+            Match match = PolicyNormalization.normalize(snapshot, target.section(), rule, Resolver.narrowing(snapshot.objects(), new Budget(WORK)));
             if (match.problem() != null) return refuse("RULE_NOT_RESOLVED: " + match.problem());
             List<Dim> cells = new ArrayList<>();
             for (Selector selector : match.selectors().subList(0, 3)) {
@@ -335,12 +347,12 @@ final class RuleTighteningAnalysis {
         for (int i = 0; i < 3; i++) total = total.multiply(cellSize(match, i));
         return total;
     }
-    /** How many values one cell of the original rule allows, as {@link #combinations} counts them. */
+    /** How many values one cell of the original rule allows, as {@link #combinations} counts them: a negated cell's IPv6 is not counted, like Any's. */
     static BigInteger cellSize(Match match, int cell) {
         Selector selector = match.selectors().get(cell);
         if (selector.any()) return BigInteger.valueOf(cell == 2 ? 2 * RuleTightening.UDP_OFFSET : 1L << 32);
         BigInteger size = BigInteger.ZERO;
-        for (var family : selector.ranges().entrySet()) if (cell < 2 || Set.of("tcp", "udp").contains(family.getKey()))
+        for (var family : selector.ranges().entrySet()) if (cell < 2 ? family.getKey().equals("ipv4") : Set.of("tcp", "udp").contains(family.getKey()))
             for (var range : family.getValue()) size = size.add(BigInteger.valueOf(range.end()).subtract(BigInteger.valueOf(range.start())).add(BigInteger.ONE));
         return size;
     }

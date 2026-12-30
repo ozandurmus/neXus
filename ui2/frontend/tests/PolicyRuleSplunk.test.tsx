@@ -80,6 +80,21 @@ describe("Ask Splunk for this rule", () => {
       rule: "rule", time: "time", action: "action", count: "count", practical: "true", ruleId: "r1" } });
   });
 
+  it("offers one and seven days beside the longer periods and says what a short one misses", async () => {
+    const sent = mount("READY", [null]);
+    const rare = /^A short period does not show rare traffic/;
+    await open();
+    const period = await screen.findByRole("combobox", { name: "Period" });
+    expect(period.textContent).toBe("93 days");
+    expect(screen.queryByText(rare)).toBeNull();
+    fireEvent.mouseDown(period);
+    expect((await screen.findAllByRole("option")).map(o => o.textContent)).toEqual(["1 day", "7 days", "31 days", "62 days", "93 days"]);
+    fireEvent.click(screen.getByRole("option", { name: "1 day" }));
+    expect(await screen.findByText(rare)).toBeTruthy();
+    await ask();
+    await waitFor(() => expect(sent[0]?.body).toEqual({ ruleId: "r1", days: 1 }));
+  });
+
   it("cancels a running question", async () => {
     const sent = mount("READY", [run({})]);
     await open();
