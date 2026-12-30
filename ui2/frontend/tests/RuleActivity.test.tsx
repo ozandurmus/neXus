@@ -1,0 +1,199 @@
+import { StrictMode } from "react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ThemeProvider } from "@mui/material/styles";
+import { m3Theme } from "../src/theme/m3Theme";
+import { RuleActivityScreen } from "../src/product-modules/policy/RuleActivityScreen";
+import type { RuleActivityList, RuleActivityRun, RuleActivityState } from "../src/auth/ruleActivityApi";
+
+const WARNING = "1 of 2 firewalls does not confirm the time.";
+const LIST: RuleActivityList = {
+  text: "ticket", excluded: 2, capped: false, total: 3,
+  policies: [
+    { policyId: "p1", name: "Policy-A", vendor: "CP", containerName: "Container-A", collectedAt: "2026-12-20T10:00:00Z",
+      install: { lastInstall: "2026-12-01T08:00:00Z", basis: "POLICY_INSTALL", crossChecked: false, warning: WARNING, gateways: [] } },
+    { policyId: "p2", name: "Policy-B", vendor: "PAN", containerName: "Container-B", collectedAt: "2026-12-20T10:00:00Z",
+      install: { lastInstall: null, basis: null, crossChecked: false, warning: "No install time is known.", gateways: [] } },
+  ],
+  rules: [
+    rule("p1", "r1", "First rule", true, "USED"),
+    rule("p1", "r2", "Second rule", false, "NO_HIT_SEEN"),
+    rule("p2", "r3", "Third rule", null, "UNKNOWN"),
+  ],
+};
+
+function rule(policyId: string, ruleId: string, name: string, enabled: boolean | null, usage: "USED" | "NO_HIT_SEEN" | "UNKNOWN") {
+  return { policyId, ruleId, uid: null, number: Number(ruleId.slice(1)), name, section: null, action: "accept", enabled,
+    comment: `TICKET for FW-TANGO-04 ${ruleId}`, hits: null, lastHit: null, usage, usageReason: usage === "UNKNOWN" ? "The install time is unknown." : null };
+}
+
+const run = (state: RuleActivityRun["state"], over: Partial<RuleActivityRun> = {}): RuleActivityRun => ({
+  runId: "run-1", state, elapsedSeconds: 3, part: 1, parts: 2, message: null, from: "2026-12-01T08:00:00Z", to: "2026-12-30T08:00:00Z",
+  fromSource: "LAST_INSTALL", shortened: false, total: 0, rows: [], ...over,
+});
+const done = (dest: string) => run("DONE", { total: 1,
+  rows: [{ src: "192.0.2.1", dest, port: "443", proto: "tcp", count: 7, first: "2026-12-02T08:00:00Z", last: "2026-12-03T08:00:00Z" }] });
+const ready = (current: RuleActivityRun | null = null): RuleActivityState => ({ availability: "READY", ruleKey: "UID", run: current });
+
+type Reply = { readonly status?: number; readonly body: unknown } | Promise<{ readonly status?: number; readonly body: unknown }>;
+
+function stub(handle: (method: string, url: string, body: Record<string, unknown> | undefined) => Reply | undefined = () => undefined) {
+  const calls: { method: string; url: string; body?: Record<string, unknown> }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input), method = init?.method ?? "GET";
+    if (url === "/session/status") return new Response(JSON.stringify({ csrf_token: "t" }), { status: 200 });
+    const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+    calls.push({ method, url, body });
+    const reply = await (handle(method, url, body)
+      ?? { body: url.startsWith("/api/v2/policy/rule-activity?") ? LIST : method === "GET" ? ready() : done("192.0.2.20") });
+    return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200 });
+  }));
+  return { calls, posts: () => calls.filter(call => call.method === "POST" && !call.url.endsWith("/cancel")),
+    cancels: () => calls.filter(call => call.url.endsWith("/cancel")) };
+}
+
+const mount = (address = "/m/policy/rule-activity?text=ticket") => {
+  window.history.replaceState(null, "", address);
+  return render(<StrictMode><ThemeProvider theme={m3Theme}><RuleActivityScreen /></ThemeProvider></StrictMode>);
+};
+const openRule = async (name: string) => fireEvent.click(await screen.findByRole("button", { name: new RegExp(`Show accesses of rule .*${name}`) }));
+const closeDrawer = async () => {
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+};
+
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
+
+describe("Rule activity: the list", () => {
+  it("searches the typed text, keeps it in the address, and asks nothing under 2 characters", async () => {
+    const api = stub();
+    mount("/m/policy/rule-activity");
+    const button = screen.getByRole("button", { name: "Search" });
+    const field = screen.getByLabelText("Text in the rule comment");
+    fireEvent.change(field, { target: { value: " t " } });
+    expect(button).toBeDisabled();
+    fireEvent.submit(screen.getByRole("search"));
+    expect(api.calls).toHaveLength(0);
+    fireEvent.change(field, { target: { value: "ticket" } });
+    fireEvent.submit(screen.getByRole("search"));
+    await screen.findByRole("table", { name: "Rules" });
+    expect(new URLSearchParams(window.location.search).get("text")).toBe("ticket");
+    expect(api.calls[0].url).toBe("/api/v2/policy/rule-activity?text=ticket");
+  });
+
+  it("counts and filters enabled and disabled rules, and says how many were left out", async () => {
+    stub();
+    mount();
+    const table = await screen.findByRole("table", { name: "Rules" });
+    expect(screen.getByText(/2 rules left out because the comment contains "daraltilmis"/)).toBeInTheDocument();
+    expect(within(table).getByText("UNKNOWN", { selector: "td" })).toBeInTheDocument();
+    expect(within(table).getAllByText("TICKET", { selector: "mark" })).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Enabled (1)" }));
+    expect(within(table).getByText(/First rule/)).toBeInTheDocument();
+    expect(within(table).queryByText(/Third rule/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Disabled (1)" }));
+    expect(within(table).getByText(/Second rule/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "All (3)" }));
+    expect(within(table).getByText(/Third rule/)).toBeInTheDocument();
+  });
+
+  it("shows the warning of an unchecked install time as a named, focusable control and as a line above the table", async () => {
+    stub();
+    mount();
+    const signs = await screen.findAllByRole("button", { name: WARNING });
+    signs[0].focus();
+    expect(signs[0]).toHaveFocus();
+    expect(screen.getByText(/not cross-checked for 2 of 2 policies/)).toBeInTheDocument();
+  });
+});
+
+describe("Rule activity: the accesses of one rule", () => {
+  it("asks exactly once per click, also in strict mode, and shows a finished run again without asking", async () => {
+    let held: RuleActivityRun | null = null;
+    const api = stub((method, url) => {
+      if (!url.includes("/policies/")) return undefined;
+      if (method === "POST") { held = done("192.0.2.20"); return { body: held }; }
+      return { body: ready(held) };
+    });
+    mount();
+    await openRule("First rule");
+    expect(await screen.findByText("192.0.2.20")).toBeInTheDocument();
+    expect(api.posts()).toHaveLength(1);
+    expect(api.posts()[0].body).toEqual({ ruleId: "r1" });
+    await closeDrawer();
+    await openRule("First rule");
+    expect(await screen.findByRole("button", { name: "Ask again" })).toBeInTheDocument();
+    expect(api.posts()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Ask again" }));
+    await waitFor(() => expect(api.posts()).toHaveLength(2));
+  });
+
+  it("polls a running question every 2 seconds until it is done", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let asked = false;
+    stub((method, url) => {
+      if (!url.includes("/policies/")) return undefined;
+      if (method === "POST") { asked = true; return { body: run("RUNNING") }; }
+      return { body: ready(asked ? done("192.0.2.30") : null) };
+    });
+    mount();
+    await openRule("First rule");
+    expect(await screen.findByText(/part 1 of 2/)).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(await screen.findByText("192.0.2.30")).toBeInTheDocument();
+    expect(screen.queryByText(/part 1 of 2/)).toBeNull();
+  });
+
+  it("cancels a running question when the detail is closed", async () => {
+    const api = stub((method, url) => url.endsWith("/cancel") ? { body: run("CANCELLED") }
+      : method === "POST" ? { body: run("RUNNING") } : undefined);
+    mount();
+    await openRule("First rule");
+    await screen.findByText(/part 1 of 2/);
+    await closeDrawer();
+    await waitFor(() => expect(api.cancels()).toHaveLength(1));
+    expect(api.cancels()[0].body).toEqual({ runId: "run-1" });
+  });
+
+  it("asks nothing while the install time is unknown and sends the typed start", async () => {
+    const api = stub();
+    mount();
+    await openRule("Third rule");
+    const button = await screen.findByRole("button", { name: "Show accesses from this time" });
+    expect(screen.getByText(/No install time is known/)).toBeInTheDocument();
+    expect(button).toBeDisabled();
+    expect(api.posts()).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText("Start of the period"), { target: { value: "2026-12-01T12:00" } });
+    fireEvent.click(button);
+    await screen.findByText("192.0.2.20");
+    expect(api.posts().map(call => call.body)).toEqual([{ ruleId: "r3", from: "2026-12-01T09:00:00.000Z" }]);
+  });
+
+  it("shows the server's words when asking is refused, and the list stays", async () => {
+    stub(method => method === "POST" ? { status: 403, body: { error: "ACTION_REFUSED", message: "You may not ask Splunk." } } : undefined);
+    mount();
+    await openRule("First rule");
+    expect(await screen.findByText("You may not ask Splunk.")).toBeInTheDocument();
+    await closeDrawer();
+    expect(screen.getByRole("table", { name: "Rules" })).toBeInTheDocument();
+  });
+
+  it("never shows the late answer of an earlier rule under another one", async () => {
+    let answer: (reply: { body: unknown }) => void = () => {};
+    const api = stub((method, url, body) => {
+      if (url.endsWith("/cancel")) return { body: run("CANCELLED") };
+      if (method !== "POST") return undefined;
+      return body?.ruleId === "r1" ? new Promise(resolve => { answer = resolve; }) : { body: done("192.0.2.40") };
+    });
+    mount();
+    await openRule("First rule");
+    await waitFor(() => expect(api.posts()).toHaveLength(1));
+    await closeDrawer();
+    await openRule("Second rule");
+    expect(await screen.findByText("192.0.2.40")).toBeInTheDocument();
+    await act(async () => { answer({ body: run("RUNNING", { runId: "run-late" }) }); });
+    await waitFor(() => expect(api.cancels().map(call => call.body)).toEqual([{ runId: "run-late" }]));
+    expect(screen.getByText("192.0.2.40")).toBeInTheDocument();
+    expect(screen.queryByText(/part 1 of 2/)).toBeNull();
+  });
+});

@@ -66,6 +66,7 @@ export const SCREEN_OWNER_BY_ID: Readonly<Record<ScreenId, ProductModuleId>> = {
   trace: "policy",
   changes: "policy",
   rule_usage: "policy",
+  rule_activity: "policy",
   zone_matrix: "policy",
   cutover: "policy",
   backups: "recovery",
