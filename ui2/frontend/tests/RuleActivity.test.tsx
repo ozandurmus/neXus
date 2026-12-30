@@ -11,9 +11,9 @@ const LIST: RuleActivityList = {
   text: "ticket", excluded: 2, capped: false, total: 3,
   policies: [
     { policyId: "p1", name: "Policy-A", vendor: "CP", containerName: "Container-A", collectedAt: "2026-12-20T10:00:00Z",
-      install: { lastInstall: "2026-12-01T08:00:00Z", basis: "POLICY_INSTALL", crossChecked: false, warning: WARNING, gateways: [] } },
+      install: { lastInstall: "2026-12-01T08:00:00Z", basis: "POLICY_INSTALL", crossChecked: false, warning: WARNING, typed: false, readInstall: "2026-12-01T08:00:00Z", gateways: [] } },
     { policyId: "p2", name: "Policy-B", vendor: "PAN", containerName: "Container-B", collectedAt: "2026-12-20T10:00:00Z",
-      install: { lastInstall: null, basis: null, crossChecked: false, warning: "No install time is known.", gateways: [] } },
+      install: { lastInstall: null, basis: null, crossChecked: false, warning: "No install time is known.", typed: false, readInstall: null, gateways: [] } },
   ],
   rules: [
     rule("p1", "r1", "First rule", true, "USED"),
@@ -85,6 +85,7 @@ const closeDrawer = async () => {
 afterEach(() => {
   vi.useRealTimers(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/");
   splunk.held = null; splunk.asked = () => ({ body: null });
+  window.localStorage.clear();
 });
 
 describe("Rule activity: the list", () => {
@@ -403,5 +404,119 @@ describe("Rule activity: narrowing the opened rule", () => {
     expect(screen.queryByText(/Asking Splunk: part 1 of 1/)).toBeNull();
     await closeDrawer();
     expect(logCancels(api)).toEqual([]);
+  });
+});
+
+describe("Rule activity: a typed install time", () => {
+  const KEY = "nx.ruleActivity.typedInstalls";
+  // 12:30:15 in the display time, GMT+3.
+  // 11:00:00 in the display time.
+  const READ = "2025-03-01T08:00:00Z";
+  const TYPED = "2025-03-10T09:30:15.000Z";
+  const install = (over: Partial<RuleActivityList["policies"][number]["install"]>) => ({ ...LIST.policies[0].install, lastInstall: READ, readInstall: READ, ...over });
+  const listOf = (over: Partial<RuleActivityList["policies"][number]["install"]> = {}): RuleActivityList =>
+    ({ ...LIST, policies: [{ ...LIST.policies[0], install: install(over) }], rules: [LIST.rules[0]] });
+  const typedList = listOf({ lastInstall: TYPED, basis: null, typed: true, warning: "Typed in by hand; not read from a firewall." });
+  const lists = (api: ReturnType<typeof stub>) => api.calls.filter(call => call.url.startsWith("/api/v2/policy/rule-activity?")).map(call => call.url);
+  const sent = (url: string) => new URL(url, "http://localhost").searchParams.getAll("installed");
+  const stored = () => JSON.parse(window.localStorage.getItem(KEY) ?? "{}") as unknown;
+  const serve = (list: RuleActivityList) => stub((method, url) => url.startsWith("/api/v2/policy/rule-activity?") ? { body: list }
+    : method === "POST" ? { body: run("DONE", { from: TYPED, fromSource: "ENTERED" }) } : undefined);
+  const enter = (value: string) => fireEvent.change(screen.getByLabelText("Last install"), { target: { value } });
+  const gone = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  it("sets, changes and removes it, keeps it in the browser, sends it, and keeps the chosen groups", async () => {
+    const api = stub((_method, url) => url.startsWith("/api/v2/policy/rule-activity?")
+      ? { body: sent(url).length ? typedList : listOf() } : undefined);
+    mount();
+    await screen.findByRole("table", { name: "Rules" });
+    expect(sent(lists(api)[0])).toEqual([]);
+    pick("Rules shown", "Enabled (1)");
+    fireEvent.click(screen.getByRole("button", { name: "Set install time" }));
+    expect(screen.getByText("Kept in this browser only. Other people do not see it.")).toBeInTheDocument();
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    enter("2999-01-01T00:00:00");
+    expect(screen.getByRole("alert")).toHaveTextContent("in the future");
+    expect(save).toBeDisabled();
+    enter("2025-03-01T11:00:00");
+    expect(screen.getByRole("alert")).toHaveTextContent("not later than the time read from the firewall");
+    expect(save).toBeDisabled();
+    enter("2025-03-10T12:30:15");
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    expect(await screen.findByText("Typed in by hand")).toBeInTheDocument();
+    expect(stored()).toEqual({ p1: TYPED });
+    expect(sent(lists(api).at(-1)!)).toEqual([`p1|${TYPED}`]);
+    expect(group("Rules shown").getByRole("button", { name: "Enabled (1)" })).toHaveAttribute("aria-pressed", "true");
+    await gone();
+
+    fireEvent.click(screen.getByRole("button", { name: "Change install time" }));
+    expect((screen.getByLabelText("Last install") as HTMLInputElement).value).toMatch(/^2025-03-10T12:30:15/);
+    enter("2025-03-11T12:30:15");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(stored()).toEqual({ p1: "2025-03-11T09:30:15.000Z" }));
+    await gone();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Change install time" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(await screen.findByRole("button", { name: "Set install time" })).toBeInTheDocument();
+    expect(screen.queryByText("Typed in by hand")).toBeNull();
+    expect(stored()).toEqual({});
+    expect(sent(lists(api).at(-1)!)).toEqual([]);
+  });
+
+  it("sends the newest 50 of the stored times and leaves out what is not a past time", async () => {
+    const times = Object.fromEntries(Array.from({ length: 51 }, (_, index) =>
+      [`q${index}`, new Date(Date.UTC(2025, 0, 1, 0, index)).toISOString()]));
+    window.localStorage.setItem(KEY, JSON.stringify({ ...times, bad: "yesterday", late: "2999-01-01T00:00:00Z", odd: 7 }));
+    const api = stub();
+    mount();
+    await screen.findByRole("table", { name: "Rules" });
+    const values = sent(lists(api)[0]);
+    expect(values).toHaveLength(50);
+    expect(values[0]).toBe(`q50|${times.q50}`);
+    expect(values.some(value => value.startsWith("q0|"))).toBe(false);
+  });
+
+  it("searches without them when the stored value is not readable", async () => {
+    window.localStorage.setItem(KEY, "not json");
+    const api = stub();
+    mount();
+    await screen.findByRole("table", { name: "Rules" });
+    expect(sent(lists(api)[0])).toEqual([]);
+  });
+
+  it("offers to remove the held times when the server refuses one", async () => {
+    window.localStorage.setItem(KEY, JSON.stringify({ p1: TYPED }));
+    stub((_method, url) => url.startsWith("/api/v2/policy/rule-activity?") && sent(url).length
+      ? { status: 400, body: { error: "INSTALLED_IN_FUTURE", message: "A typed install time is in the future." } } : undefined);
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove all typed install times" }));
+    expect(await screen.findByRole("table", { name: "Rules" })).toBeInTheDocument();
+    expect(stored()).toEqual({});
+  });
+
+  it("starts both questions of an opened rule at it, without asking for it", async () => {
+    // Held answers since another start are not taken.
+    splunk.held = logRun({ state: "FAILED", message: "An older answer." });
+    splunk.asked = () => ({ body: logRun({ state: "FAILED", message: "No answer.", from: TYPED, fromSource: "ENTERED" }) });
+    const api = serve(typedList);
+    mount();
+    await openRule("First rule");
+    expect(await screen.findByText("The start of the period was typed in.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Start of the period")).toBeNull();
+    expect(api.posts().map(call => call.body)).toEqual([{ ruleId: "r1", from: TYPED }]);
+    fireEvent.click(screen.getByRole("button", { name: "Ask again" }));
+    await waitFor(() => expect(api.posts()).toHaveLength(2));
+    expect(api.posts()[1].body).toEqual({ ruleId: "r1", from: TYPED });
+    fireEvent.click(await screen.findByRole("button", NARROW));
+    await waitFor(() => expect(screen.getByRole("button", ASK_LOG)).toBeEnabled());
+    expect(screen.queryByText("An older answer.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", ASK_LOG));
+    await waitFor(() => expect(api.logPosts().map(call => call.body))
+      .toEqual([{ ruleId: "r1", sinceInstall: true, from: TYPED }]));
   });
 });

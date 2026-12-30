@@ -209,8 +209,8 @@ public final class PolicySplunkLogService implements AutoCloseable {
     }
 
     /**
-     * The same question from the last install of the policy until now. {@code entered} counts only when the install is
-     * unknown.
+     * The same question from the last install of the policy until now. {@code entered} counts when the install is unknown
+     * or earlier than it ({@link RuleTrafficPeriod}).
      */
     Map<String, Object> startSinceInstall(String actor, PolicySnapshot snapshot, String ruleId, String entered) {
         PolicySnapshot.Rule rule = askable(snapshot, ruleId);

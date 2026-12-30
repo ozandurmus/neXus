@@ -25,6 +25,7 @@ public class PolicyRuleActivityService {
     static final int LIMIT = 5_000;
     /** A rule whose comment says it was narrowed is listed only when asked by its UID; the others are only counted. */
     static final String EXCLUDED_WORD = "daraltilmis";
+    static final String TYPED_WARNING = "Typed in by hand; not read from a firewall.";
 
     static final String USED = "USED";
     static final String NO_HIT_SEEN = "NO_HIT_SEEN";
@@ -60,23 +61,34 @@ public class PolicyRuleActivityService {
         this.policies = policies;
     }
 
-    public Map<String, Object> search(String text) {
+    /**
+     * {@code typed}: the install times a person typed, by policy. For each policy the later of the known and the typed
+     * time counts, here only; a policy that is not in the result is ignored.
+     */
+    public Map<String, Object> search(String text, Map<String, Instant> typed) {
         var found = rules.apply(text);
         var installed = installs.of(found.policies().stream().map(PolicyRuleActivityRepository.Policy::policyId)
                 .collect(Collectors.toSet()));
         Map<String, String> collected = new LinkedHashMap<>();
         Map<String, Map<String, Counters>> widened = new HashMap<>();
+        Map<String, Instant> counting = new HashMap<>();
         List<Map<String, Object>> listedPolicies = new ArrayList<>();
         for (var policy : found.policies()) {
             collected.put(policy.policyId(), policy.collectedAt());
             // A Palo Alto rule also runs on the firewalls of the child device groups; the stored counters leave them out.
             if ("PAN".equals(policy.vendor())) widened.put(policy.policyId(), widened(policy.policyId()));
             var install = installed.get(policy.policyId());
+            Instant known = install.lastInstall(), entered = typed.get(policy.policyId());
+            boolean byHand = entered != null && (known == null || entered.isAfter(known));
+            Instant counts = byHand ? entered : known;
+            counting.put(policy.policyId(), counts);
             Map<String, Object> installBody = new LinkedHashMap<>();
-            installBody.put("lastInstall", install.lastInstall() == null ? null : install.lastInstall().toString());
-            installBody.put("basis", install.basis());
-            installBody.put("crossChecked", install.crossChecked());
-            installBody.put("warning", install.warning());
+            installBody.put("lastInstall", counts == null ? null : counts.toString());
+            installBody.put("readInstall", known == null ? null : known.toString());
+            installBody.put("typed", byHand);
+            installBody.put("basis", byHand ? null : install.basis());
+            installBody.put("crossChecked", !byHand && install.crossChecked());
+            installBody.put("warning", byHand ? TYPED_WARNING : install.warning());
             installBody.put("gateways", install.gateways());
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("policyId", policy.policyId());
@@ -93,7 +105,7 @@ public class PolicyRuleActivityService {
             var counters = pan != null ? pan.getOrDefault(key(rule.ruleId(), rule.uid()), NOT_WIDENED)
                     : new Counters(rule.hits(), rule.lastHit(), rule.counterState(),
                             instant(collected.get(rule.policyId())), null);
-            var lastInstall = installed.get(rule.policyId()).lastInstall();
+            var lastInstall = counting.get(rule.policyId());
             var usage = usage(lastInstall, counters.hits(), counters.lastHit(), counters.counterState(), counters.readAt());
             if (lastInstall != null && counters.hits() == null && counters.gap() != null
                     && UNKNOWN.equals(usage.usage())) {

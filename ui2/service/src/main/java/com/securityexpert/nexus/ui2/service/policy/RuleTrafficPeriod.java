@@ -9,7 +9,8 @@ import java.util.Optional;
 
 /**
  * The period from the last install of a policy until now, in whole seconds and at most {@link #MAX_DAYS} days; a longer
- * time since the install is cut to the last of them. A start the person entered counts only when the install is unknown.
+ * time since the install is cut to the last of them. A start the person entered counts when the install is unknown or
+ * when it is later than the known install: of the two, the later one.
  */
 record RuleTrafficPeriod(Instant from, Instant to, String fromSource, boolean shortened) {
 
@@ -18,14 +19,25 @@ record RuleTrafficPeriod(Instant from, Instant to, String fromSource, boolean sh
     static RuleTrafficPeriod sinceInstall(RuleTrafficStart installs, String policyId, String entered, Clock clock) {
         Instant to = clock.instant().truncatedTo(ChronoUnit.SECONDS);
         Optional<Instant> installed = installs.lastInstall(policyId);
-        Instant from = installed.orElseGet(() -> entered(entered)).truncatedTo(ChronoUnit.SECONDS);
+        Optional<Instant> later = installed.map(known -> parsed(entered).filter(known::isBefore).orElse(null));
+        Instant from = (installed.isPresent() ? later.orElse(installed.get()) : entered(entered))
+                .truncatedTo(ChronoUnit.SECONDS);
         if (!from.isBefore(to)) {
             throw new PolicySplunkLogService.Refusal(400, "FROM_IN_FUTURE", "The start of the period is not in the past.");
         }
         Instant earliest = to.minus(Duration.ofDays(MAX_DAYS));
         boolean shortened = from.isBefore(earliest);
-        return new RuleTrafficPeriod(shortened ? earliest : from, to, installed.isPresent() ? "LAST_INSTALL" : "ENTERED",
-                shortened);
+        return new RuleTrafficPeriod(shortened ? earliest : from, to,
+                installed.isPresent() && later.isEmpty() ? "LAST_INSTALL" : "ENTERED", shortened);
+    }
+
+    /** Empty when nothing readable was entered; beside a known install that is ignored. */
+    private static Optional<Instant> parsed(String from) {
+        try {
+            return from == null ? Optional.empty() : Optional.of(Instant.parse(from));
+        } catch (DateTimeParseException unreadable) {
+            return Optional.empty();
+        }
     }
 
     private static Instant entered(String from) {

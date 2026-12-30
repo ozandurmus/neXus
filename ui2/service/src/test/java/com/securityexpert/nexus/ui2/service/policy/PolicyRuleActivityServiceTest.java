@@ -83,7 +83,7 @@ class PolicyRuleActivityServiceTest {
         var installs = mock(PolicyLastInstall.class);
         when(installs.of(any())).thenReturn(Map.of(id, new PolicyLastInstall.Install(
                 Instant.parse(RECENT).minusSeconds(60), "LAST_COMMIT", true, null, List.of())));
-        var body = new PolicyRuleActivityService(text -> found, installs, find).search("marker");
+        var body = new PolicyRuleActivityService(text -> found, installs, find).search("marker", Map.of());
         return (Map<?, ?>) ((List<?>) body.get("rules")).get(0);
     }
 
@@ -97,6 +97,55 @@ class PolicyRuleActivityServiceTest {
         var quiet = listed(id -> Optional.of(judge(PARENT_GROUP, childGroup(0, null))));
         assertEquals("NO_HIT_SEEN", quiet.get("usage"));
         assertEquals(0L, quiet.get("hits"));
+    }
+
+    private static final Instant KNOWN = Instant.parse("2026-12-10T08:00:00Z");
+
+    /** One Check Point rule, its one hit a day after {@link #KNOWN}; its policy and the rule as listed. */
+    private static List<Map<?, ?>> withTyped(Instant known, Map<String, Instant> typed) {
+        var found = new PolicyRuleActivityRepository.Found(
+                List.of(new PolicyRuleActivityRepository.Policy("p1", "CP", "POLICY-TANGO", null, "2026-12-20T00:00:00Z")),
+                List.of(new PolicyRuleActivityRepository.Rule("p1", "r1", "u1", 1, "OBJ-RULE-01", null, "Accept", true,
+                        "marker", 1L, KNOWN.plusSeconds(86_400).toString(), null)), 1, 0);
+        var installs = mock(PolicyLastInstall.class);
+        when(installs.of(any())).thenReturn(Map.of("p1",
+                new PolicyLastInstall.Install(known, known == null ? null : "POLICY_INSTALL", true, null, List.of())));
+        var body = new PolicyRuleActivityService(text -> found, installs, id -> Optional.empty()).search("marker", typed);
+        var policy = (Map<?, ?>) ((List<?>) body.get("policies")).get(0);
+        return List.of((Map<?, ?>) policy.get("install"), (Map<?, ?>) ((List<?>) body.get("rules")).get(0));
+    }
+
+    @Test
+    void aTypedInstallCountsWhenTheInstallIsUnknown() {
+        assertEquals("UNKNOWN", withTyped(null, Map.of()).get(1).get("usage"));
+        var listed = withTyped(null, Map.of("p1", KNOWN));
+        assertEquals(KNOWN.toString(), listed.get(0).get("lastInstall"));
+        assertNull(listed.get(0).get("readInstall"));
+        assertNull(listed.get(0).get("basis"));
+        assertEquals(true, listed.get(0).get("typed"));
+        assertEquals(false, listed.get(0).get("crossChecked"));
+        assertEquals("Typed in by hand; not read from a firewall.", listed.get(0).get("warning"));
+        assertEquals("USED", listed.get(1).get("usage"));
+    }
+
+    @Test
+    void ofTheKnownAndTheTypedInstallTheLaterOneCounts() {
+        Instant typed = KNOWN.plusSeconds(2 * 86_400);
+        var later = withTyped(KNOWN, Map.of("p1", typed));
+        assertEquals(typed.toString(), later.get(0).get("lastInstall"));
+        assertEquals(KNOWN.toString(), later.get(0).get("readInstall"));
+        assertEquals(true, later.get(0).get("typed"));
+        assertEquals("NO_HIT_SEEN", later.get(1).get("usage"));
+
+        for (var entries : List.of(Map.of("p1", KNOWN.minusSeconds(1)), Map.of("p1", KNOWN), Map.of("other", typed))) {
+            var read = withTyped(KNOWN, entries);
+            assertEquals(KNOWN.toString(), read.get(0).get("lastInstall"));
+            assertEquals(false, read.get(0).get("typed"));
+            assertEquals("POLICY_INSTALL", read.get(0).get("basis"));
+            assertEquals(true, read.get(0).get("crossChecked"));
+            assertNull(read.get(0).get("warning"));
+            assertEquals("USED", read.get(1).get("usage"));
+        }
     }
 
     @Test
