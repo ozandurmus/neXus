@@ -23,6 +23,10 @@ Check Point, by the stored UID (Palo Alto: its fixed index, `rule="<name>"` and 
 `-` stands for a value the log does not have, so that `stats` counts the event and does not drop it. A port or protocol
 (ICMP) is turned back into an empty value; a source or destination is shown as `-`.
 
+For a rule with traffic the same view also holds the panel "Narrow this rule from a log" of the rule detail, reused
+unchanged: its Splunk question has its own period (31, 62 or 93 days), not the time since the last install, and who may
+use it is unchanged.
+
 ## How it differs from the 2026-12-27 record
 
 | | 2026-12-27 | Here |

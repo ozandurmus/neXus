@@ -44,6 +44,9 @@ function stub(handle: (method: string, url: string, body: Record<string, unknown
     if (url === "/session/status") return new Response(JSON.stringify({ csrf_token: "t" }), { status: 200 });
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
     calls.push({ method, url, body });
+    // The narrowing panel's own reads: whether the person may upload a log, and the state of its Splunk question.
+    if (url.includes("/offline-analyses?")) return new Response(JSON.stringify({ analyses: [], canManage: true }), { status: 200 });
+    if (url.includes("/splunk-log")) return new Response(JSON.stringify({ availability: "READY", ruleKey: "UID", run: null }), { status: 200 });
     const reply = await (handle(method, url, body)
       ?? { body: url.startsWith("/api/v2/policy/rule-activity?") ? LIST : method === "GET" ? ready() : done("192.0.2.20") });
     return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200 });
@@ -61,6 +64,8 @@ const pick = (name: "Rules shown" | "Use since the install", button: string) => 
 const listed = () => within(screen.getByRole("table", { name: "Rules" })).queryAllByRole("button", { name: /Show accesses of rule/ })
   .map(button => button.textContent);
 const openRule = async (name: string) => fireEvent.click(await screen.findByRole("button", { name: new RegExp(`Show accesses of rule .*${name}`) }));
+const NARROW = { name: "Narrow this rule from a log" };
+const PANEL_LINE = /Suggestions for a narrower rule use their own period/;
 const closeDrawer = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -240,5 +245,58 @@ describe("Rule activity: the accesses of one rule", () => {
     await waitFor(() => expect(api.cancels().map(call => call.body)).toEqual([{ runId: "run-late" }]));
     expect(screen.getByText("192.0.2.40")).toBeInTheDocument();
     expect(screen.queryByText(/part 1 of 2/)).toBeNull();
+  });
+});
+
+describe("Rule activity: narrowing the opened rule", () => {
+  const listWith = (over: Partial<RuleActivityList["rules"][number]>) => ({ ...LIST, rules: [{ ...LIST.rules[0], ...over }] });
+  const server = (list: RuleActivityList, found: number, state: "READY" | "NOT_SET_UP" = "READY") => stub((method, url) => {
+    if (url.startsWith("/api/v2/policy/rule-activity?")) return { body: list };
+    if (method === "POST") return { body: found ? done("192.0.2.20") : run("DONE") };
+    return { body: { ...ready(), availability: state } };
+  });
+  const open = async () => {
+    mount();
+    await openRule("First rule");
+  };
+
+  it("offers it for a used, enabled, allowing rule, also when Splunk is not set up", async () => {
+    const api = server(LIST, 0, "NOT_SET_UP");
+    await open();
+    expect(await screen.findByRole("button", NARROW)).toBeInTheDocument();
+    expect(screen.getByText(PANEL_LINE)).toBeInTheDocument();
+    expect(screen.getByText(/Splunk is not set up/)).toBeInTheDocument();
+    expect(api.posts()).toHaveLength(0);
+  });
+
+  it("offers it when the use is unknown but accesses were found", async () => {
+    server(listWith({ usage: "UNKNOWN" }), 1);
+    await open();
+    expect(await screen.findByRole("button", NARROW)).toBeInTheDocument();
+  });
+
+  it.each<[string, Partial<RuleActivityList["rules"][number]>, number]>([
+    ["a rule with no hit seen and no access", { usage: "NO_HIT_SEEN" }, 0],
+    ["a disabled rule", { enabled: false }, 1],
+    ["a dropping rule", { action: "drop" }, 1],
+  ])("does not offer it for %s", async (_name, over, found) => {
+    const api = server(listWith(over), found);
+    await open();
+    await screen.findByRole("table", { name: "Accesses that passed" });
+    expect(screen.queryByRole("button", NARROW)).toBeNull();
+    expect(screen.queryByText(PANEL_LINE)).toBeNull();
+    expect(api.calls.filter(call => call.url.includes("/offline-analyses?"))).toHaveLength(0);
+  });
+
+  it("keeps the opened panel through Ask again, also when only the accesses made it appear", async () => {
+    const api = server(listWith({ usage: "UNKNOWN" }), 1);
+    await open();
+    fireEvent.click(await screen.findByRole("button", NARROW));
+    const panel = screen.getByRole("group", NARROW);
+    fireEvent.click(screen.getByRole("button", { name: "Ask again" }));
+    expect(screen.getByRole("group", NARROW)).toBe(panel);
+    await waitFor(() => expect(api.posts()).toHaveLength(2));
+    await screen.findByText("192.0.2.20");
+    expect(screen.getByRole("group", NARROW)).toBe(panel);
   });
 });

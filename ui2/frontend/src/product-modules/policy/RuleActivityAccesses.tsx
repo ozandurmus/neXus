@@ -9,6 +9,9 @@ import { downloadText } from "../../ui-kit/csv";
 import { DataTable, type DataColumn } from "../../ui-kit/DataTable";
 import { displayInputToIso, formatStamp } from "../../ui-kit/time";
 import { m3 } from "../../theme/m3Theme";
+import { mayNarrow } from "./narrowingEligibility";
+import { PolicyRuleTightening } from "./PolicyRuleTightening";
+import { ruleLabel } from "./ruleLabel";
 
 const POLL_MS = 2_000;
 const PAGE = 50;
@@ -172,6 +175,10 @@ export function RuleAccesses({ view, onAskAgain, onCancel }: {
   const [fileError, setFileError] = useState("");
   const [fetching, setFetching] = useState(false);
   const runId = run?.runId;
+  // Kept once shown: "Ask again" empties the run for a moment, and the panel must keep what the person did in it.
+  const narrowable = useRef(false);
+  if (availability !== undefined && availability !== "UNSUPPORTED" && mayNarrow(policy.vendor, rule, rule.section)
+    && (rule.usage === "USED" || (run?.state === "DONE" && run.total > 0))) narrowable.current = true;
   useEffect(() => { setOffset(0); setFileError(""); }, [runId]);
 
   const running = run?.state === "RUNNING";
@@ -188,10 +195,10 @@ export function RuleAccesses({ view, onAskAgain, onCancel }: {
   };
 
   const line = (text: string) => <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{text}</Typography>;
-  if (availability === "NOT_SET_UP") return line("Splunk is not set up. A Security Admin sets it up under Administration, Notifications and logging, Splunk integration.");
   if (availability === "UNSUPPORTED") return line("Splunk cannot be asked for the rules of this policy.");
 
-  return <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+  const accesses = availability === "NOT_SET_UP" ? line("Splunk is not set up. A Security Admin sets it up under Administration, Notifications and logging, Splunk integration.")
+    : <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
     {view.byName && line("Splunk is asked by the name of the rule. Traffic of another rule with the same name on another firewall is in the answer too; traffic from before the rule was renamed is not.")}
     {needFrom && availability === "READY" && <>
       <Alert severity="warning">The last install time of this policy is unknown. {policy.install.warning}</Alert>
@@ -226,5 +233,16 @@ export function RuleAccesses({ view, onAskAgain, onCancel }: {
       {run?.state === "DONE" && run.total > 0 && <Button variant="outlined" size="small" disabled={fetching} onClick={() => void download()}>Download CSV</Button>}
       {!needFrom && !busy && !running && (run || error) && <Button variant="outlined" size="small" onClick={() => onAskAgain()}>Ask again</Button>}
     </Box>
+  </Box>;
+
+  return <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+    {accesses}
+    {/* The panel shows nothing to a user who may not upload a log; the line above it then goes too. */}
+    {narrowable.current && <Box sx={{ minWidth: 0, "& > div:empty, & > p:has(+ div:empty)": { display: "none" } }}>
+      {line("Suggestions for a narrower rule use their own period, not the time since the last install. A longer period misses fewer rare accesses.")}
+      <Box sx={{ minWidth: 0 }}>
+        <PolicyRuleTightening key={ruleKey(rule)} policy={policy.policyId} vendor={policy.vendor} ruleId={rule.ruleId} ruleName={ruleLabel(rule.number, rule.name, undefined, { hash: true })} />
+      </Box>
+    </Box>}
   </Box>;
 }
