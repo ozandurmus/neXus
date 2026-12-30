@@ -182,7 +182,7 @@ class CpChangedPoliciesTest {
         assertEquals(not(Reason.OTHER_CHANGE), CpChangedPolicies.calculate(
                 new Session(List.of(known, change(MODIFY, ObjectKind.OTHER, "x")), false), domain));
         assertEquals(not(Reason.OTHER_CHANGE), CpChangedPolicies.calculate(
-                new Session(List.of(change(Operation.OTHER, RULE, "r1")), false), domain));
+                new Session(List.of(change(Operation.OTHER, RULE, "nowhere")), false), domain));
         assertEquals(not(Reason.NO_STORED_POLICY), CpChangedPolicies.calculate(new Session(List.of(known), false), List.of()));
     }
 
@@ -215,6 +215,26 @@ class CpChangedPoliciesTest {
         var nat = change(DELETE, RULE, "n3");
         assertEquals(read("p1", "p2", "p3"), answer(domain, nat, object, rule, rule));
         assertEquals(not(Reason.UID_NOT_STORED), answer(domain, rule, object, change(ADD, RULE, "new")));
+    }
+
+    @Test void anUnlistedOperationIsNarrowedOnlyWhenTheStoredUidsNameOnePolicy() {
+        var domain = List.of(new Policy("p1").rule("r1", "h1").rule("r2", "h1"), new Policy("p2").rule("r3", "h1"),
+                new Policy("p3").rule("shared", "h1"), new Policy("p4").rule("shared", "h1"));
+        var added = change(Operation.OTHER, RULE, "new-rule");
+        assertEquals(read("p1"), answer(domain, added, change(MODIFY, RULE, "r1"), change(MODIFY, RULE, "r2")));
+        assertEquals(read("p1"), answer(domain, change(Operation.OTHER, RULE, "r2")));
+        // A new rule named only by the measured word is taken the same way once another change carries an unlisted one.
+        assertEquals(read("p1"), answer(domain, added, change(MODIFY, RULE, "other-new"), change(MODIFY, RULE, "r1")));
+        // No stored uid, stored uids in two policies, or a shared layer: it cannot be told.
+        assertEquals(not(Reason.OTHER_CHANGE), answer(domain, added));
+        assertEquals(not(Reason.OTHER_CHANGE), answer(domain, added, change(MODIFY, RULE, "r1"), change(MODIFY, RULE, "r3")));
+        assertEquals(not(Reason.OTHER_CHANGE), answer(domain, added, change(MODIFY, RULE, "shared")));
+        // An object, or anything that is no access rule, keeps it open.
+        assertEquals(not(Reason.OTHER_CHANGE), answer(domain, change(MODIFY, RULE, "r1"), change(Operation.OTHER, OBJECT, "h1")));
+        assertEquals(not(Reason.OTHER_CHANGE),
+                answer(domain, change(MODIFY, RULE, "r1"), change(Operation.OTHER, ObjectKind.OTHER, "x")));
+        // Without an unlisted operation a missing uid stays undetermined.
+        assertEquals(not(Reason.UID_NOT_STORED), answer(domain, change(MODIFY, RULE, "r1"), change(MODIFY, RULE, "gone")));
     }
 
     @Test void aReadIsNeverEmpty() {

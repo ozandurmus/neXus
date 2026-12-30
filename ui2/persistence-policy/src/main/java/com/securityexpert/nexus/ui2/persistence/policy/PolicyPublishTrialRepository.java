@@ -4,11 +4,13 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -21,9 +23,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
 /**
- * The stored side of the silent publish trial (PO 2026-12-28; {@code policy_publish_trial}). It reads published sessions, stored
+ * The stored side of the publish trial (PO 2026-12-28; {@code policy_publish_trial}). It reads published sessions, stored
  * policies and the job ledger and writes only the trial's own result rows and the judged mark of a session. It writes no job, no
- * trigger scope and no policy; the decisions are the caller's.
+ * trigger scope and no policy; the decisions are the caller's. A result with a policy list is saved as waiting for its read,
+ * which {@link PolicyEventTriggerRepository} starts or closes.
  *
  * <p>Every step is one transaction behind one fleet-wide advisory lock taken without waiting, so one runner acts at a time and a
  * restart neither loses nor repeats a result. Until its final writes the transaction holds no row lock.</p>
@@ -53,28 +56,37 @@ public class PolicyPublishTrialRepository {
 
     /**
      * One result. {@code reason} null: the policies would have been read. {@code uidFound}/{@code uidNotFound} null: not counted.
-     * {@code earlierDigests} null: no earlier copy is kept. {@code checkOutcome} null: not checked (yet).
+     * {@code knownUids}: per stored policy, the changed uids it held when the result was judged.
      */
     public record Result(UUID trialId, String sourceId, Binding binding, List<String> sessionUids, Instant firstPublishedAt,
             Instant lastPublishedAt, Instant judgedAt, String reason, List<String> policyIds, Integer uidFound, Integer uidNotFound,
-            Map<String, String> earlierDigests, String checkOutcome, String checkReason) {}
+            Map<String, List<String>> knownUids) {}
 
-    /** A result that would have read, whose next completed read of the domain is there. */
+    /** A result with a policy list, each of whose policies has a completed read submitted after its last publish. */
     public record Waiting(UUID trialId, String sourceId, Binding binding, List<String> sessionUids, Instant firstPublishedAt,
-            Instant lastPublishedAt, List<String> policyIds, Map<String, String> earlierDigests) {}
-    /** The domain's row of one completed read; {@code status} is COLLECTING, COLLECTED or REUSED. */
-    public record Read(Instant finishedAt, String status, boolean complete) {}
+            Instant lastPublishedAt, List<String> policyIds, Map<String, List<String>> knownUids) {}
 
-    /** Counts over the retained results; every number counts results, except the two uid sums. */
+    /**
+     * What the newest publish did. {@code state}: JUDGING (not judged yet), PENDING (a read is waiting to start), STARTED,
+     * NOT_STARTED, or NOT_RECORDED (a result from before reads at publish). {@code reason} is a closed word or null,
+     * {@code policies} the size of its policy list and {@code started} the reads started for it.
+     */
+    public record LastPublish(Instant publishedAt, String state, String reason, int policies, int started) {}
+
+    /** Counts over the retained results; every number counts results, except the two uid sums. {@code lastPublish} null: none. */
     public record Summary(long judged, long wouldRead, Map<String, Long> notDetermined, long waitingForRead, long match,
-            long missed, long extra, Map<String, Long> notEvaluable, long uidFound, long uidNotFound) {}
+            long missed, long extra, Map<String, Long> notEvaluable, long uidFound, long uidNotFound, LastPublish lastPublish) {}
 
-    /** Sources with an unjudged published session that has been quiet since {@code quietSince}, oldest first. */
-    public List<String> quietSources(Instant quietSince, int limit) {
+    /**
+     * Sources with an unjudged published session that has been quiet since {@code quietSince}, or whose first one was published
+     * at or before {@code waitedSince}; oldest first.
+     */
+    public List<String> quietSources(Instant quietSince, Instant waitedSince, int limit) {
         return transactions.inTransaction(db -> db.fetch("select event_source_id from policy_publish_session "
                 + "where trial_id is null and published_at is not null group by event_source_id "
-                + "having min(last_seen_at) <= {0}::timestamptz order by min(published_at), event_source_id limit {1}",
-                utc(quietSince), limit).map(r -> r.get("event_source_id", String.class)));
+                + "having min(last_seen_at) <= {0}::timestamptz or min(published_at) <= {1}::timestamptz "
+                + "order by min(published_at), event_source_id limit {2}",
+                utc(quietSince), utc(waitedSince), limit).map(r -> r.get("event_source_id", String.class)));
     }
 
     /** Runs {@code work} in one transaction; empty (nothing run) when another runner holds the lock. */
@@ -146,86 +158,80 @@ public class PolicyPublishTrialRepository {
             return snapshots.find(policyId);
         }
 
-        /** A read of the domain that was already submitted at {@code publishedAt} and had not finished by then. */
-        public boolean readOverlapped(Binding binding, Instant publishedAt) {
-            return exists("select 1 from " + DOMAIN_READS + "and j.submitted_at <= {2}::timestamptz "
-                    + "and (j.finished_at is null or j.finished_at >= {2}::timestamptz) limit 1",
-                    binding.managerDeviceId(), binding.domainRef(), utc(publishedAt));
-        }
-
-        /** A read of the domain submitted after {@code publishedAt} that has already started on it. */
-        public boolean readSince(Binding binding, Instant publishedAt) {
-            return exists("select 1 from " + DOMAIN_READS + "and j.submitted_at > {2}::timestamptz limit 1",
-                    binding.managerDeviceId(), binding.domainRef(), utc(publishedAt));
-        }
-
-        /** When the newest complete read of the whole domain before {@code publishedAt} was submitted. */
-        public Optional<Instant> lastCompleteReadBefore(Binding binding, Instant publishedAt) {
-            Record r = db.fetchOne("select max(j.submitted_at) as at from " + DOMAIN_READS + "and p.policy_id = '' "
-                    + "and d.complete and j.submitted_at <= {2}::timestamptz",
-                    binding.managerDeviceId(), binding.domainRef(), utc(publishedAt));
-            return Optional.ofNullable(instant(r, "at"));
-        }
-
-        /**
-         * A publish of the same domain received inside {@code (after, upTo]} that is none of {@code own}: by any source bound to
-         * this manager and this domain or the whole manager.
-         */
-        public boolean otherPublish(Binding binding, Instant after, Instant upTo, List<String> own) {
-            return exists("select 1 from policy_publish_session s join event_intake_source e on e.source_id = s.event_source_id "
-                    + "where e.manager_device_id = {0} and (e.manager_domain_ref is null or e.manager_domain_ref = {1}) "
-                    + "and s.published_at > {2}::timestamptz and s.published_at <= {3}::timestamptz "
-                    + "and s.session_uid <> all({4}) limit 1",
-                    binding.managerDeviceId(), binding.domainRef(), utc(after), utc(upTo), own.toArray(String[]::new));
-        }
-
         /** Stores a result and marks its sessions judged; a session already judged rolls the whole step back. */
         public void save(Result result) {
+            boolean determined = result.reason() == null;
             db.execute("insert into policy_publish_trial (trial_id, event_source_id, manager_device_id, domain_ref, session_uids, "
                     + "first_published_at, last_published_at, judged_at, reason, would_read, uid_found, uid_not_found, "
-                    + "earlier_digests, check_outcome, check_reason, checked_at) values ({0}, {1}, {2}, {3}, {4}, "
+                    + "known_uids, read_state, read_reason, read_pending, read_jobs) values ({0}, {1}, {2}, {3}, {4}, "
                     + "{5}::timestamptz, {6}::timestamptz, {7}::timestamptz, {8}, {9}, {10}::integer, {11}::integer, {12}::jsonb, "
-                    + "{13}, {14}, {15}::timestamptz)",
+                    + "{13}, {14}, {15}, '{}'::text[])",
                     result.trialId(), result.sourceId(),
                     result.binding() == null ? null : result.binding().managerDeviceId(),
                     result.binding() == null ? null : result.binding().domainRef(),
                     result.sessionUids().toArray(String[]::new), utc(result.firstPublishedAt()), utc(result.lastPublishedAt()),
                     utc(result.judgedAt()), result.reason(), result.policyIds().toArray(String[]::new), result.uidFound(),
-                    result.uidNotFound(), json(result.earlierDigests()), result.checkOutcome(), result.checkReason(),
-                    result.checkOutcome() == null ? null : utc(result.judgedAt()));
+                    result.uidNotFound(), json(result.knownUids()), determined ? "PENDING" : "NOT_STARTED", result.reason(),
+                    result.policyIds().toArray(String[]::new));
             int marked = db.execute("update policy_publish_session set trial_id = {0} where event_source_id = {1} "
                     + "and session_uid = any({2}) and trial_id is null",
                     result.trialId(), result.sourceId(), result.sessionUids().toArray(String[]::new));
             if (marked != result.sessionUids().size()) throw new IllegalStateException("POLICY_PUBLISH_TRIAL_SESSION_TAKEN");
         }
 
-        /** The unchecked results whose next completed read of the domain (submitted after the publish) is there, oldest first. */
+        /**
+         * The unchecked results each of whose listed policies has a completed read submitted after the last publish (a read of
+         * the policy alone, or one of its domain), oldest first.
+         */
         public List<Waiting> readable(int limit) {
             return db.fetch("select t.trial_id, t.event_source_id, t.manager_device_id, t.domain_ref, t.session_uids, "
-                    + "t.first_published_at, t.last_published_at, t.would_read, t.earlier_digests::text as earlier "
-                    + "from policy_publish_trial t where t.reason is null and t.check_outcome is null and exists ("
+                    + "t.first_published_at, t.last_published_at, t.would_read, t.known_uids::text as known "
+                    + "from policy_publish_trial t where t.reason is null and t.check_outcome is null and not exists ("
+                    + "select 1 from unnest(t.would_read) as listed(policy_id) where not exists ("
                     + "select 1 from jobs j join policy_collection_request p on p.job_id = j.job_id "
-                    + "join cp_policy_domain_run d on d.job_id = j.job_id and d.source_id = p.source_id and d.domain_ref = t.domain_ref "
-                    + "where p.source_id = t.manager_device_id and p.domain_ref in ('', t.domain_ref) and p.policy_id = '' "
-                    + "and p.mode <> 'CONFIG_LOG_BACKFILL' and j.state = 'COMPLETED' and j.submitted_at > t.last_published_at) "
+                    + "where p.source_id = t.manager_device_id and j.state = 'COMPLETED' and j.submitted_at > t.last_published_at "
+                    + "and p.mode not in ('CONFIG_LOG_BACKFILL', 'OBJECTS') and (p.policy_id = listed.policy_id "
+                    + "or (p.policy_id = '' and p.domain_ref in ('', t.domain_ref) and exists (select 1 from cp_policy_domain_run d "
+                    + "where d.job_id = j.job_id and d.source_id = p.source_id and d.domain_ref = t.domain_ref))))) "
                     + "order by t.judged_at, t.trial_id limit {0}", limit)
                     .map(r -> new Waiting(r.get("trial_id", UUID.class), r.get("event_source_id", String.class),
                             new Binding(r.get("manager_device_id", String.class), r.get("domain_ref", String.class)),
                             List.of(r.get("session_uids", String[].class)), instant(r, "first_published_at"),
                             instant(r, "last_published_at"), List.of(r.get("would_read", String[].class)),
-                            digests(r.get("earlier", String.class))));
+                            known(r.get("known", String.class))));
         }
 
-        /** The first completed read of the whole domain submitted after {@code publishedAt}. */
-        public Optional<Read> nextRead(Binding binding, Instant publishedAt) {
-            return db.fetch("select j.finished_at, d.status, d.complete from " + DOMAIN_READS + "and p.policy_id = '' "
-                    + "and j.state = 'COMPLETED' and j.submitted_at > {2}::timestamptz order by j.submitted_at, j.job_id limit 1",
-                    binding.managerDeviceId(), binding.domainRef(), utc(publishedAt)).stream().findFirst()
-                    .map(r -> new Read(instant(r, "finished_at"), r.get("status", String.class),
-                            Boolean.TRUE.equals(r.get("complete", Boolean.class))));
+        /** Whether a completed read of the domain submitted after {@code publishedAt} kept the earlier copy (REUSED). */
+        public boolean reusedSince(Binding binding, Instant publishedAt) {
+            return exists("select 1 from " + DOMAIN_READS + "and p.policy_id = '' and j.state = 'COMPLETED' "
+                    + "and d.status = 'REUSED' and j.submitted_at > {2}::timestamptz limit 1",
+                    binding.managerDeviceId(), binding.domainRef(), utc(publishedAt));
         }
 
-        /** Records the check of one result and drops its earlier digests. */
+        /** The newest publish of this domain received before {@code publishedAt} that is none of {@code own}. */
+        public Optional<Instant> publishBefore(Binding binding, Instant publishedAt, List<String> own) {
+            Record r = db.fetchOne("select max(s.published_at) as at from policy_publish_session s "
+                    + "join event_intake_source e on e.source_id = s.event_source_id "
+                    + "where e.manager_device_id = {0} and (e.manager_domain_ref is null or e.manager_domain_ref = {1}) "
+                    + "and s.published_at < {2}::timestamptz and s.session_uid <> all({3})",
+                    binding.managerDeviceId(), binding.domainRef(), utc(publishedAt), own.toArray(String[]::new));
+            return Optional.ofNullable(instant(r, "at"));
+        }
+
+        /**
+         * The changed uids of published sessions of this domain that are none of {@code own}, received after {@code since}: a
+         * rule one of them names was changed by another publish.
+         */
+        public Set<String> changedElsewhere(Binding binding, List<String> own, Instant since) {
+            return new HashSet<>(db.fetch("select distinct c.object_uid from policy_publish_change c "
+                    + "join event_intake_source e on e.source_id = c.event_source_id "
+                    + "where e.manager_device_id = {0} and (e.manager_domain_ref is null or e.manager_domain_ref = {1}) "
+                    + "and c.session_uid <> all({2}) and c.received_at > {3}::timestamptz limit 100000",
+                    binding.managerDeviceId(), binding.domainRef(), own.toArray(String[]::new), utc(since))
+                    .map(r -> r.get("object_uid", String.class)));
+        }
+
+        /** Records the check of one result. */
         public void checked(UUID trialId, String outcome, String reason, Integer missed, Integer extra, Instant at) {
             db.execute("update policy_publish_trial set check_outcome = {0}, check_reason = {1}, missed_count = {2}::integer, "
                     + "extra_count = {3}::integer, checked_at = {4}::timestamptz, earlier_digests = null "
@@ -255,25 +261,43 @@ public class PolicyPublishTrialRepository {
                     + "from policy_publish_trial");
             return new Summary(r.get("judged", Long.class), r.get("would_read", Long.class), notDetermined,
                     r.get("waiting", Long.class), r.get("matched", Long.class), r.get("missed", Long.class),
-                    r.get("extra", Long.class), notEvaluable, r.get("uid_found", Long.class), r.get("uid_not_found", Long.class));
+                    r.get("extra", Long.class), notEvaluable, r.get("uid_found", Long.class), r.get("uid_not_found", Long.class),
+                    lastPublish(db));
         });
     }
 
-    private static String json(Map<String, String> digests) {
-        if (digests == null) return null;
+    /** A published session nobody judged yet, when newer than every result; else the newest result. */
+    private static LastPublish lastPublish(DSLContext db) {
+        Instant unjudged = instant(db.fetchOne("select max(published_at) as at from policy_publish_session "
+                + "where trial_id is null and published_at is not null"), "at");
+        Record r = db.fetch("select last_published_at, read_state, read_reason, cardinality(would_read) as policies, "
+                + "coalesce(cardinality(read_jobs), 0) as started from policy_publish_trial "
+                + "order by last_published_at desc, judged_at desc limit 1").stream().findFirst().orElse(null);
+        if (unjudged != null && (r == null || unjudged.isAfter(instant(r, "last_published_at")))) {
+            return new LastPublish(unjudged, "JUDGING", null, 0, 0);
+        }
+        if (r == null) return null;
+        String state = r.get("read_state", String.class);
+        return new LastPublish(instant(r, "last_published_at"), state == null ? "NOT_RECORDED" : state,
+                r.get("read_reason", String.class), r.get("policies", Integer.class), r.get("started", Integer.class));
+    }
+
+    private static String json(Map<String, List<String>> known) {
+        if (known == null) return null;
         try {
-            return JSON.writeValueAsString(digests);
+            return JSON.writeValueAsString(known);
         } catch (JsonProcessingException impossible) {
             throw new IllegalStateException(impossible);
         }
     }
 
-    private static Map<String, String> digests(String json) {
-        if (json == null) return null;
+    /** Empty for a result judged before the known uids were kept. */
+    private static Map<String, List<String>> known(String json) {
+        if (json == null) return Map.of();
         try {
-            return JSON.readValue(json, new TypeReference<Map<String, String>>() {});
+            return JSON.readValue(json, new TypeReference<Map<String, List<String>>>() {});
         } catch (JsonProcessingException invalid) {
-            throw new IllegalStateException("POLICY_PUBLISH_TRIAL_DIGESTS_INVALID", invalid);
+            throw new IllegalStateException("POLICY_PUBLISH_TRIAL_KNOWN_INVALID", invalid);
         }
     }
 

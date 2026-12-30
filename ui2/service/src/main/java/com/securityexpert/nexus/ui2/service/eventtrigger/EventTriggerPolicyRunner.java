@@ -133,24 +133,7 @@ public final class EventTriggerPolicyRunner {
         String domain = source.domainRef() == null ? "" : source.domainRef();
         scope.lockManager(manager.sourceId());
         String[] cap = new String[1];
-        var activity = new EventTriggerSubmitDecisionService.JobActivity() {
-            @Override public boolean backupJobNonTerminal(EventTriggerSubmitDecisionService.Target target) {
-                return scope.backupActive(manager.sourceId());
-            }
-
-            @Override public boolean sourceJobNonTerminal(EventTriggerSubmitDecisionService.Target target) {
-                return scope.sourceBusy(manager.sourceId());
-            }
-
-            @Override public boolean debounceOpen(ParsedPolicyChangeEvent event, EventTriggerSubmitDecisionService.Target target,
-                    Instant at) {
-                var reads = scope.reads(manager.sourceId(), domain, at.minus(inForce.unitCooldown()), at.minus(HOUR));
-                if (reads.unitSinceCooldown() > 0) cap[0] = "UNIT_COOLDOWN";
-                else if (reads.unitTriggersLastHour() >= inForce.unitHourlyCap()) cap[0] = "UNIT_HOURLY_CAP";
-                else if (reads.fleetTriggersLastHour() >= inForce.fleetHourlyCap()) cap[0] = "FLEET_HOURLY_CAP";
-                return cap[0] != null;
-            }
-        };
+        var activity = activity(scope, manager.sourceId(), domain, inForce, cap);
         // A scope is dirtied by a succeeded policy change only (FAILED and UNKNOWN never reach it); the decision needs no more.
         var event = new ParsedPolicyChangeEvent(vendor.eventVendor(), EventClass.POLICY_INSTALLED, EventOutcome.SUCCEEDED,
                 null, null, null, null, "0".repeat(64));
@@ -162,6 +145,32 @@ public final class EventTriggerPolicyRunner {
         if (!scope.hasStoredPolicy(manager.sourceId(), domain)) return close(scope, "NO_BASELINE_SNAPSHOT");
         boolean made = scope.submit(manager, domain, now).isPresent();
         return new Result(null, outcome, made);
+    }
+
+    /**
+     * What the stored job rows say about a unit (a manager and one of its domains, or '' for all of it); {@code cap} takes the
+     * word of the cap that answered "debounce open".
+     */
+    static EventTriggerSubmitDecisionService.JobActivity activity(PolicyEventTriggerRepository.Scope scope,
+            String managerId, String domain, EventTriggerTiming inForce, String[] cap) {
+        return new EventTriggerSubmitDecisionService.JobActivity() {
+            @Override public boolean backupJobNonTerminal(EventTriggerSubmitDecisionService.Target target) {
+                return scope.backupActive(managerId);
+            }
+
+            @Override public boolean sourceJobNonTerminal(EventTriggerSubmitDecisionService.Target target) {
+                return scope.sourceBusy(managerId);
+            }
+
+            @Override public boolean debounceOpen(ParsedPolicyChangeEvent event, EventTriggerSubmitDecisionService.Target target,
+                    Instant at) {
+                var reads = scope.reads(managerId, domain, at.minus(inForce.unitCooldown()), at.minus(HOUR));
+                if (reads.unitSinceCooldown() > 0) cap[0] = "UNIT_COOLDOWN";
+                else if (reads.unitTriggersLastHour() >= inForce.unitHourlyCap()) cap[0] = "UNIT_HOURLY_CAP";
+                else if (reads.fleetTriggersLastHour() >= inForce.fleetHourlyCap()) cap[0] = "FLEET_HOURLY_CAP";
+                return cap[0] != null;
+            }
+        };
     }
 
     private static Result defer(PolicyEventTriggerRepository.Scope scope, String reason, Outcome decision) {
