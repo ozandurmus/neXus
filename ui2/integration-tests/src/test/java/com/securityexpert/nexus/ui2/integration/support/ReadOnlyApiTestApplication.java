@@ -331,8 +331,19 @@ public final class ReadOnlyApiTestApplication implements AutoCloseable {
 
     /** An account that is switched on and reads from {@link #ALLOWED}. */
     public Account account(String names, int requestsPerMinute, int deviceListsPerMinute, int parallel) {
+        return account(names, java.util.Arrays.stream(ReadOnlyApiRoutes.Feature.values()).map(Enum::name).toList(), ALLOWED,
+                requestsPerMinute, deviceListsPerMinute, parallel);
+    }
+
+    /**
+     * The same with what the account may read and the one address it reads from; {@link #account(String, int, int, int)} may read
+     * everything on the list. A test with many refusals takes addresses of its own: above 60 a minute from one address they share
+     * one usage row, for every account that reads from there.
+     */
+    public Account account(String names, List<String> features, String address, int requestsPerMinute, int deviceListsPerMinute,
+            int parallel) {
         Map<String, Object> made = accounts().create(Ui2Rows.ACTOR, new ApiAccountService.Entry("Synthetic system " + tag(),
-                "Synthetic test", "Synthetic person", names, List.of(ALLOWED), requestsPerMinute, deviceListsPerMinute, parallel),
+                "Synthetic test", "Synthetic person", names, List.of(address), features, requestsPerMinute, deviceListsPerMinute, parallel),
                 "Synthetic: made for this test");
         String id = (String) made.get("account_id");
         accounts().switchAccount(Ui2Rows.ACTOR, id, true, "Synthetic: on for this test");

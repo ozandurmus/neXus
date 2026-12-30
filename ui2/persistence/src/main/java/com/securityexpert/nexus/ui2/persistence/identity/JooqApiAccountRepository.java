@@ -55,13 +55,14 @@ public final class JooqApiAccountRepository implements ApiAccountRepository {
             }
             List<Account> accounts = new ArrayList<>();
             for (Record r : db.fetch("select account_id, display_name, purpose, responsible_person, names_mode, "
-                    + "allowed_addresses::text[] as addresses, enabled, requests_per_minute, device_lists_per_minute, "
+                    + "allowed_addresses::text[] as addresses, allowed_features, enabled, requests_per_minute, device_lists_per_minute, "
                     + "parallel_requests, revision, reason, created_by, created_at, changed_by, changed_at "
                     + "from api_account order by lower(display_name), account_id")) {
                 String id = r.get("account_id", String.class);
                 accounts.add(new Account(id, new Settings(r.get("display_name", String.class), r.get("purpose", String.class),
                         r.get("responsible_person", String.class), "REAL".equals(r.get("names_mode", String.class)),
-                        List.of(r.get("addresses", String[].class)), r.get("requests_per_minute", Integer.class),
+                        List.of(r.get("addresses", String[].class)), List.of(r.get("allowed_features", String[].class)),
+                        r.get("requests_per_minute", Integer.class),
                         r.get("device_lists_per_minute", Integer.class), r.get("parallel_requests", Integer.class)),
                         r.get("enabled", Boolean.class), r.get("revision", Integer.class), r.get("reason", String.class),
                         r.get("created_by", String.class), instant(r, "created_at"), r.get("changed_by", String.class),
@@ -76,9 +77,9 @@ public final class JooqApiAccountRepository implements ApiAccountRepository {
         audited.inTransaction(actor, "api_account_create", db -> {
             int days = holdValidity(db);
             db.execute("insert into api_account(account_id, display_name, purpose, responsible_person, names_mode, "
-                    + "allowed_addresses, requests_per_minute, device_lists_per_minute, parallel_requests, reason, created_by, "
-                    + "changed_by) values (?, ?, ?, ?, ?, ?::text[]::cidr[], ?, ?, ?, ?, ?, ?)",
-                    accountId, s.displayName(), s.purpose(), s.responsiblePerson(), names(s), addresses(s),
+                    + "allowed_addresses, allowed_features, requests_per_minute, device_lists_per_minute, parallel_requests, reason, "
+                    + "created_by, changed_by) values (?, ?, ?, ?, ?, ?::text[]::cidr[], ?::text[], ?, ?, ?, ?, ?, ?)",
+                    accountId, s.displayName(), s.purpose(), s.responsiblePerson(), names(s), addresses(s), features(s),
                     s.requestsPerMinute(), s.deviceListsPerMinute(), s.parallelRequests(), reason, actor, actor);
             return insertKey(db, actor, accountId, key, days, reason);
         });
@@ -91,10 +92,10 @@ public final class JooqApiAccountRepository implements ApiAccountRepository {
             if (held == null) return Outcome.NOT_FOUND;
             if (held.get("revision", Integer.class) != readRevision) return Outcome.CHANGED_MEANWHILE;
             db.execute("update api_account set display_name = ?, purpose = ?, responsible_person = ?, names_mode = ?, "
-                    + "allowed_addresses = ?::text[]::cidr[], requests_per_minute = ?, device_lists_per_minute = ?, "
-                    + "parallel_requests = ?, reason = ?, changed_by = ?, changed_at = now(), revision = revision + 1 "
+                    + "allowed_addresses = ?::text[]::cidr[], allowed_features = coalesce(?::text[], allowed_features), "
+                    + "requests_per_minute = ?, device_lists_per_minute = ?, parallel_requests = ?, reason = ?, changed_by = ?, changed_at = now(), revision = revision + 1 "
                     + "where account_id = ?", s.displayName(), s.purpose(), s.responsiblePerson(), names(s), addresses(s),
-                    s.requestsPerMinute(), s.deviceListsPerMinute(), s.parallelRequests(), reason, actor, accountId);
+                    features(s), s.requestsPerMinute(), s.deviceListsPerMinute(), s.parallelRequests(), reason, actor, accountId);
             if (s.realNames() && "MASKED".equals(held.get("names_mode", String.class))) {
                 db.execute(REVOKE + " and account_id = ?", actor, "Changed from masked to real names", accountId);
             }
@@ -193,6 +194,10 @@ public final class JooqApiAccountRepository implements ApiAccountRepository {
 
     private static Object addresses(Settings s) {
         return s.allowedAddresses().toArray(String[]::new);
+    }
+
+    private static Object features(Settings s) {
+        return s.allowedFeatures() == null ? null : s.allowedFeatures().toArray(String[]::new);
     }
 
     private static Instant instant(Record r, String column) {

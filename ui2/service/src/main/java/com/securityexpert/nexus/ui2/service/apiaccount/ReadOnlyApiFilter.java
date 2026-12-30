@@ -244,6 +244,10 @@ public final class ReadOnlyApiFilter extends OncePerRequestFilter implements Ord
         if (!read) return refuse(call, places, 403, ReadOnlyApiRoutes.REFUSED, "METHOD_NOT_ALLOWED", 0);
         if (call.path == null) return refuse(call, places, 403, ReadOnlyApiRoutes.REFUSED, "PATH_NOT_PLAIN", 0);
         if (call.route == null) return refuse(call, places, 403, ReadOnlyApiRoutes.REFUSED, "ROUTE_NOT_ALLOWED", 0);
+        ReadOnlyApiCaller caller = new ReadOnlyApiCaller(holder.accountId(), holder.keyId(), holder.realNames(),
+                ReadOnlyApiRoutes.Feature.stored(holder.allowedFeatures()));
+        // The caller gets the answer of an unknown route; only the usage row says that the feature is not chosen.
+        if (!caller.mayRead(call.route)) return refuse(call, places, 403, ReadOnlyApiRoutes.REFUSED, "FEATURE_NOT_ALLOWED", 0);
         if (call.query == null) return refuse(call, places, 400, "API_PARAMETER_NOT_ALLOWED", "PARAMETER_NOT_ALLOWED", 0);
         if (call.holdsKey()) return refuse(call, places, 400, "API_PARAMETER_NOT_ALLOWED", "KEY_IN_REQUEST", 0);
 
@@ -254,7 +258,6 @@ public final class ReadOnlyApiFilter extends OncePerRequestFilter implements Ord
         }
         if (!places.answer(settings.answerWait())) return refuse(call, places, 429, "API_BUSY", "ANSWERS_BUSY", 2);
 
-        ReadOnlyApiCaller caller = new ReadOnlyApiCaller(holder.accountId(), holder.keyId(), holder.realNames());
         recorder.firstUse(caller, call.address.text());
         return answer(call, caller, request, response, chain);
     }

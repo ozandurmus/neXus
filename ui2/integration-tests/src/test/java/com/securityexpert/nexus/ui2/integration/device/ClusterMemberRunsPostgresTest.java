@@ -74,7 +74,8 @@ class ClusterMemberRunsPostgresTest {
             var virtual = address("192.0.2.1/24", InventoryAddress.FAMILY_IPV4, InventoryAddress.ROLE_CLUSTER_VIRTUAL);
 
             String member = device(db, credential, "check_point", "ENROLLED");
-            record(inventory, db, member, at, List.of(),
+            // A virtual system without interfaces is a result of reads that were sent: no read is left out.
+            record(inventory, db, member, at, List.of(InventoryRun.CP_VS_WITHOUT_INTERFACES_PREFIX + "cluster_state"),
                     context("physical", address("192.0.2.2", "ipv4", "member"), virtual,
                             address("2001:db8::2", "ipv6", "member")),
                     context("2", address("203.0.113.2", "ipv4", "member")));

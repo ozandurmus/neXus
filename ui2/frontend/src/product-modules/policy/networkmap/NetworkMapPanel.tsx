@@ -83,6 +83,8 @@ function loadBalancerLines(lb: TopologyLoadBalancerCounts): string[] {
 
 const NO_ROUTE_REASON_WORDS: Readonly<Record<string, string>> = {
   NO_ROUTE_READ: "no route in any stored read",
+  ALL_INTERFACES_DOWN: "no route, and every interface of this context is down",
+  HA_ADDRESS_ONLY: "no route, and the only addresses of this context are on HA interfaces",
   NO_ROUTE_FOR_CONTEXT: "no route read for this context (other contexts have routes)",
   NO_ADDRESS_IN_CONTEXT: "no route, and no IPv4 address read on any interface of this context",
   ROUTES_IN_OTHER_TABLE: "routes stored only in another routing table",

@@ -14,6 +14,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 
+import org.flywaydb.core.Flyway;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterAll;
@@ -31,8 +32,9 @@ import com.securityexpert.nexus.ui2.persistence.identity.JooqApiAccessRepository
 import com.securityexpert.nexus.ui2.persistence.identity.JooqApiAccountRepository;
 import com.securityexpert.nexus.ui2.service.apiaccount.ApiAccountService;
 import com.securityexpert.nexus.ui2.service.apiaccount.ApiKeys;
+import com.securityexpert.nexus.ui2.service.security.ReadOnlyApiRoutes;
 
-/** Read-only API accounts on PostgreSQL (V502, V504), through the service that the admin routes call. Synthetic values only. */
+/** Read-only API accounts on PostgreSQL (V502, V504, V505), through the service that the admin routes call. Synthetic values only. */
 class ReadOnlyApiAccountStoreTest {
 
     private static final String ACTOR = "actor-synthetic";
@@ -57,8 +59,12 @@ class ReadOnlyApiAccountStoreTest {
     }
 
     private static ApiAccountService.Entry entry(String name, String names) {
+        return entry(name, names, null);
+    }
+
+    private static ApiAccountService.Entry entry(String name, String names, List<String> features) {
         return new ApiAccountService.Entry(name, "Purpose of " + name, "Person of " + name, names,
-                List.of("192.0.2.10", "2001:db8::/64"), 600, 30, 4);
+                List.of("192.0.2.10", "2001:db8::/64"), features, 600, 30, 4);
     }
 
     private static String create(String name) {
@@ -209,6 +215,84 @@ class ReadOnlyApiAccountStoreTest {
                 "not has_table_privilege('ui2_service', 'api_account_key', 'DELETE')",
                 "not has_table_privilege('ui2_policy', 'api_account_key', 'SELECT')")) {
             assertEquals(1, count("select count(*) where " + check), check);
+        }
+    }
+
+    // ------------------------------------------------------------------ V505: what an account may read
+
+    private static List<String> features(String id) {
+        return usage.check(keyOf(id), "192.0.2.10").orElseThrow().holder().orElseThrow().allowedFeatures();
+    }
+
+    @Test
+    void theFeaturesAreStoredReadWithTheKeyKeptWhenNotSentAndAudited() throws Exception {
+        String id = create("system-lima");
+        assertEquals(List.of(), account(id).settings().allowedFeatures(), "nothing until it is chosen");
+        assertEquals(List.of(), features(id));
+
+        service.change(ACTOR, id, entry("system-lima", "MASKED", List.of("POLICY", "IPAM")), 1, "Reason lima");
+        assertEquals(List.of("IPAM", "POLICY"), account(id).settings().allowedFeatures());
+        assertEquals(List.of("IPAM", "POLICY"), features(id));
+        assertEquals(List.of(KeyState.LIVE), states(id), "more to read ends no key");
+        assertEquals(1, count("select count(*) from audit_log where table_name = 'api_account' and row_pk = '" + id
+                + "' and operation = 'UPDATE' and actor_fingerprint = '" + ACTOR + "' and after_state ->> 'reason' = 'Reason lima' "
+                + "and before_state -> 'allowed_features' = '[]'::jsonb "
+                + "and after_state -> 'allowed_features' = '[\"IPAM\", \"POLICY\"]'::jsonb"));
+
+        service.change(ACTOR, id, entry("system-lima", "MASKED"), 2, "Not sent");
+        assertEquals(List.of("IPAM", "POLICY"), features(id));
+        assertEquals("CHANGED_MEANWHILE", assertThrows(ApiAccountService.Refusal.class,
+                () -> service.change(ACTOR, id, entry("system-lima", "MASKED", List.of()), 2, "Old revision")).code());
+        service.change(ACTOR, id, entry("system-lima", "MASKED", List.of()), 3, "Nothing");
+        assertEquals(List.of(), features(id));
+    }
+
+    /** The database holds the same closed set as the code, whoever writes. */
+    @Test
+    void theDatabaseTakesTheWordsOfTheCodeAndNoOther() throws Exception {
+        String id = create("system-mike");
+        for (var feature : ReadOnlyApiRoutes.Feature.values()) {
+            asOwner("update api_account set allowed_features = array['" + feature + "'] where account_id = '" + id + "'");
+            assertEquals(List.of(feature.name()), features(id));
+        }
+        for (String bad : List.of("array['SESSIONS']", "array['IPAM', 'ipam']", "array[null]::text[]")) {
+            assertEquals("23514", assertThrows(SQLException.class, () -> asOwner("update api_account set allowed_features = " + bad
+                    + " where account_id = '" + id + "'")).getSQLState(), bad);
+        }
+        assertEquals("23502", assertThrows(SQLException.class, () -> asOwner("update api_account set allowed_features = null "
+                + "where account_id = '" + id + "'")).getSQLState());
+        for (String right : List.of("SELECT", "INSERT", "UPDATE")) {
+            assertEquals(1, count("select count(*) where has_column_privilege('ui2_service', 'api_account', 'allowed_features', '"
+                    + right + "') and not has_column_privilege('ui2_policy', 'api_account', 'allowed_features', '" + right + "')"), right);
+        }
+    }
+
+    @Test
+    void anAccountFromBeforeTheMigrationMayReadNothingAndKeepsItsKey() throws Exception {
+        String key = "0".repeat(16);
+        try (var older = Ui2PostgresFixture.create("read_only_api_upgrade")) {
+            Flyway.configure().dataSource(older.migrateDataSource())
+                    .locations("filesystem:" + Ui2PostgresFixture.migrationDirectory()).target("504").load().migrate();
+            try (var db = older.migrateConnection(); var st = db.createStatement()) {
+                db.setAutoCommit(false);
+                st.execute("select set_config('app.actor_fingerprint', 'test', true), set_config('app.action_id', 'test', true)");
+                st.execute("insert into api_account(account_id, display_name, purpose, responsible_person, allowed_addresses, enabled, "
+                        + "reason, created_by, changed_by) values ('before', 'Synthetic', 'Synthetic', 'Synthetic', "
+                        + "array['192.0.2.10/32']::cidr[], true, 'Synthetic', 'test', 'test')");
+                st.execute("insert into api_account_key(key_id, account_id, key_digest, reason, created_by, expires_at) values ('" + key
+                        + "', 'before', repeat('0', 64), 'Synthetic', 'test', now() + interval '1 day')");
+                db.commit();
+            }
+            older.runFlyway();
+            var transactions = new JooqTransactionBoundary(DSL.using(older.appDataSource(), SQLDialect.POSTGRES));
+            var stored = new JooqApiAccountRepository(transactions).accounts();
+            assertEquals(1, stored.size());
+            assertEquals(List.of(), stored.get(0).settings().allowedFeatures());
+            assertTrue(stored.get(0).enabled());
+            assertEquals(1, stored.get(0).revision());
+            assertEquals(KeyState.LIVE, stored.get(0).keys().get(0).state());
+            assertEquals(List.of(), new JooqApiAccessRepository(transactions).check(key, "192.0.2.10").orElseThrow().holder()
+                    .orElseThrow().allowedFeatures());
         }
     }
 

@@ -15,9 +15,17 @@ public interface ApiAccessRepository {
     record Check(boolean accessOn, Optional<Holder> holder) {
     }
 
-    /** {@code expired} by the clock of the database; {@code addressAllowed} is false for an unreadable address. */
+    /**
+     * {@code expired} by the clock of the database; {@code addressAllowed} is false for an unreadable address.
+     * {@code allowedFeatures}: the stored words; none means the account may read nothing.
+     */
     record Holder(String keyId, String digest, boolean revoked, boolean expired, String accountId, boolean accountOn,
-            boolean addressAllowed, boolean realNames, int requestsPerMinute, int deviceListsPerMinute, int parallelRequests) {
+            boolean addressAllowed, boolean realNames, List<String> allowedFeatures, int requestsPerMinute, int deviceListsPerMinute,
+            int parallelRequests) {
+        public Holder {
+            allowedFeatures = List.copyOf(allowedFeatures);
+        }
+
         @Override
         public String toString() {
             return "Holder[redacted]";

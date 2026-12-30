@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.apiaccount;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.service.security.AiviewReachableRoutes;
 import com.securityexpert.nexus.ui2.service.security.ReadOnlyApiRoutes;
+import com.securityexpert.nexus.ui2.service.security.ReadOnlyApiRoutes.Feature;
 import com.securityexpert.nexus.ui2.service.security.SecurityWebMvcConfigTestAccess;
 
 /**
@@ -48,6 +50,17 @@ class ReadOnlyApiAllowListTest {
         CONTRACT.put("/api/v2/policy/objects/*", List.of("device", "policy"));
     }
 
+    /** Amendment A-2026-12-30: each route belongs to exactly one feature. */
+    private static final Map<Feature, List<String>> FEATURES = Map.of(
+            Feature.IPAM, List.of("/api/v2/ipam/networks", "/api/v2/ipam/dc-networks", "/api/v2/ipam/dc-networks/lookup"),
+            Feature.FIREWALLS, List.of("/devices", "/devices/*", "/devices/*/inventory", "/clusters/*/inventory"),
+            Feature.OTHER_DEVICES, List.of("/api/v2/generic-devices", "/api/v2/generic-devices/*"),
+            Feature.NETWORK_MAP, List.of("/api/v2/topology", "/api/v2/topology/map", "/api/v2/topology/exits",
+                    "/api/v2/topology/map/nodes/*/routes"),
+            Feature.POLICY, List.of("/api/v2/policy/tree", "/api/v2/policy/policies/*", "/api/v2/policy/policies/*/rules",
+                    "/api/v2/policy/devices/*", "/api/v2/policy/domains/*/objects", "/api/v2/policy/domains/*/gateways",
+                    "/api/v2/policy/objects/*"));
+
     private final ReadOnlyApiPort port = new ReadOnlyApiPort(new ReadOnlyApiSettings(ReadOnlyApiPort.PORT, 16, 2,
             java.time.Duration.ofSeconds(1), 8, java.time.Duration.ofSeconds(1), 1, java.time.Duration.ofSeconds(1), 1_000_000, 5_000,
             100_000, 100_000, List.of()));
@@ -68,6 +81,16 @@ class ReadOnlyApiAllowListTest {
         assertEquals(CONTRACT, code);
         assertEquals(Set.of("/devices", "/api/v2/generic-devices", "/api/v2/topology/map"), Set.copyOf(ReadOnlyApiRoutes.all()
                 .stream().filter(ReadOnlyApiRoutes.Route::wholeDeviceList).map(ReadOnlyApiRoutes.Route::path).toList()));
+    }
+
+    /** A route added without a feature, or to another one, fails here. */
+    @Test
+    void everyRouteBelongsToTheFeatureOfTheContract() {
+        Map<Feature, List<String>> code = new java.util.EnumMap<>(Feature.class);
+        ReadOnlyApiRoutes.all().forEach(route -> code.computeIfAbsent(route.feature(), one -> new ArrayList<>()).add(route.path()));
+        assertEquals(FEATURES, code);
+        assertEquals(CONTRACT.size(), FEATURES.values().stream().mapToInt(List::size).sum());
+        assertThrows(NullPointerException.class, () -> new ReadOnlyApiRoutes.Route(null, "/devices", List.of(), false, false, Set.of()));
     }
 
     @Test

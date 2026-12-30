@@ -233,7 +233,8 @@ public final class JooqDeviceInventoryRepository implements DeviceInventoryRepos
             });
             return runs.entrySet().stream().map(run -> new ClusterMemberRun(run.getKey(),
                     run.getValue().get("collected_at", Timestamp.class).toInstant(),
-                    !notCollected(run.getValue()).isEmpty(),
+                    notCollected(run.getValue()).stream()
+                            .anyMatch(t -> !t.startsWith(InventoryRun.CP_VS_WITHOUT_INTERFACES_PREFIX)),
                     contexts.get(run.getKey()).entrySet().stream().map(c -> new ClusterMemberRun.Context(c.getKey(),
                             c.getValue().get(0), c.getValue().get(1))).toList()))
                     .toList();

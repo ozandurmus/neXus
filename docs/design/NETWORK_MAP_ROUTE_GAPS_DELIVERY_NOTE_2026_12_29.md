@@ -62,3 +62,54 @@ Ask for these only after the new live split shows which of them matters. None is
    from the stored configuration; today the parser records it as UNKNOWN (PO decision 2026-10-24).
 5. **Palo Alto advanced routing engine**, only if units stay in `NO_ROUTE_FOR_CONTEXT`: `show advanced-routing route`
    (Palo Alto, read only) is a new command and needs the G10 measurement first.
+
+## 5. Addition of 2026-12-30: virtual systems without a cluster, and two more reasons
+
+Live counts read by the Product Owner seat on 2026-12-30: 274 unplaced routes, of which 258 are
+`INTERFACE_NOT_IN_READ` on 7 Check Point virtual systems of 3 VSX gateways without a cluster peer (no
+`device_interface` row for any VSID); 80 units without routes. No device command, gate row, frequency, timeout,
+migration or path engine rule changed.
+
+### 5.1 Interfaces of a virtual system on a gateway without a cluster
+
+The gateway was read as a cluster member whenever `cphaprob stat` gave an answer the parser does not know. The
+inventory read now issues `vsenv <VSID> && fw getifs` (gate entry 24) instead of the member read only when **all**
+hold: the host is VSX; the physical `cphaprob stat` answer says there is no clustering; `cphaprob -a if` answered and
+listed no cluster interface; the device has no stored cluster reference and no known peer. The stored HA roles are
+unchanged. A confirm that found no peer address (`ADDRESS_MISSING`, the only outcome the Check Point HA read can give
+without a peer) is not a known peer.
+
+What Check Point documents (read 2026-12-30):
+
+| answer | source | read as |
+|---|---|---|
+| `HA module not started` | sk88360 (membership not completely enabled), sk109755 (corrupted cluster configuration), sk170176 (sync interface not detected): all members whose clustering does not run | `CLUSTERING_STOPPED`, never "no clustering" |
+| `This machine is not defined as a part of any Cluster` | sk109755, printed there by `cphastart` | `NO_CLUSTERING` |
+| `... not enabled / not installed / not a cluster member` | the forms the parser already reads as standalone | `NO_CLUSTERING` (unchanged behaviour) |
+| member table, cluster mode | R81.20 ClusterXL guide, "Viewing Cluster State" | `CLUSTER_STATE` |
+
+**No Check Point text giving the `cphaprob stat` answer of a gateway without clustering was found**, and the text of
+the three live gateways is UNKNOWN. So the 258 routes may stay unplaced after the next inventory run. That run tells:
+a virtual system that ends with routes and without any interface adds
+`cp_vs_no_interfaces_ha_answer_<no_clustering|clustering_stopped|cluster_state|empty|not_recognised>` to the run's
+`not_collected` statement (never the device's text). The token does not count as a read left out.
+
+- routes placed, no token: the answer was one of the "no clustering" forms;
+- `not_recognised` or `empty`: the answer is outside the documented forms; it has to be measured (approved command)
+  before the rule can name it;
+- `clustering_stopped`: the gateways answer with the words Check Point also gives for stopped members. Reading them as
+  standalone on the stored facts alone is a Product Owner decision, not taken here;
+- `no_clustering`: the answer qualified, another condition (stored cluster, peer, cluster interface read) did not.
+
+### 5.2 Two reasons for a unit with addresses and no route
+
+| reason | said when |
+|---|---|
+| `ALL_INTERFACES_DOWN` | every interface of the context is `down` in the latest read of every member; a state that was not read, or a member without a read, is not `down` |
+| `HA_ADDRESS_ONLY` | Palo Alto only: every address of the context stands on `ha1`, `ha1-a`, `ha1-b`, `ha2`, `hsci` (or their backup / `-a`, `-b` forms) |
+
+The HA port names are the vendor's ([HA Ports on Palo Alto Networks
+Firewalls](https://docs.paloaltonetworks.com/ngfw/administration/high-availability/ha-ports-on-palo-alto-networks-firewalls)).
+Both come before `NO_ROUTE_FOR_CONTEXT` and only replace it; units stay in the total of units without a route. The
+words show after the next topology rebuild. Expected from the seat's reading: about 5 units move to the first and
+about 14 to the second.

@@ -104,7 +104,8 @@ final class DeviceInventoryChangeRecorder {
     /** Empty when a token is not one this code knows: nothing may then be assumed about what was read. */
     private static Optional<InterfaceSource> interfaceSource(List<String> notCollected) {
         List<String> tokens = notCollected.stream().map(String::strip).filter(t -> !t.isEmpty()).toList();
-        if (!KNOWN_TOKENS.containsAll(tokens)) {
+        if (!tokens.stream().allMatch(t -> KNOWN_TOKENS.contains(t)
+                || t.startsWith(InventoryRun.CP_VS_WITHOUT_INTERFACES_PREFIX))) {
             return Optional.empty();
         }
         if (tokens.contains(FROM_CONFIGURATION)) {

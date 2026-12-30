@@ -30,11 +30,15 @@ import com.securityexpert.nexus.ui2.persistence.identity.SessionRepository;
 class ReadOnlyApiGateTest {
 
     private static final int API_PORT = 18_087;
-    private static final ReadOnlyApiCaller REAL = new ReadOnlyApiCaller("account-1", "0123456789abcdef", true);
-    private static final ReadOnlyApiCaller MASKED = new ReadOnlyApiCaller("account-1", "0123456789abcdef", false);
+    private static final ReadOnlyApiCaller REAL = caller(true, Set.of(ReadOnlyApiRoutes.Feature.values()));
+    private static final ReadOnlyApiCaller MASKED = caller(false, Set.of(ReadOnlyApiRoutes.Feature.values()));
 
     private final SessionRepository sessions = mock(SessionRepository.class);
     private final AuthzDecisionRepository decisions = mock(AuthzDecisionRepository.class);
+
+    private static ReadOnlyApiCaller caller(boolean realNames, Set<ReadOnlyApiRoutes.Feature> features) {
+        return new ReadOnlyApiCaller("account-1", "0123456789abcdef", realNames, features);
+    }
 
     private RouteActionGate gate(Map<String, String> routes) {
         return new RouteActionGate(new GateChain(sessions, new ActionRegistry(), null, decisions), routes,
@@ -70,6 +74,25 @@ class ReadOnlyApiGateTest {
         }
         assertEquals(listed, open);
         verifyNoInteractions(sessions, decisions);
+    }
+
+    /** The gate checks the feature again, from the account of the filter alone, and answers as for a route that is not listed. */
+    @Test
+    void aListedRouteOpensOnlyWithItsFeatureForGetAndHead() {
+        RouteActionGate gate = gate(SecurityWebMvcConfig.ACTION_ID_BY_ROUTE);
+        var unknown = gate.decide(request(API_PORT, "GET", "/unknown", REAL), false);
+        for (var route : ReadOnlyApiRoutes.all()) {
+            for (String method : List.of("GET", "HEAD")) {
+                for (var feature : ReadOnlyApiRoutes.Feature.values()) {
+                    var verdict = gate.decide(request(API_PORT, method, concrete(route.path()), caller(true, Set.of(feature))), false);
+                    assertEquals(feature == route.feature(), verdict.permitted(), method + " " + route.path() + " " + feature);
+                    if (!verdict.permitted()) assertEquals(unknown, verdict, route.path());
+                }
+                for (var nothing : java.util.Arrays.asList(Set.<ReadOnlyApiRoutes.Feature>of(), null)) {
+                    assertEquals(unknown, gate.decide(request(API_PORT, method, concrete(route.path()), caller(true, nothing)), false));
+                }
+            }
+        }
     }
 
     @Test
