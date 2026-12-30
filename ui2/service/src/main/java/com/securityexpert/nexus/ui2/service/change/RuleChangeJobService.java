@@ -442,7 +442,8 @@ public final class RuleChangeJobService {
                 : RuleChangeWriteService.openFacts(jobs, "PAN".equals(part.vendor()), part.managerId(),
                         order.header().layer(), order.header().requestLines(), order.header().planJson());
         return view.write(order, plan(order), open, "PAN".equals(part.vendor())
-                ? rehearsalFacts(stored.job().jobId(), part.managerId(), order) : List.of());
+                ? rehearsalFacts(stored.job().jobId(), part.managerId(), order) : List.of(),
+                "PAN".equals(part.vendor()) ? jobs.liveNotes(stored.job().jobId()) : List.of());
     }
 
     /**

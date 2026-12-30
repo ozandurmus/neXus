@@ -22,6 +22,7 @@ import com.securityexpert.nexus.ui2.capability.SignOffState;
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.lease.ClaimedJob;
 import com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository.Acceptance;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
@@ -192,6 +193,32 @@ class PanWriteRunTest {
 
         takenBackAndStopped("VALIDATE_WARNED");
         assertEquals("NO", records.facts.get("job-1 T10 VALIDATE_OK"));
+        // The lock list showed the lock gone on the stop path too, so that fact is recorded.
+        assertEquals("YES", records.facts.get("job-1 T3 LOCK_REMOVED"));
+        assertEquals("YES", records.facts.get("job-1 T7 TAKE_BACK_PROVEN"));
+        List<String> notes = notes();
+        int about = notes.indexOf(RuleChangeLiveLines.VALIDATION_WARNING_ABOUT + "1 of 1: it cannot be told from the "
+                + "text whether it concerns what this job wrote: no name of a new rule, a new object, the narrowed rule "
+                + "or the device group was found in it");
+        assertTrue(about >= 0, window());
+        assertEquals(RuleChangeLiveLines.MANAGER_WARNING + "something to look at", notes.get(about + 1));
+    }
+
+    @Test
+    void aWarningLineThatNamesWhatTheJobWroteIsSaidToNameIt() {
+        String rule = order().write().rules().get(0).name();
+        panorama.validationWarns("Rule " + rule + " of " + DG + " is shadowed.");
+
+        takenBackAndStopped("VALIDATE_WARNED");
+
+        assertTrue(notes().contains(RuleChangeLiveLines.VALIDATION_WARNING_ABOUT
+                + "1 of 1: it names a new rule of this job, the device group"), window());
+    }
+
+    private List<String> notes() {
+        synchronized (live) {
+            return live.stream().map(JobLiveRecorder.Event::detail).filter(java.util.Objects::nonNull).toList();
+        }
     }
 
     @Test
@@ -227,6 +254,7 @@ class PanWriteRunTest {
         assertEquals("TAKE_BACK_NOT_PROVEN", records.reasons.get(records.reasons.size() - 1));
         assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
         assertEquals("NO", records.facts.get("job-1 T7 TAKE_BACK_PROVEN"));
+        assertFalse(records.facts.containsKey("job-1 T3 LOCK_REMOVED"), "the lock stands");
     }
 
     @Test
@@ -259,6 +287,7 @@ class PanWriteRunTest {
         panorama.object(CHILD, "address", "OBJ-SERVER-01", "<ip-netmask>198.51.100.99/32</ip-netmask>");
 
         nothingWritten("OBJECT_CHANGED", job);
+        assertEquals("YES", records.facts.get("job-1 T3 LOCK_REMOVED"));
     }
 
     @Test

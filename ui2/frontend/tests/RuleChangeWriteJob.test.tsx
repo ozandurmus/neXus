@@ -270,6 +270,22 @@ describe("a job that writes new rules", { timeout: 20_000 }, () => {
     expect(rows[2]).toHaveTextContent("A4A new rule reads back as sentOpen");
   });
 
+  it("shows what the manager's validation job said", async () => {
+    const job = view({}, { validationLines: [
+      { kind: "DETAIL", about: null, text: "checked the rulebase" },
+      { kind: "WARNING", about: "it names the device group", text: "look at this" },
+    ] });
+    api(routes({ ...job, state: "STOPPED", parts: [{ ...job.parts[0], vendor: "PAN" }] }, {
+      [`${JOB}/run`]: () => ({ body: run({ state: "STOPPED", reason: "VALIDATE_WARNED",
+        approval: { approvedAt: "2026-12-27T10:00:00Z", expiresAt: "2026-12-28T10:00:00Z", used: true, revoked: false } }) }),
+    }));
+    at("/m/change/rule-jobs/job-1");
+    const card = await screen.findByTestId("validation-lines");
+    expect(card).toHaveTextContent("Validation job lines (1 warning line, 1 detail line)");
+    expect(card).toHaveTextContent("look at this");
+    expect(card).toHaveTextContent("it names the device group");
+  });
+
   it("shows no rehearsal fact list on a Check Point job", async () => {
     api(routes(view({}, { rehearsalFacts: [] })));
     at("/m/change/rule-jobs/job-1");

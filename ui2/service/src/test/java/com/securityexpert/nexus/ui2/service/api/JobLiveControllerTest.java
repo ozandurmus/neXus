@@ -89,6 +89,17 @@ class JobLiveControllerTest {
     }
 
     @Test
+    void aValidationDetailLineIsShownToNoMaskedPersonAndTheJudgementIs() {
+        String detail = RuleChangeLiveLines.VALIDATION_DETAIL + "rule SYNTH-RULE-1 was checked";
+        String about = RuleChangeLiveLines.VALIDATION_WARNING_ABOUT + "1 of 1: it names a new rule of this job";
+        when(events.jobState(JOB)).thenReturn(Optional.of("COMPLETED"));
+        when(events.after(JOB, 0, JobLiveController.PAGE + 1)).thenReturn(List.of(note(1, detail), note(2, about)));
+        var lines = controller.live(JOB, 0, masked()).getBody().body().lines();
+        assertEquals(RuleChangeLiveLines.VALIDATION_DETAIL + "not shown in the masked view", lines.get(0).text());
+        assertEquals(about, lines.get(1).text());
+    }
+
+    @Test
     void aFullPageSaysThatMoreLinesAreStored() {
         when(events.jobState(JOB)).thenReturn(Optional.of("EXECUTING"));
         when(events.after(JOB, 0, JobLiveController.PAGE + 1)).thenReturn(

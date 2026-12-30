@@ -16,6 +16,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import java.util.logging.Logger;
 
 import org.w3c.dom.Element;
@@ -23,6 +24,7 @@ import org.w3c.dom.Element;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import com.securityexpert.nexus.ui2.platform.policyedit.Containment;
 import com.securityexpert.nexus.ui2.platform.policyedit.ResolvedObject;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.PanRuleWriting;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.policy.PanRehearsalFacts;
@@ -113,6 +115,9 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         }
     }
 
+    /** Most lines of one kind of a validation job that are written out. */
+    private static final int VALIDATION_LINES = 50;
+
     // ---- section 5.2 --------------------------------------------------------------------------------------------
 
     /**
@@ -161,7 +166,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
             }
             store(before);
         } catch (RunStop stop) {
-            throw shared.lockSet() ? shared.abandonLock(batch, stop) : stop;
+            throw shared.lockSet() ? abandon(batch, stop) : stop;
         } catch (RuntimeException unexpected) {
             frame.leaseCheck();
             if (!shared.lockSet()) {
@@ -169,13 +174,13 @@ final class PanWriteRun implements VendorDriver.VendorRun {
             }
             // No text of the cause: it may quote what a manager answered.
             LOG.warning("rule_change_run_failed: " + unexpected.getClass().getSimpleName());
-            throw shared.abandonLock(batch, RunStop.unclear("RUN_FAILED"));
+            throw abandon(batch, RunStop.unclear("RUN_FAILED"));
         }
         try {
             writeAll(before);
             status(BatchStatus.PROVING_CANDIDATE);
             prove(before);
-            validate(group);
+            validate(group, before.anchor().name());
             if (write.rehearsal()) {
                 rehearsed(batch, before);
                 return;
@@ -709,7 +714,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
     }
 
     /** V2 and its job: a warning or a failure takes everything back. */
-    private void validate(String group) {
+    private void validate(String group, String narrowedRule) {
         Reply<PanJobId> answer = frame.change(frame.key(BATCH, "", Step.VALIDATE, false),
                 "ask the manager to validate", group, () -> reply(client().validatePartial(session())),
                 PanJobId::value);
@@ -726,11 +731,65 @@ final class PanWriteRun implements VendorDriver.VendorRun {
             fact(PanRehearsalFacts.VALIDATED, false);
             throw RunStop.stopped("VALIDATE_NOT_SEEN");
         }
+        sayValidation(end.get(), group, narrowedRule);
         boolean ok = end.get().succeeded() && end.get().warnings().isEmpty();
         fact(PanRehearsalFacts.VALIDATED, ok);
         if (!ok) {
             throw RunStop.stopped(end.get().succeeded() ? "VALIDATE_WARNED" : "VALIDATE_FAILED");
         }
+    }
+
+    /**
+     * The lines of the validation job, so the person sees what it said. The text is the manager's: it goes behind the
+     * prefixes the masked view leaves out whole, and the live recorder removes secrets as from every other line.
+     */
+    private void sayValidation(PanJob end, String group, String narrowedRule) {
+        List<String> details = end.details().stream().filter(line -> !line.isBlank()).toList();
+        for (String line : details.subList(0, Math.min(VALIDATION_LINES, details.size()))) {
+            frame.note(RuleChangeLiveLines.VALIDATION_DETAIL + line.strip());
+        }
+        List<String> warnings = end.warnings().stream().filter(line -> !line.isBlank()).toList();
+        int shown = Math.min(VALIDATION_LINES, warnings.size());
+        for (int at = 0; at < shown; at++) {
+            String line = warnings.get(at).strip();
+            frame.note(RuleChangeLiveLines.VALIDATION_WARNING_ABOUT + (at + 1) + " of " + warnings.size() + ": "
+                    + named(line, group, narrowedRule));
+            frame.note(RuleChangeLiveLines.MANAGER_WARNING + line);
+        }
+        if (details.size() > VALIDATION_LINES || warnings.size() > shown) {
+            frame.note("validation job lines not shown: +" + Math.max(0, details.size() - VALIDATION_LINES)
+                    + " detail more, +" + (warnings.size() - shown) + " warning more");
+        }
+    }
+
+    /**
+     * Which of this job's names stand in the line, in words without a name. No name in the line does not show that the
+     * line is about something else, so that is said as "cannot be told".
+     */
+    private String named(String line, String group, String narrowedRule) {
+        List<String> found = new ArrayList<>();
+        if (order.rules().stream().anyMatch(rule -> holdsName(line, rule.name()))) {
+            found.add("a new rule of this job");
+        }
+        if (newObjects().stream().anyMatch(object -> holdsName(line, object.name()))) {
+            found.add("a new object of this job");
+        }
+        if (order.anchorComment() != null && holdsName(line, narrowedRule)) {
+            found.add("the narrowed rule, whose description this job wrote");
+        }
+        if (holdsName(line, group)) {
+            found.add("the device group");
+        }
+        return found.isEmpty() ? "it cannot be told from the text whether it concerns what this job wrote: no name of "
+                + "a new rule, a new object, the narrowed rule or the device group was found in it"
+                : "it names " + String.join(", ", found);
+    }
+
+    /** The name as a whole word: {@code web} is not found in {@code web-2} or {@code web.example}. */
+    private static boolean holdsName(String line, String name) {
+        return name != null && !name.isEmpty() && Pattern
+                .compile("(?<![\\p{Alnum}_.-])" + Pattern.quote(name) + "(?![\\p{Alnum}_-]|\\.\\p{Alnum})")
+                .matcher(line).find();
     }
 
     /** A job that was started is followed to its end, whatever the switches say meanwhile. Empty: the end was not seen. */
@@ -772,8 +831,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         if (!gone.orElse(false)) {
             throw RunStop.unclear("UNLOCK_UNCLEAR");
         }
-        seen(RuleChangeRequestLine.P4, "config-lock remove for the device group", true);
-        fact(PanRehearsalFacts.LOCK_REMOVED, true);
+        lockRemoved();
         doneReason = ApprovedJobs.REHEARSAL_DONE;
         frame.note("rehearsal: everything was taken back and the lock is released; nothing was committed");
         Set<String> notSent = new LinkedHashSet<>(write.requestLines().stream().map(Enum::name).toList());
@@ -789,7 +847,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
             return stop;
         }
         if (!changed) {
-            return shared.abandonLock(batch, stop);
+            return abandon(batch, stop);
         }
         noTakeBack = true;
         frame.note("taking back what this job wrote: " + stop.reason());
@@ -797,7 +855,22 @@ final class PanWriteRun implements VendorDriver.VendorRun {
             return RunStop.unclear(stop.reason());
         }
         frame.note("everything this job wrote is taken back");
-        return shared.abandonLock(batch, stop);
+        return abandon(batch, stop);
+    }
+
+    /** {@link PanRunDriver.Run#abandonLock}, with the fact of the removal when the lock list proved it. */
+    private RunStop abandon(ApprovedBatch batch, RunStop stop) {
+        RunStop end = shared.abandonLock(batch, stop);
+        lockRemoved();
+        return end;
+    }
+
+    /** Only a read of the lock list that shows our lock gone proves the removal. */
+    private void lockRemoved() {
+        if (shared.lockRemovalRead()) {
+            seen(RuleChangeRequestLine.P4, "config-lock remove for the device group", true);
+            fact(PanRehearsalFacts.LOCK_REMOVED, true);
+        }
     }
 
     /** Section 5.1 as amended: the label, the new rules, the new objects and the proof. Nothing is ever reverted. */
@@ -1066,6 +1139,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         if (!gone.orElse(false)) {
             throw RunStop.unclear("UNLOCK_UNCLEAR");
         }
+        lockRemoved();
     }
 
     // ---- restart, comparison and decisions ----------------------------------------------------------------------
@@ -1093,7 +1167,9 @@ final class PanWriteRun implements VendorDriver.VendorRun {
 
     @Override
     public boolean releaseLeftLock(ApprovedBatch batch) {
-        return shared.releaseLeftLock(batch);
+        boolean released = shared.releaseLeftLock(batch);
+        lockRemoved();
+        return released;
     }
 
     /** After the process died: reads only. Nothing is taken back; a person decides what is left. */

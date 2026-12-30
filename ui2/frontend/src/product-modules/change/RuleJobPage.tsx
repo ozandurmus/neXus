@@ -18,7 +18,7 @@ import { RunDecisions } from "./RunDecisions";
 import { RunDone } from "./RunDone";
 import { RunWatch } from "./RunWatch";
 import { TakeBackOrder, TakeBackResult } from "./TakeBackParts";
-import { WriteOrder, WriteResult, isPaloAlto } from "./WriteJobParts";
+import { ValidationLines, WriteOrder, WriteResult, isPaloAlto } from "./WriteJobParts";
 import { MOVING_STATES, RUN_STATES, explain } from "./runWords";
 import { CheckFigures, CheckTable, EstimateCard, PolicyChoice, ProtectedSiteWarning, StepBar, WarningTicks, cardSx } from "./RuleJobParts";
 import { ACTION_WORDS, RULE_JOBS_PATH, WARN_LINES, errorText, isRefused, stateWord } from "./ruleChangeModel";
@@ -171,6 +171,7 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
             : write ? (order ? <WriteResult view={view} order={order} run={run} canPrepare={canPrepare} /> : null)
             : <RunDone view={view} run={run} canPrepare={canPrepare} />
             : null}
+          {write && order ? <ValidationLines order={order} /> : null}
           {state === "STOPPED" && (run.decisions.includes("COMPARE") || (run.runs ?? []).some((r) => r.kind === "COMPARE" && r.status === "ACTIVE"))
             ? <RunDecisions jobId={jobId} run={run} onRun={setRun} /> : null}
           {run.lockMayStand ? <LockRelease jobId={jobId} run={run} onRun={setRun} /> : null}
