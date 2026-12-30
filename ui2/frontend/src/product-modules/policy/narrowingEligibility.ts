@@ -11,12 +11,16 @@ export function rulesIncomplete(failures: readonly { reason: string }[] | undefi
   return (failures ?? []).some(failure => !ADVISORY.has(failure.reason));
 }
 
+/** The part of the check that needs no risk level and no section source: an enabled, allowing Check Point or Palo Alto rule outside the Palo Alto NAT and default sections. */
+export function mayNarrow(vendor: string, rule: { readonly enabled: boolean | null; readonly action: string | null }, section: string | null): boolean {
+  return rule.enabled === true && ALLOWING.has(rule.action ?? "") && VENDORS.has(vendor) && !(vendor === "PAN" && PAN_NOT_SECURITY.has(section ?? ""));
+}
+
 /**
  * Whether the rule detail offers narrowing: a rule of an assessed level (High, Medium or Low), or of an unknown level with an excluded (NOT) source or
  * destination, that the service does not refuse from what the screen already knows.
  */
 export function offersNarrowing(level: string, rule: Pick<PolicyRule, "enabled" | "action" | "source" | "destination">, section: Pick<PolicySection, "name" | "source">, metadata: Pick<PolicyMetadata, "vendor">): boolean {
   const excludes = level === "Unknown" && (rule.source.negated || rule.destination.negated);
-  return (level === "High" || level === "Medium" || level === "Low" || excludes) && rule.enabled === true && ALLOWING.has(rule.action) && VENDORS.has(metadata.vendor)
-    && section.source !== "CP NAT rulebase" && !(metadata.vendor === "PAN" && PAN_NOT_SECURITY.has(section.name));
+  return (level === "High" || level === "Medium" || level === "Low" || excludes) && section.source !== "CP NAT rulebase" && mayNarrow(metadata.vendor, rule, section.name);
 }
