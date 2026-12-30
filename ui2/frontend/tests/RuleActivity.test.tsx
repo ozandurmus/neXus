@@ -56,6 +56,10 @@ const mount = (address = "/m/policy/rule-activity?text=ticket") => {
   window.history.replaceState(null, "", address);
   return render(<StrictMode><ThemeProvider theme={m3Theme}><RuleActivityScreen /></ThemeProvider></StrictMode>);
 };
+const group = (name: "Rules shown" | "Use since the install") => within(screen.getByRole("group", { name }));
+const pick = (name: "Rules shown" | "Use since the install", button: string) => fireEvent.click(group(name).getByRole("button", { name: button }));
+const listed = () => within(screen.getByRole("table", { name: "Rules" })).queryAllByRole("button", { name: /Show accesses of rule/ })
+  .map(button => button.textContent);
 const openRule = async (name: string) => fireEvent.click(await screen.findByRole("button", { name: new RegExp(`Show accesses of rule .*${name}`) }));
 const closeDrawer = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -88,13 +92,54 @@ describe("Rule activity: the list", () => {
     expect(screen.getByText(/2 rules left out because the comment contains "daraltilmis"/)).toBeInTheDocument();
     expect(within(table).getByText("UNKNOWN", { selector: "td" })).toBeInTheDocument();
     expect(within(table).getAllByText("TICKET", { selector: "mark" })).toHaveLength(3);
-    fireEvent.click(screen.getByRole("button", { name: "Enabled (1)" }));
+    pick("Rules shown", "Enabled (1)");
     expect(within(table).getByText(/First rule/)).toBeInTheDocument();
     expect(within(table).queryByText(/Third rule/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Disabled (1)" }));
+    pick("Rules shown", "Disabled (1)");
     expect(within(table).getByText(/Second rule/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "All (3)" }));
+    pick("Rules shown", "All (3)");
     expect(within(table).getByText(/Third rule/)).toBeInTheDocument();
+  });
+
+  it("filters by use since the install, together with the state, each group counting what the other lets through", async () => {
+    const list = { ...LIST, rules: [...LIST.rules, rule("p1", "r4", "Fourth rule", true, "NO_HIT_SEEN")] };
+    stub((_method, url) => url.startsWith("/api/v2/policy/rule-activity?") ? { body: list } : undefined);
+    mount();
+    await screen.findByRole("table", { name: "Rules" });
+    const words = (name: "Rules shown" | "Use since the install") => group(name).getAllByRole("button").map(button => button.textContent);
+    expect(words("Use since the install")).toEqual(["All (4)", "No hit seen (2)", "Used (1)", "Unknown (1)"]);
+    pick("Use since the install", "No hit seen (2)");
+    expect(listed()).toEqual(["2 · Second rule", "4 · Fourth rule"]);
+    expect(words("Rules shown")).toEqual(["All (2)", "Enabled (1)", "Disabled (1)"]);
+    pick("Use since the install", "Used (1)");
+    expect(listed()).toEqual(["1 · First rule"]);
+    pick("Use since the install", "Unknown (1)");
+    expect(listed()).toEqual(["3 · Third rule"]);
+    expect(words("Rules shown")).toEqual(["All (1)", "Enabled (0)", "Disabled (0)"]);
+    pick("Use since the install", "All (4)");
+    pick("Rules shown", "Enabled (2)");
+    expect(words("Use since the install")).toEqual(["All (2)", "No hit seen (1)", "Used (1)", "Unknown (0)"]);
+    pick("Use since the install", "No hit seen (1)");
+    expect(listed()).toEqual(["4 · Fourth rule"]);
+    pick("Use since the install", "Used (1)");
+    pick("Rules shown", "Disabled (0)");
+    expect(screen.getByText("No rule in this group.")).toBeInTheDocument();
+  });
+
+  it("resets both filters on a new search", async () => {
+    const api = stub();
+    mount();
+    await screen.findByRole("table", { name: "Rules" });
+    pick("Rules shown", "Disabled (1)");
+    pick("Use since the install", "No hit seen (1)");
+    const before = api.calls.length;
+    fireEvent.submit(screen.getByRole("search"));
+    await waitFor(() => expect(api.calls.length).toBeGreaterThan(before));
+    await screen.findByRole("table", { name: "Rules" });
+    expect(listed()).toHaveLength(3);
+    for (const name of ["Rules shown", "Use since the install"] as const) {
+      expect(group(name).getByRole("button", { name: "All (3)" })).toHaveAttribute("aria-pressed", "true");
+    }
   });
 
   it("shows the warning of an unchecked install time as a named, focusable control and as a line above the table", async () => {

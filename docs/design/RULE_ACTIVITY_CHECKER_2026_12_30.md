@@ -10,6 +10,8 @@ DRAFT - 2026-12-30. Not implementation authority beyond the lane that built it; 
 One fixed, read-only search per press of the button on a rule (Rule activity screen). The same settings, token, pinned
 certificates, search guard and run places as "Ask Splunk for this rule". Rows are not stored, nothing is scheduled, the
 replay viewer may not ask, and who may ask is who may upload a log for the policy.
+The rule list can be narrowed by state (enabled, disabled) and, independently, by use since the install (no hit seen,
+used, unknown; an unknown use never counts as no hit).
 
 Check Point, by the stored UID (Palo Alto: its fixed index, `rule="<name>"` and `transport` instead of `proto`):
 
