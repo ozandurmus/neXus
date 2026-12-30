@@ -2,8 +2,11 @@
 
 ## Status
 
-`DO NOT FREEZE` -- 2026-12-30. Complete for review; waits for the answers to section 11. It authorizes no code, migration
-or deployment change. Scope: `PO_DECISION_RECORD_2026_12_30_READ_ONLY_API_ACCOUNT.md`. A database account is not part of it.
+`FROZEN` -- PO APPROVED 2026-12-30. His words after the proposal: "IP verebilirim. Sonraki Adımlar > Hızlıca mimariyi fable
+üzerinden bağlayalım ve geliştirmeye geçelim" (all of them in section 11). Reviewed by Fable the same day
+(`READ_ONLY_API_ACCOUNT_FABLE_REVIEW_2026_12_30.md`, verdict "FREEZE AFTER THE NAMED CHANGES"); section 12 says what became of
+each finding. It authorizes the lanes of section 10, in their order. Scope: `PO_DECISION_RECORD_2026_12_30_READ_ONLY_API_ACCOUNT.md`.
+A database account is not part of it.
 
 An API account lets another system read stored network, route, device, network map and policy data over HTTPS with a key,
 without password, session or role. Code paths are under `ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/`.
@@ -19,45 +22,58 @@ The machine session is `E2E_MACHINE_IDENTITY_DRAFT.md` (FROZEN), V99. The `aivie
 | Masked view (`IS_REPLAY_VIEWER_ATTRIBUTE`, `privacy/PrivacyMaskingResponseBodyAdvice.java`) | as it is | The one masking authority; no second masker. |
 | Read-only refusal (`GateChain.machineWriteRefusal`) | no | It lets 17 POST actions through (`isReadOnlyPost`), among them collections. An API account gets none. |
 | Session row, cookie, roles `viewer` + `replay_viewer` | no | One active session per identity: parallel callers would end each other's. A role opens every read route of its actions, and a route added later joins by itself. |
-| `authz_decisions` row per request | no | `session_id` is mandatory there (V2), and it is one row per request without retention. Section 7 replaces it. |
+| `authz_decisions` row per request | no | `session_id` is mandatory there (V2), it has no retention and no place for what was asked. Section 7 has its own table. |
 
-**Amendment needed.** `UI2_0_C3_IDENTITY_SESSIONS_RBAC_CONTRACT.md` (FROZEN) sends every request through gates E1 to E6.
-Freezing this contract adds a second path for the API port only: E1 becomes key and address (sections 2, 4), E2 and E3
-stay, E4 becomes the allow-list (section 3). The path of people and of the machine session does not change.
+**Amendment to C3.** `UI2_0_C3_IDENTITY_SESSIONS_RBAC_CONTRACT.md` (FROZEN) sends every request through gates E1 to E6. Its
+Amendment A-2026-12-30, written with this freeze, adds a second path for the API port only: E1 becomes key, account and address
+(sections 2, 4), E2 and E3 stay the same lookup in `ActionRegistry`, run by a new `GateChain` method that takes no session, E4
+becomes the allow-list (section 3). The path of people and of the machine session does not change.
 
 ## 2. Identity and key
 
 - **Account**: opaque id, display name, purpose, responsible person, masked or real, allowed addresses, on or off. Its
-  actor is `api:<account id>`. It has no role binding, so code that asks for a role gets "denied".
-- **Key**: `owk_<key id>_<secret>`. The key id is random and not secret. The secret is 32 bytes from `SecureRandom`,
-  base64url. Stored: key id, SHA-256 of the whole key, created, expires, revoked, last used. Never the key.
+  actor is `api:<account id>`. It has no role binding, so an action with a required role refuses it. All four
+  actions behind the listed routes require one, so only the allow-list opens them. Side effect: the lookup of section 3.1 answers
+  without policy names, because the controller asks for `policy_read` itself.
+- **Key**: `owk_<key id>_<secret>`, read by position: the key id is 16 lowercase hex characters, random and not secret; the
+  secret is 32 bytes from `SecureRandom` as 43 base64url characters. Any other shape is an unknown key. Stored: key id, SHA-256
+  of the whole key, created, expires, revoked. Never the key. "Last used" is read from the usage table, so a request does not
+  write the key row.
 - **Create**: a `security_admin`, in a normal session, with a reason. The answer shows the key once, with
   `Cache-Control: no-store`; it cannot be shown again. No aiview, machine or API identity can manage accounts.
-- **Expiry**: every key has one; proposed 90 days (question 3). A notification goes out 14 days and 3 days before.
+- **Expiry**: every key has one: 180 days (Product Owner: 6 months at first). The number is a product setting for new keys;
+  "never" does not exist. A notification goes out 30, 14 and 3 days before.
 - **Rotate**: creates a second key; the old one works until revoked or expired. At most two live keys per account.
 - **Revoke**: one key, or the account. It counts from the next request: the key row is read for each request, not cached.
 - **Presenting it**: only the header `Authorization: Bearer <key>` over HTTPS, never a query, path, cookie or body. A
   session cookie on the API port is refused. The caller must verify the server certificate.
 - **Refusal**: unknown, wrong, expired, revoked, switched off, wrong address: always the same `401 API_KEY_REFUSED`, with
-  the same work done, so a thief does not learn that a key is good. The real reason is in the usage record only.
+  the same work done, so a thief does not learn that a key is good: for an unknown key id the digest is compared, in constant
+  time, with a fixed one. The real reason is in the usage record only.
 - **Replay**: whoever holds a key can replay it. TLS stops that on the wire; a replayed read changes nothing and is
   limited by address, expiry and rate. Signed requests are left out: heavier for every caller.
-- **Too many failures**: 10 refusals from one address in 5 minutes give `429` for 15 minutes to that address, in a
-  bounded table. An account is never locked by failures: that would let anyone stop it, and 256 bits cannot be guessed.
+- **Too many failures**: 10 answers `401` to one address in 5 minutes; for the next 15 minutes that address gets `429` in place of
+  each further `401`. Only `401` counts, never `403`, `400` or a limit. **A request with a good key from an allowed address is
+  not refused by this block**, so nobody can stop an account with wrong keys. Every kind of `401` counts, or the missing `429` would show that a key
+  is good. The table is in memory, 10,000 addresses, the oldest leaves first.
 - **No key in a URL, log, audit row, error or support bundle**; errors carry closed codes only.
 
 ## 3. Limits in the gate, before any controller
 
-Order, first failure wins: product switch, key, account switch, address, failure and rate limits, method, route, query.
+Order, first failure wins: product switch, key, account switch, address, rate limits, method, route, query.
 
-1. **Port.** Keys work only on the API port (number fixed in lane 5), under `/read-api/v1`. That prefix is removed and
-   the rest is looked up. On 8080 a key is never read; on the API port nothing but the table below exists.
+1. **Port.** Keys work only on the API port (number fixed in lane 5), under `/read-api/v1`. A request wrapper
+   removes that prefix from the request URI and the servlet path alike, never a forward, so the gate and Spring judge the same
+   path. The raw path must be plain: `//`, `.` or `..` as a segment, `;`, `\`, an encoded `/`, `\`, `.`, `;` or `%`, or a slash
+   at the end gives `403`. On 8080 a key is never read; on the API port nothing but the table below exists.
 2. **Method.** `GET` and `HEAD` (looked up as its `GET`; `HEAD` has no route entry today). Others: `403`.
 3. **Route.** The request is resolved against the full route map (`security/routes/ModuleRoutes.java`), and the route key
    found must be in the closed list; so a new literal route beside a listed wildcard is refused. Anything else, also an
    unknown path, a static file or a probe: `403 API_ROUTE_NOT_ALLOWED`.
-4. **Query.** Only the listed parameters; another one is `400 API_PARAMETER_NOT_ALLOWED`. This keeps `format=csv` out.
-5. `RouteActionGate` checks the route again from the request attribute the filter set; a client cannot set one.
+4. **Query.** Only the listed parameters; names are compared exactly, after decoding. Another name, or the
+   same name twice, is `400 API_PARAMETER_NOT_ALLOWED`. This keeps `format=csv` out.
+5. `RouteActionGate` checks the route again from the request attribute `ui2.gate.apiAccount` that the filter set; a client
+   cannot set one. The attribute says masked or real; on the API port a request without it is refused.
 
 ### 3.1 The allow-list
 
@@ -65,15 +81,15 @@ Class is the data class of `PRIVACY_AND_DATA_HANDLING.md` with **real** names. M
 
 | Existing route (`GET`) | Returns | Parameters | Class |
 |---|---|---|---|
-| `/api/v2/ipam/networks` | IPAM networks: block, VLAN, zone, role, environment | `page`, `size`, column filters | 2 |
+| `/api/v2/ipam/networks` | IPAM networks: block, VLAN, zone, role, environment | `page`, `size`, `block`, `vlan`, `description`, `zone`, `role`, `environment`, `state`, `conflict`, `suggested` | 2 |
 | `/api/v2/ipam/dc-networks` | data center networks: network, VLAN, VRF, tenant, site | `page`, `size` | 2 |
 | `/api/v2/ipam/dc-networks/lookup` | the data center network of an address; masked: refused by the service | `address` | 2 |
-| `/devices` | firewalls and managers: name, model, version, role, addresses, state | none | 2 |
-| `/devices/*` | one device with serial and version facts | none | 2 |
-| `/devices/*/inventory` | interfaces, **routes** and HA facts per context | none | 2 |
+| `/devices` | firewalls and managers: name, model, version, role, cluster, addresses, serial and platform facts, identity check as words, state (**) | none | 2 |
+| `/devices/*` | one device with the same facts (**) | none | 2 |
+| `/devices/*/inventory` | interfaces, **routes** and HA facts per context (**) | none | 2 |
 | `/clusters/*/inventory` | the same for a cluster | none | 2 |
-| `/api/v2/generic-devices` | switches, routers, ACI, load balancers: list and state | none | 2 |
-| `/api/v2/generic-devices/*` | one of them with its stored tables, among them **routes** | `table`, `filter`, `offset`, `limit` | 2 |
+| `/api/v2/generic-devices` | switches, routers, ACI, load balancers: list, connection and read state (**) | none | 2 |
+| `/api/v2/generic-devices/*` | one of them with its stored tables, among them **routes** (**) | `table`, `filter`, `offset`, `limit` | 2 |
 | `/api/v2/topology` (*), `/api/v2/topology/map` (*) | network map: state and counts; units, networks, links | none | 2 |
 | `/api/v2/topology/exits` (*) | where paths leave the map | none | 2 |
 | `/api/v2/topology/map/nodes/*/routes` | the **routes** of one unit of the map | none | 2 |
@@ -86,6 +102,13 @@ Class is the data class of `PRIVACY_AND_DATA_HANDLING.md` with **real** names. M
 | `/api/v2/policy/objects/*` | one object with its members | `device`, `policy` | 2 |
 
 (*) Opens only after lane 4, see 3.2. Rule names and comments are free text that people typed and may hold a person's name.
+
+(**) **Fields withheld.** These bodies also carry fields of subjects that section 3.3 excludes. On the API port they are removed at
+every depth before the answer is written, masked or real: credentials (`login_account`, `login_held`, `login_refused`,
+`last_login_at`, `hold`), jobs (`job`, `last_job`, `latest_job_state`, `latest_job_type`, `latest_job_terminal_reason`,
+`onboarding`, `check_requested`) and backups (`backup_target`, `backup_receiver_supported`). People's screens keep them. The file of
+`ReadOnlyApiFieldPinTest` is the field contract of each route; lane 3 reviews it once in full, and a further field of an excluded
+subject is withheld the same way.
 
 ### 3.2 Reads that start work: excluded
 
@@ -125,7 +148,8 @@ about, not refused.
    8087 to 65535 to everyone and policies add up, so its range must leave the API port out. That HOST-A enforces
    NetworkPolicy was measured (`ANALYSIS_CONTAINER_DESIGN_2026_11_05.md`, 11.1, M6).
 2. The address is the **last** element of `X-Forwarded-For`, over all header lines: the one our own proxy wrote. Earlier
-   elements, `Forwarded` and `X-Real-Ip` are ignored. OpenShift's router appends by default, so the rule holds there.
+   elements, `Forwarded` and `X-Real-Ip` are ignored. OpenShift's router appends by default
+   according to its documentation; what it does there is **UNKNOWN** until measured.
 3. No header, an unreadable last element, a cluster address or the address of a further proxy in front: refused.
 4. **Condition for switching on**: on HOST-A, a request from an allowed server shows its own address, one from another
    machine shows that one, and one with a forged `X-Forwarded-For` still shows the sender. The usage record
@@ -133,15 +157,42 @@ about, not refused.
 
 ## 5. Limits that protect the service
 
-| Limit | Value | Answer |
-|---|---|---|
-| Requests per account | 60 a minute | `429` with `Retry-After` |
-| Whole lists without pages (`/devices`, `/api/v2/generic-devices`, `/api/v2/topology/map`) | 6 a minute per account | `429` |
-| At the same time | 2 per account, 4 for all accounts | `429` |
-| Policy reads at the same time, all accounts | 1 of the 4 places in `PolicyBulkhead`, so people keep 3 | `429` |
-| Page size | 500 rows; `limit` of one device's table allows 100,000 today and is cut to 500 | cut, and said in the answer |
+The Product Owner expects more requests, so an account is not held tight. People's screens are protected by the
+service-wide limits, which no account setting can lift.
 
-Starting values, kept in configuration and counted in memory of the one replica; a second replica would double them.
+**Per account**: settings of the account, changed by a `security_admin` with a reason, valid from the next request.
+
+| Setting | Starting value | Before | Range |
+|---|---|---|---|
+| Requests a minute | 600 | 60 | 1 to 6,000 |
+| Whole lists of all devices a minute (`/devices`, `/api/v2/generic-devices`, `/api/v2/topology/map`) | 30 | 6 | 1 to 600 |
+| Requests at the same time | 4 | 2 | 1 to 8 |
+
+**For all accounts together**: product configuration.
+
+| Limit | Starting value | What it protects |
+|---|---|---|
+| Connector of the API port: own threads | 16 | People's requests run on the threads of port 8080; the API cannot take one of them, also not with wrong keys or slow callers. |
+| Key checks at the same time | 2, others wait up to 2 seconds, then `429` | Wrong keys cannot take the database: a check is one read by primary key. |
+| Answers being made at the same time | 8 | With the key checks, 10 of the 20 database connections of the service (`boot/DatabaseConfiguration.java`); 10 stay for people. |
+| Policy reads at the same time | 1 of the 4 places in `PolicyBulkhead` | People keep 3. A second policy read waits up to 5 seconds **before** the bulkhead, holding no database connection, and only then gets `429`. When people hold all 4 places, the bulkhead's own `503 POLICY_BUSY` with `Retry-After` still comes and is recorded as `BUSY`. |
+| Page size | 500 rows; the `limit` of one device's table allows 100,000 today and is cut to 5,000 | The answer. The table is read whole for each page, so pages of 500 would cost the service more, not less. The cut is said in the answer. |
+| Size of one answer | 32 MB, then `413 API_ANSWER_TOO_LARGE`, recorded | Memory: the answer is held until it is recorded (section 7). 8 at once are 256 MB of a 6 GB heap. |
+
+The inventory of one device or cluster has no pages either. It is not counted as a whole list: 300 devices at 30 a minute would
+take 10 minutes, which is the tightness the Product Owner does not want. The parallel limit and the answer size bound it.
+
+**Why these values.** For a person the gate already does a session read and one `authz_decisions` insert for each request; an
+API request costs the same two steps, a key read and one usage insert (section 7). 600 a minute is 10 a second, and with 4 at
+the same time each may take 0.4 seconds before the parallel limit is what counts. 30 whole lists a minute is one every 2
+seconds, far more than stored data changes. How long each listed route takes and how large its largest answer is with real data is not
+measured. Lane 3 measures both, among them `/api/v2/generic-devices/*`, which builds the whole device list and reads all tables of
+the device for each call, and the role reads of the IPAM routes. The largest real answer must fit the size limit. Only the
+starting values may follow from that, not the design.
+
+**A limit answers `429` with `Retry-After`. It never switches an account off or revokes a key**; after `Retry-After`
+the account can go on. A limit that is reached often shows on the account's page, so that it can be raised. Counters are in memory of the one replica; a second
+replica would double them.
 
 ## 6. Real or masked names
 
@@ -152,18 +203,47 @@ Starting values, kept in configuration and counted in memory of the one replica;
 - The choice belongs to the account; no request can change it, and if it cannot be read the request is refused. Changing
   masked to real revokes the account's keys. AI agents keep to the AIView rule of `AGENTS.md`: masked accounts only.
 
-## 7. Audit
+## 7. Records: every request
 
-- **Management**: create, change, rotate, revoke, switch: one `audit_log` row each with person and reason (table
+- **Management**: create, change, rotate, revoke, switch, limits: one `audit_log` row each with person and reason (table
   trigger). The digest is redacted there.
-- **Use**: a table `api_account_usage` with one row per account, key id, route key, client address, result and **hour**,
-  carrying count, bytes, first and last time. Each request raises its row before the answer is sent; if that fails, it is
-  `503` and no data leaves. The first request of each row writes one `audit_log` row, so each use is covered by an audit
-  row and the exact number stands in the usage table (question 5).
-- **Size**: all 20 routes from one address with one key around the clock make 480 audit rows a day for good answers.
-- **Refusals** are counted the same way with their real reason; an unknown key is "unknown", never its text. At most 100
-  addresses an hour get their own row, the rest share one row "other addresses".
-- **Not recorded**: query values, device and policy ids, answers. The audit says which kind of data, not which device.
+- **First use**: the first accepted request of a key from an address writes one row in `api_account_key_address` (key id,
+  address, first seen; a parallel second insert does nothing); its trigger writes one `audit_log` row. So `audit_log` says
+  which key was used from where, and the usage table says everything else.
+- **Every request**: one row in `api_account_usage`:
+
+| Column | Content |
+|---|---|
+| time, duration | when the request came, milliseconds until the answer was ready |
+| account, key id, client address | who; the key id is not secret |
+| method, route | the route key of the list, for example `/devices/*/inventory` |
+| ids | the values in the place of `*`, as the caller sent them: the device, cluster, policy or object asked for |
+| parameters | the listed query parameters with their values, as the caller sent them, for example `page`, `address`, `q` |
+| result, status | closed code (`OK`, `KEY_EXPIRED`, `ADDRESS_REFUSED`, `RATE_LIMITED`, ...) and HTTP status |
+| rows, bytes | rows in the answer (empty where the answer is no list), bytes before compression |
+| requests | 1; more only in a summary row, see below |
+
+- **No record, no answer.** The answer is built in memory, the row is inserted, then the first byte is sent. If the insert
+  fails: `503` and no data leaves; a refusal whose row cannot be written is `503` too. A caller that breaks off after the insert is still recorded; the record can say too much, never too little. `HEAD` is
+  recorded with 0 bytes and no rows.
+- **Cost.** One insert of about 500 bytes with its two indexes (account and time; time), in its own short transaction, without
+  a trigger. The gate writes such a row for each permitted request of a person today. No request updates a row.
+- **Never stored**: the key or any part of its secret, its digest, the `Authorization` header or any other header, the answer
+  or a field of it, and the text of anything not on the list: an unknown path is "not on the list", an unknown parameter
+  is "parameter not allowed", because a caller may have put a key there. A value longer than 200 characters is cut; a value
+  that looks like a key (`owk_`) is replaced before storing; control characters are removed.
+- **Refusals** are recorded the same way with their real reason; an unknown key is "unknown". To keep a flood from filling
+  the disk, refusals above 60 a minute from one address, or 600 a minute from all, share one summary row for that minute with
+  the exact number in `requests`. Accepted requests are never summed up.
+- **Who may read it**: a `security_admin`, by the right that reads the audit log (`audit_log_read`); not aiview. The table is CLASS
+  2 for every account, also a masked one, because it holds addresses and search text the caller typed: never in a support
+  bundle, a shared report or Splunk forwarding.
+- **Retention**: setting "keep API usage", 180 days, 30 to 730. A key lives 180 days; when a leak is found, everything that
+  key ever read can still be listed. A daily pass removes older rows in batches; the service role has no right to change a row,
+  and removal goes through one database function that refuses rows younger than 30 days. `audit_log` rows stay.
+- **Size**: 10,000 requests a day make about 5 MB a day and 0.9 GB in 180 days. One account at its starting limit, 600 a
+  minute day and night, makes about 430 MB a day and 78 GB; the table size stands on the account page, a notification goes out
+  at 10 GB, and the disk alert of the product covers the rest.
 - **Notification**: a new account or key, first use from a new address, use of a revoked or expired key, a good key from
   a refused address, unusual volume (section 9).
 
@@ -183,7 +263,8 @@ Starting values, kept in configuration and counted in memory of the one replica;
 | Stolen database copy | digests of random 256-bit secrets cannot be turned back | none known |
 | Insider: administrator makes an account for private use | reason, responsible person, audit row, notification to all `security_admin` | one administrator is enough; a second approval is not planned |
 | Forged address | section 4: own port, proxy only, last element | open until the three measurements exist |
-| Mass export | pages, rate, no files, usage per hour; a notification when a day's bytes pass three times the account's usual day | a slow full copy is possible; that is the purpose of the account |
+| Flood on the API port, with or without a key | own threads, two key checks at once, summary rows for refusals: people are not reached | other API callers wait or get `429` while it lasts |
+| Mass export | pages, rate, no files, a record of each request; a notification when a day's bytes pass three times the account's usual day | a slow full copy is possible; that is the purpose of the account |
 | New read route added later | the list is closed; `ReadOnlyApiAllowListTest.everyRouteOutsideTheListIsRefused` walks the full route map | none: a new route is refused until the list and the test both change |
 | New field in a listed route | `ReadOnlyApiFieldPinTest` pins the field names per route; a new one fails the build until reviewed | a changed meaning of an old field |
 | A listed read starts work later | `ReadOnlyApiNoWorkTest` calls every listed route, then finds no new job and no map rebuild | work it does not look for |
@@ -195,22 +276,51 @@ Each lane ships alone and changes nothing for people. Migration numbers come fro
 | Lane | Content | Tests that prove it |
 |---|---|---|
 | 1 Accounts and keys | migration: `api_account`, `api_account_key`, `api_access_setting` with audit triggers, redaction and grants; admin routes for `security_admin`. No key opens anything yet. | key shown once; digest only; expiry, two live keys, revoke; 403 for every other role and aiview; `AuditCoverageCompletenessTest`, `AuditRedactionPolicyTest`, `ModuleDatabaseOwnershipArchTest` |
-| 2 Screen | Administration > Access and identity > new tab "API accounts": list, create, key shown once, rotate, revoke, addresses, masked or real, switches, "Revoke all keys" | screen tests; the key is not in the page after closing; locked for aiview |
-| 3 Gate and usage | migration: `api_account_usage`; API port, filter, allow-list without (*), limits, masking, usage, notifications. Not reachable from outside. | `ReadOnlyApiAllowListTest` (list equals a literal copy; every other mapped, ungated and unknown route 403; every method but GET and HEAD 403); one identical 401 for each reason; no key in logs or errors; last-element and forged-header cases; limits; usage failure gives 503; `ReadOnlyApiFieldPinTest`; `ReadOnlyApiNoWorkTest`; masked answers hold no real test name |
-| 4 Network map | an API account triggers no rebuild; the three (*) routes join the list | rebuild count stays 0 for a real-names account and is unchanged for people |
-| 5 Reachability | `deploy/`: service port, ingress rule, NetworkPolicy, `externalTrafficPolicy: Local` for Traefik if the measurement needs it; OpenShift route. Guarded path: needs the Product Owner's release. | manifest tests; the three measurements of section 4, recorded |
+| 2 Screen | Administration > Access and identity > new tab "API accounts": list, create, key shown once, rotate, revoke, addresses, masked or real, limits, switches, "Revoke all keys" | screen tests; the key is not in the page after closing; locked for aiview |
+| 3 Gate and usage | migration: `api_account_usage`, `api_account_key_address`; API port, filter, allow-list without (*), limits, masking, usage, notifications. Not reachable from outside. | `ReadOnlyApiAllowListTest` (list equals a literal copy; every other mapped, ungated and unknown route 403; every method but GET and HEAD 403; `..`, `//`, `;x=1`, `%2F`, `%2e` and a slash at the end on each listed route: refused, or the handler Spring selects is the listed one; unlisted and doubled parameters 400); every route reachable on the API port passes the API gate, and E2 and E3 run (C3 test `AG-J2`, extended, not relaxed); a good key is served while its address is throttled; one identical 401 for each reason; no key in logs or errors; last-element and forged-header cases; limits from the account's settings, a limit never changes an account; people's requests are answered while the API port is full; one usage row for each request with ids and parameters, usage failure gives 503, no key text in any row; `ReadOnlyApiFieldPinTest`, no withheld field in any answer and all of them still on port 8080; `ReadOnlyApiNoWorkTest`; answer above the size limit 413; times and sizes measured; masked answers hold no real test name |
+| 4 Network map | `TopologyController` asks for no refresh when `ui2.gate.apiAccount` is set; the three (*) routes join the list | rebuild count stays 0 for a real-names account and is unchanged for people |
+| 5 Reachability | `deploy/`: (1) container port and Service port of the API; (2) an ingress rule for the path `/read-api/v1` to it, on each host rule of `60-ingress.yaml`; (3) in `56-service-internal.yaml` the range 8087 to 65535 split around the port, and a rule that admits only the ingress proxy (`kube-system` on HOST-A; on the corporate platform its namespace is UNKNOWN until read there); (4) a second OpenShift Route with that path. `externalTrafficPolicy: Local` for Traefik if the measurement needs it. Guarded path: needs the Product Owner's release. | manifest tests; the three measurements of section 4, recorded |
 | 6 First account | the Product Owner switches on; one masked account from one address, then the real one | real use seen in usage and audit; revoke tried once |
 
-## 11. Questions for the Product Owner
+## 11. Answers of the Product Owner (2026-12-30 14:20)
 
-1. From which server addresses may the first system connect? *Recommendation: one or two exact addresses, no network.*
-2. Should the first account see real or masked names? *Recommendation: start masked to try the connection, then real,
-   because another system cannot use masked addresses.*
-3. How long should a key be valid? *Recommendation: 90 days, with reminders.*
-4. May we change the entry point of the Overwatch server so that Overwatch sees the caller's real address?
-   *Recommendation: yes, outside business hours; without it the address limit cannot be trusted and the API stays off.*
-5. Is one audit line per hour, account, address and kind of data enough, with the exact number of reads beside it?
-   *Recommendation: yes; a line for each single read would fill the audit log.*
+His words: "saatte bir kayıt derken? Daha fazla istek gelebilir. Anahtarın 90 günlük olması süreci zorlaştırabilir ilk etapta
+6 ay. Logların detayı güzel olur. Giriş ayarı direk değiştirilebilir sorun yok. IP verebilirim. Sonraki Adımlar > Hızlıca
+mimariyi fable üzerinden bağlayalım ve geliştirmeye geçelim"
+
+| Question | Decided | Where |
+|---|---|---|
+| 1. From which addresses? | He names them. They are entered in the product, never in the repository. | 4 |
+| 2. Real or masked? | Asked when the first account is opened; masked is the default. | 6 |
+| 3. How long is a key valid? | 6 months at first: 180 days. | 2 |
+| 4. May the entry point of the server be changed? | Yes, directly, also in business hours. The three measurements stay the condition for switching on. | 4 |
+| 5. One audit line per hour? | No. Every request is recorded in detail. | 7 |
+| More requests may come | Limits are settings per account with higher starting values. | 5 |
+
+## 12. The Fable review and what became of it
+
+`READ_ONLY_API_ACCOUNT_FABLE_REVIEW_2026_12_30.md`, unaltered. Each finding was checked in the code on 2026-12-30. No blocker is
+open and no finding contradicts a decision of section 11.
+
+| Finding | Weight | Holds? | Result |
+|---|---|---|---|
+| F1 C3 amendment not written | BLOCKER | yes | Section 1; C3 Amendment A-2026-12-30, same commit. |
+| F2 removal of the prefix undefined | BLOCKER | yes, for another reason | Section 3, item 1, and the test. The claim that a forward skips Spring Security does not hold: in Spring Boot 4.0.11 its filter covers all dispatcher types. The two forms of the path are real. |
+| F3 failure block stops a good account | SHOULD | yes | Section 2. Wider than proposed: every `401` counts, else a missing `429` would show that a key is good. |
+| F4 key cannot be parsed; unknown key id is faster | SHOULD | yes | Section 2. |
+| F5 "column filters" undefined | SHOULD | yes | Section 3.1, nine names. |
+| F6 `/devices` holds more than said | SHOULD | in part | Section 3.1, (**). `identity_check` holds words and a time, no fingerprint, key or address (`DeviceRegistrationController.toIdentityCheckBody`), so it stays. |
+| F7 credential facts in the generic list | SHOULD | yes | Withheld, (**). |
+| F8 lists without pages, memory | SHOULD | in part | Answer size limit, measurements, larger pages for tables. Inventory of one device does not count as a whole list: it would make the limit tight against his decision (section 5). |
+| F9 the bulkhead answers `503` | SHOULD | yes | Section 5. |
+| F10 usage table is always CLASS 2 | SHOULD | yes | Section 7. |
+| F11 deployment objects | SHOULD | yes | Section 10, lane 5; section 4. |
+| F12 first use twice at once | NOTE | yes | Section 7. |
+| F13 undefined terms | NOTE | yes | Sections 2, 5, 7. |
+| F14 "denied" only with a required role | NOTE | yes | Section 2. |
+| F15 attribute for lane 4 | NOTE | yes | Sections 3 and 10. |
+| F16 wrong class name | NOTE | no | `PolicyDistinctRuleCache` exists (`ui2/persistence-policy`); `PolicySnapshotRepository.distinctRules()` calls its `want`. |
+| F17 parameter rules, `HEAD` | NOTE | yes | Sections 3 and 7. |
 
 ## Sources
 
