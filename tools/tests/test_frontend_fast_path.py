@@ -505,7 +505,7 @@ def test_the_deploy_scripts_support_what_the_fast_path_relies_on():
     build = (ROOT / "deploy/ui2-image-build/run_build.sh").read_text()
     assert "release_snapshot.sh" in build and 'security_host.py" gate' in build   # snapshot and gate run on every deploy
     ingress = (ROOT / "deploy/ui2/60-ingress.yaml").read_text()
-    assert ingress.count("name: ui2-service") == 2 and "ui2-worker" not in ingress and "ui2-configuration" not in ingress
+    assert ingress.count("name: ui2-service") == 4 and "ui2-worker" not in ingress and "ui2-configuration" not in ingress
 
 
 # ------------------------------------------------------------------------------------------------------- classify

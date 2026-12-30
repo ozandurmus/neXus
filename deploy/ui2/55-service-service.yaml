@@ -18,3 +18,7 @@ spec:
     - name: http
       port: 8080
       targetPort: http
+    # Read-only API for other systems: the ingress sends the path /read-api/v1 here, everything else to `http`.
+    - name: read-api
+      port: 8087
+      targetPort: read-api

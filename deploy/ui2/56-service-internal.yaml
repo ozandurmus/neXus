@@ -28,16 +28,31 @@ spec:
       app.kubernetes.io/component: service
   policyTypes: [Ingress]
   ingress:
+    # Open to every pod. Policies add up, so the two closed ports, 8086 (internal) and 8087 (read-only API), must stay out of
+    # these ranges: each is opened below for its own callers only.
     - ports:
         - protocol: TCP
           port: 1
           endPort: 8085
         - protocol: TCP
-          port: 8087
+          port: 8088
           endPort: 65535
         - protocol: UDP
           port: 1
           endPort: 65535
+    # Read-only API port (READ_ONLY_API_ACCOUNT_CONTRACT_2026_12_30.md section 4): the ingress proxy only. The service believes
+    # the client address this caller writes into X-Forwarded-For, so any other pod admitted here could forge one. This is k3s's
+    # Traefik; on a platform with another ingress proxy nothing matches and the port stays closed until that proxy is named.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8087
     - from:
         - podSelector:
             matchLabels:

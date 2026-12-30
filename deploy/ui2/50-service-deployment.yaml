@@ -85,6 +85,10 @@ spec:
               containerPort: 8080
             - name: machine
               containerPort: 8086
+            # Read-only API for other systems (READ_ONLY_API_ACCOUNT_CONTRACT_2026_12_30.md section 3): the only port that
+            # reads an API key, and it serves nothing else. Only the ingress proxy may reach it (56-service-internal.yaml).
+            - name: read-api
+              containerPort: 8087
             # Metrics (docs/operations/METRICS.md): a named container port only. No Service, Ingress or NetworkPolicy
             # entry exposes it; the scrape server is a separate process-internal server, not the main API.
             - name: metrics
@@ -106,6 +110,10 @@ spec:
               value: "false"
             - name: UI2_METRICS_PORT
               value: "9404"
+            # The port above. "0" closes it (restart required). An open port opens no data: the product switch "API access" is
+            # off until the Product Owner turns it on, and it stays off until the client address is measured (section 4).
+            - name: UI2_READ_API_PORT
+              value: "8087"
             # Cisco ASA failover readiness (PO 2026-11-17, Q3: all five pairs at once); readiness only, no execution.
             - name: UI2_ASA_FAILOVER_READINESS
               value: "on"
