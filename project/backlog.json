@@ -20,15 +20,6 @@
       "note": ""
     },
     {
-      "id": "device_admin_accounts_and_privileges",
-      "category": "collection",
-      "title": "Device administrator accounts and their privileges",
-      "status": "planned",
-      "priority": "P3",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "waf_fortiweb_capability_scope_and_measurement",
       "category": "collection",
       "title": "WAF (FortiWeb): decide scope, then measurement record",

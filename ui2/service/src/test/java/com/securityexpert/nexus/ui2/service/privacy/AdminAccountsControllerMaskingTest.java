@@ -124,6 +124,7 @@ class AdminAccountsControllerMaskingTest {
         assertThat((String) maskedBody.get("hostname")).startsWith("FW-");
         assertThat(rows.get(0).get("auth_source")).isEqualTo("REMOTE");
         assertThat(rows.get(0).get("two_factor")).isEqualTo("YES");
+        assertThat(rows.get(0).get("enabled")).isEqualTo("UNKNOWN");
 
         MockHttpServletRequest operator = request(false);
         Map<String, Object> rawBody = written(controller.getDeviceAdminAccounts("dev-1", null, operator).getBody(), operator);
@@ -153,7 +154,7 @@ class AdminAccountsControllerMaskingTest {
         assertThat(maskedCsv).doesNotContain("synthetic-raw").contains("USR-", "FW-");
         assertThat(maskedCsv.lines().findFirst().orElseThrow()).isEqualTo("\"device_id\",\"hostname\",\"vendor\",\"device_kind\","
                 + "\"account_name\",\"role\",\"auth_source\",\"two_factor\",\"public_key\",\"password_set\",\"detail\",\"source\","
-                + "\"collected_at\"");
+                + "\"collected_at\",\"enabled\"");
         String rawCsv = String.valueOf(controller.getDeviceAdminAccounts("dev-1", "csv", request(false)).getBody());
         assertThat(rawCsv).contains(RAW_ACCOUNT, RAW_HOST, "Firewall", "FORTIOS_SYSTEM_ADMIN");
         assertThat(String.valueOf(controller.getDeviceAdminAccounts("dev-1", "csv", request(false)).getBody())

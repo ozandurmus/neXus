@@ -105,6 +105,7 @@ export function AdminAccountsSection({ deviceId }: { readonly deviceId: string }
                 <TableCell>Public key</TableCell>
                 <TableCell>Password</TableCell>
                 <TableCell>Detail</TableCell>
+                <TableCell>Enabled</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -117,6 +118,7 @@ export function AdminAccountsSection({ deviceId }: { readonly deviceId: string }
                   <TableCell><StatusChip tone={flagTone(a.public_key, false)} label={a.public_key} dense /></TableCell>
                   <TableCell><StatusChip tone={flagTone(a.password_set, false)} label={a.password_set} dense /></TableCell>
                   <TableCell>{a.detail || "-"}</TableCell>
+                  <TableCell><StatusChip tone="neutral" label={a.enabled ?? "UNKNOWN"} dense /></TableCell>
                 </TableRow>
               ))}
             </TableBody>

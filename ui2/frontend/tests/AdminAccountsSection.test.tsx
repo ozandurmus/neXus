@@ -31,7 +31,7 @@ const renderSection = () => render(<ThemeProvider theme={m3Theme}><AdminAccounts
 it('lists the stored accounts with their flags, UNKNOWN stays UNKNOWN and no secret column exists', async () => {
   const urls = stub((url) => url.endsWith('/configuration/admin-accounts') ? new Response(JSON.stringify(body([
     account(),
-    account({ account_name: 'USR-AAAAAAAAAA', auth_source: 'REMOTE', two_factor: 'YES', password_set: 'UNKNOWN', detail: 'remote_group=GRP-MIKE-01' }),
+    account({ account_name: 'USR-AAAAAAAAAA', auth_source: 'REMOTE', two_factor: 'YES', password_set: 'UNKNOWN', detail: 'remote_group=GRP-MIKE-01', enabled: 'NO' }),
     account({ account_name: 'USR-BBBBBBBBBB', auth_source: 'TACACS_PLUS', two_factor: 'NO', public_key: 'YES', detail: '' }),
   ]))) : new Response(JSON.stringify(configBody())));
   renderSection();
@@ -45,7 +45,9 @@ it('lists the stored accounts with their flags, UNKNOWN stays UNKNOWN and no sec
   expect(within(rows[3]).getByText('TACACS+')).toBeInTheDocument();
   expect(within(rows[3]).getByText('NO')).toBeInTheDocument();
   const headers = within(table).getAllByRole('columnheader').map((h) => h.textContent);
-  expect(headers).toEqual(['Account', 'Role or profile', 'Authentication', 'Second factor', 'Public key', 'Password', 'Detail']);
+  expect(headers).toEqual(['Account', 'Role or profile', 'Authentication', 'Second factor', 'Public key', 'Password', 'Detail', 'Enabled']);
+  expect(within(rows[1]).getAllByRole('cell')[7]).toHaveTextContent('UNKNOWN'); // no value served: never "enabled"
+  expect(within(rows[2]).getAllByRole('cell')[7]).toHaveTextContent('NO');
   expect(screen.getByText(/never a password, hash, key or real name/)).toBeInTheDocument();
 });
 

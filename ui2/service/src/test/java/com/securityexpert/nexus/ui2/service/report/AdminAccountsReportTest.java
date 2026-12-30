@@ -53,7 +53,8 @@ class AdminAccountsReportTest {
         ReportDocument doc = build(data);
         Section accounts = new Section(doc, "accounts");
         assertEquals(List.of("Device", "Vendor", "Kind", "Account", "Role or profile", "Authentication source", "Second factor",
-                "Public key configured", "Password configured", "Detail", "Source configuration collected"), accounts.columns());
+                "Public key configured", "Password configured", "Detail", "Source configuration collected",
+                "Enabled"), accounts.columns());
         List<List<String>> rows = ReportFixtures.rows(doc, "accounts");
         assertEquals(2, rows.size());
         assertEquals(ADMIN_ONE, rows.get(0).get(3));
@@ -64,6 +65,7 @@ class AdminAccountsReportTest {
         assertEquals("Firewall", rows.get(0).get(2));
         assertEquals(FRESH.toString(), rows.get(0).get(10));
         assertEquals(rows.get(0).get(0), rows.get(1).get(0), "rows of one device sit together");
+        assertEquals("UNKNOWN", rows.get(0).get(11), "a configuration that states no disabling value is not 'enabled'");
     }
 
     @Test
@@ -219,6 +221,23 @@ class AdminAccountsReportTest {
         String raw = new String(new CsvReportRenderer().render(ReportFixtures.masker().project(doc, ProjectionMode.RAW)),
                 StandardCharsets.UTF_8);
         assertTrue(raw.contains("remote_group=synthetic-raw-group"));
+    }
+
+    @Test
+    void enabledIsNoOnlyForAGaiaNologinShellAndUnknownEverywhereElse() {
+        assertEquals("NO", withDetail("GAIA_USER", "uid=0; shell=/sbin/nologin").enabled());
+        for (String detail : List.of("", "uid=0", "shell=/bin/bash", "shell=/etc/cli.sh", "shell=/usr/bin/scponly",
+                "shell=/sbin/nologin-custom")) {
+            assertEquals("UNKNOWN", withDetail("GAIA_USER", detail).enabled(), detail);
+        }
+        for (String source : List.of("FORTIOS_SYSTEM_ADMIN", "ASA_USERNAME", "PAN_MGT_CONFIG")) {
+            assertEquals("UNKNOWN", withDetail(source, "shell=/sbin/nologin").enabled(), source);
+        }
+    }
+
+    private static StoredAdminAccount withDetail(String source, String detail) {
+        return new StoredAdminAccount("dev-a", "check_point", source,
+                new DeviceAdminAccount("synthetic-user-1", "adminRole", "LOCAL", "UNKNOWN", "UNKNOWN", "YES", detail), FRESH);
     }
 
     private static String extract(byte[] pdf) throws Exception {
