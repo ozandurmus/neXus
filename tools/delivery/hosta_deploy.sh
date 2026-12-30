@@ -199,6 +199,8 @@ done
 # Already validated counts from security_host.py (or the not_configured marker); preserve it for the ship caller.
 grep -E '^\{"(passed|security_gate)":' /tmp/nexus_build.log || true
 grep -E '^\{"snapshot": "[0-9TZ_a-f]+"\}$' /tmp/nexus_build.log || true
+# The rollout's hold for a running rule change job (module_deploy.py wait_for_rule_jobs; G3062).
+grep -E '^(Module waiting for rule change|WAIT rule-change|ALERT rule-change)' /tmp/nexus_build.log || true
 # Digits allowed in the name (2026-11-23): `TIMING e2e_image_ready` never reached the ship log; the ship's own filter
 # (standalone_orchestrate.py) already takes [a-z_0-9]+.
 grep -E '^TIMING [a-z_0-9]+ [0-9]+$' /tmp/nexus_build.log || true
