@@ -18,12 +18,12 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleActivityRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 
-/** The "Rule activity" list: the rules whose comment contains a text, and their use since the last install. */
+/** The "Rule activity" list: the rules found by comment text or UID, and their use since the last install. */
 @Service
 public class PolicyRuleActivityService {
 
     static final int LIMIT = 5_000;
-    /** A rule whose comment says it was narrowed is never listed; only the number of such rules is told. */
+    /** A rule whose comment says it was narrowed is listed only when asked by its UID; the others are only counted. */
     static final String EXCLUDED_WORD = "daraltilmis";
 
     static final String USED = "USED";

@@ -92,7 +92,7 @@ describe("Rule activity: the list", () => {
     const api = stub();
     mount("/m/policy/rule-activity");
     const button = screen.getByRole("button", { name: "Search" });
-    const field = screen.getByLabelText("Text in the rule comment");
+    const field = screen.getByLabelText("Comment text or rule UID");
     fireEvent.change(field, { target: { value: " t " } });
     expect(button).toBeDisabled();
     fireEvent.submit(screen.getByRole("search"));
@@ -102,6 +102,20 @@ describe("Rule activity: the list", () => {
     await screen.findByRole("table", { name: "Rules" });
     expect(new URLSearchParams(window.location.search).get("text")).toBe("ticket");
     expect(api.calls[0].url).toBe("/api/v2/policy/rule-activity?text=ticket");
+  });
+
+  it("shows the UID of a rule found by it, marked, and a dash for a missing comment", async () => {
+    const uid = "11111111-2222-4333-8444-555555555555";
+    const list = { ...LIST, text: "11111111-2222", rules: [{ ...LIST.rules[0], uid, comment: null },
+      { ...LIST.rules[1], uid: "99999999-2222-4333-8444-555555555555", comment: "replaces 11111111-2222" }] };
+    stub((_method, url) => url.startsWith("/api/v2/policy/rule-activity?") ? { body: list } : undefined);
+    mount("/m/policy/rule-activity?text=11111111-2222");
+    const table = await screen.findByRole("table", { name: "Rules" });
+    const shown = table.querySelectorAll("[data-rule-uid]");
+    expect([...shown].map(line => line.textContent)).toEqual([uid]);
+    expect(within(shown[0] as HTMLElement).getByText("11111111-2222", { selector: "mark" })).toBeInTheDocument();
+    expect(within(table).getByRole("button", { name: "Show accesses of rule 1 · First rule" })).toBeInTheDocument();
+    expect(within(table).getByTitle("The rule carries no comment")).toHaveTextContent("—");
   });
 
   it("counts and filters enabled and disabled rules, and says how many were left out", async () => {

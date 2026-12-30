@@ -23,6 +23,12 @@ type Use = "all" | RuleActivityRule["usage"];
 
 const USAGE_WORDS: Record<RuleActivityRule["usage"], string> = { USED: "Used", NO_HIT_SEEN: "No hit seen", UNKNOWN: "Unknown" };
 
+/** The server's UID test: the first 8 hex digits and the dash, up to a full UID. */
+const foundByUid = (rule: RuleActivityRule, typed: string) => {
+  const wanted = typed.toLowerCase();
+  return /^[0-9a-f]{8}-[0-9a-f-]*$/.test(wanted) && Boolean(rule.uid?.toLowerCase().startsWith(wanted));
+};
+
 const inState = (rule: RuleActivityRule, show: Show) => show === "all" || rule.enabled === (show === "enabled");
 const inUse = (rule: RuleActivityRule, use: Use) => use === "all" || rule.usage === use;
 
@@ -64,8 +70,8 @@ function InstallTime({ policy }: { readonly policy: RuleActivityPolicy }) {
 const ruleTitle = (rule: RuleActivityRule) => [rule.number, rule.name].filter(part => part !== null && part !== "").join(" · ") || "Unnamed rule";
 
 /**
- * Rule activity, under Policy: every rule of the stored policies whose comment contains a text, the last install of its
- * policy, whether it was used since, and, for one rule, the accesses that passed on it. The text is in the address.
+ * Rule activity, under Policy: every rule of the stored policies whose comment contains a text or whose UID starts with
+ * it, the last install of its policy, whether it was used since, and, for one rule, the accesses that passed on it. The text is in the address.
  */
 export function RuleActivityScreen() {
   const [text, setText] = useState(() => (urlParam("text") ?? "").trim());
@@ -123,10 +129,14 @@ export function RuleActivityScreen() {
       const policy = policies.get(rule.policyId);
       return <>{policy?.name ?? rule.policyId}{policy?.containerName && <Box component="span" sx={{ display: "block", color: m3.onSurfaceVar }}>{policy.containerName}</Box>}</>;
     } },
-    { key: "rule", header: "Rule", width: 180, wrap: true, render: rule =>
+    { key: "rule", header: "Rule", width: 180, wrap: true, render: rule => <>
       <Button size="small" aria-label={`Show accesses of rule ${ruleTitle(rule)}`} onClick={event => { event.stopPropagation(); openRule(rule); }}
-        sx={{ textAlign: "left", justifyContent: "flex-start", textTransform: "none", p: 0, minWidth: 0 }}>{ruleTitle(rule)}</Button> },
-    { key: "comment", header: "Comment", wrap: true, render: rule => <Marked text={rule.comment} typed={text} /> },
+        sx={{ textAlign: "left", justifyContent: "flex-start", textTransform: "none", p: 0, minWidth: 0 }}>{ruleTitle(rule)}</Button>
+      {foundByUid(rule, text) && <Box data-rule-uid sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}><Marked text={rule.uid ?? ""} typed={text} /></Box>}
+    </> },
+    { key: "comment", header: "Comment", wrap: true, render: rule => rule.comment
+      ? <Marked text={rule.comment} typed={text} />
+      : <Box component="span" title="The rule carries no comment" sx={{ color: m3.onSurfaceVar }}>—</Box> },
     { key: "state", header: "State", width: 90, render: rule => rule.enabled === null ? "UNKNOWN" : rule.enabled ? "Enabled" : "Disabled" },
     { key: "install", header: "Last install", width: 220, wrap: true, render: rule => {
       const policy = policies.get(rule.policyId);
@@ -143,9 +153,9 @@ export function RuleActivityScreen() {
   return (
     <ScreenRoot screenType="list">
       <ScreenHeader title="Rule activity"
-        subtitle="Find every rule whose comment contains a text, see whether it was used since the last install, and choose a rule to see the accesses that passed on it." />
+        subtitle="Find every rule whose comment contains a text, or a rule by its UID, see whether it was used since the last install, and choose a rule to see the accesses that passed on it." />
       <Box component="form" role="search" onSubmit={search} sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
-        <TextField size="small" label="Text in the rule comment" value={typed} onChange={event => setTyped(event.target.value)}
+        <TextField size="small" label="Comment text or rule UID" value={typed} onChange={event => setTyped(event.target.value)}
           inputProps={{ maxLength: 100 }} sx={{ flex: "1 1 320px", maxWidth: 480 }} />
         <Button type="submit" variant="contained" disabled={typed.trim().length < MIN_TEXT}>Search</Button>
       </Box>
@@ -178,7 +188,7 @@ export function RuleActivityScreen() {
         </Box>
         <DataTable ariaLabel="Rules" columns={columns} rows={shown.slice(offset, offset + PAGE)} rowKey={ruleKey}
           onRowClick={openRule} selectedKey={view ? ruleKey(view.rule) : null}
-          emptyText={rules.length === 0 ? "No rule comment contains this text." : "No rule in this group."}
+          emptyText={rules.length === 0 ? "No rule comment contains this text, and no rule has this UID." : "No rule in this group."}
           page={{ offset, size: PAGE, total: shown.length, onPage: setOffset, noun: "rules" }} />
       </>}
       <DetailDrawer open={view !== null} onClose={close} width="full" title={view ? `Rule ${ruleTitle(view.rule)}` : ""}

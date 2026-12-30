@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 
-/** "Rule activity": the rules whose comment contains a text. Never for the replay viewer: the text is searched unmasked. */
+/** "Rule activity": the rules found by comment text or UID. Never for the replay viewer: the text is searched unmasked. */
 @RestController
 public final class PolicyRuleActivityController {
 

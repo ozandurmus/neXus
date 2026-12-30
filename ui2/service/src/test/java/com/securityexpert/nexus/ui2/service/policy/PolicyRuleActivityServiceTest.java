@@ -71,11 +71,15 @@ class PolicyRuleActivityServiceTest {
 
     /** The one listed rule of the parent group: its own stored counter says zero hits. */
     private static Map<?, ?> listed(Function<String, Optional<PolicySnapshot>> find) {
+        return listed(find, "marker");
+    }
+
+    private static Map<?, ?> listed(Function<String, Optional<PolicySnapshot>> find, String comment) {
         String id = PARENT_GROUP.metadata().id();
         var found = new PolicyRuleActivityRepository.Found(
                 List.of(new PolicyRuleActivityRepository.Policy(id, "PAN", PARENT, PARENT, RECENT)),
                 List.of(new PolicyRuleActivityRepository.Rule(id, "r1", "u1", 1, "OBJ-RULE-01", "Pre rules", "allow",
-                        true, "marker", 0L, null, null)), 1, 0);
+                        true, comment, 0L, null, null)), 1, 0);
         var installs = mock(PolicyLastInstall.class);
         when(installs.of(any())).thenReturn(Map.of(id, new PolicyLastInstall.Install(
                 Instant.parse(RECENT).minusSeconds(60), "LAST_COMMIT", true, null, List.of())));
@@ -93,6 +97,13 @@ class PolicyRuleActivityServiceTest {
         var quiet = listed(id -> Optional.of(judge(PARENT_GROUP, childGroup(0, null))));
         assertEquals("NO_HIT_SEEN", quiet.get("usage"));
         assertEquals(0L, quiet.get("hits"));
+    }
+
+    @Test
+    void aRuleWithoutACommentIsListed() {
+        var rule = listed(id -> Optional.of(judge(PARENT_GROUP, childGroup(0, null))), null);
+        assertNull(rule.get("comment"));
+        assertEquals("u1", rule.get("uid"));
     }
 
     @Test

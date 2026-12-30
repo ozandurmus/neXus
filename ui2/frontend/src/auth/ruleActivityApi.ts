@@ -1,6 +1,6 @@
 /**
  * Rule activity (`/api/v2/policy/rule-activity` and `/policies/{id}/rule-activity`): the rules whose comment contains a
- * text, and for one rule the accesses that passed on it since the last install of its policy.
+ * text or whose UID starts with it, and for one rule the accesses that passed on it since the last install of its policy.
  */
 import { apiCall, fetchWithTimeout } from "./apiClient";
 
@@ -37,7 +37,7 @@ export interface RuleActivityRule {
   readonly section: string | null;
   readonly action: string | null;
   readonly enabled: boolean | null;
-  readonly comment: string;
+  readonly comment: string | null;
   readonly hits: number | null;
   readonly lastHit: string | null;
   readonly usage: "USED" | "NO_HIT_SEEN" | "UNKNOWN";
