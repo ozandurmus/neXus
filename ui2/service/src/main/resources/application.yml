@@ -58,6 +58,18 @@ ui2:
     # Owner accepts it on a measured result; off reads no load balancer row and changes nothing.
     load-balancer-nodes:
       enabled: ${UI2_TOPOLOGY_LOAD_BALANCER_NODES_ENABLED:false}
+  read-api:
+    # Read-only API port (docs/design/READ_ONLY_API_ACCOUNT_CONTRACT_2026_12_30.md section 5). 0: no port is opened and no key
+    # is read. These limits hold for all accounts together and protect people's screens; an account's own limits are its settings.
+    port: ${UI2_READ_API_PORT:0}
+    threads: ${UI2_READ_API_THREADS:16}
+    key-checks: ${UI2_READ_API_KEY_CHECKS:2}
+    answers: ${UI2_READ_API_ANSWERS:8}
+    policy-reads: ${UI2_READ_API_POLICY_READS:1}
+    max-answer-bytes: ${UI2_READ_API_MAX_ANSWER_BYTES:33554432}
+    # Networks of the cluster and of further proxies in front, comma separated: never accepted as the address of a caller. Empty:
+    # the cluster's pod and service networks (ReadOnlyApiSettings.CLUSTER_NETWORKS). A value replaces them, so it names them too.
+    proxy-networks: ${UI2_READ_API_PROXY_NETWORKS:}
   disk-headroom:
     # Disk headroom alert (docs/operations/DISK_HEADROOM_ALERT.md): percent of a volume used. Warning raises a syslog
     # notification; critical also makes the top-bar health light read "degraded". Invalid values fall back to 80/90/2.
@@ -173,6 +185,8 @@ ui2:
 logging:
   level:
     root: INFO
+    # At INFO this class writes the text of a malformed request line or header, which may hold an API key.
+    org.apache.coyote.http11.Http11Processor: WARN
   structured:
     json:
       customizer: com.securityexpert.nexus.ui2.service.logging.MaskingJsonMembersCustomizer

@@ -122,11 +122,19 @@ public final class SecurityWebMvcConfig implements WebMvcConfigurer {
         this.adminWindowBypass = adminWindowBypass;
     }
 
+    private int readOnlyApiPort;
+
+    /** See {@link RouteActionGate#withReadOnlyApiPort}; counts for the interceptor of the rollback path. */
+    public SecurityWebMvcConfig withReadOnlyApiPort(int port) {
+        this.readOnlyApiPort = port;
+        return this;
+    }
+
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         if (registerGateInterceptor) {
             registry.addInterceptor(new GateChainInterceptor(gateChain, ACTION_ID_BY_ROUTE, EXPLICITLY_UNGATED_ROUTES,
-                    localIdentityResolver, localRoleTokenResolver));
+                    localIdentityResolver, localRoleTokenResolver).withReadOnlyApiPort(readOnlyApiPort));
         }
         // Registration order is execution order: the grant is only ever opened for a request the gate chain passed.
         if (adminWindowBypass != null) registry.addInterceptor(new ManualAdmissionInterceptor(adminWindowBypass));

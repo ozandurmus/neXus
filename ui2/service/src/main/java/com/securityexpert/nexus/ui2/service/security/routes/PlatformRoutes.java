@@ -88,8 +88,9 @@ public final class PlatformRoutes {
             Map.entry("GET /api/v2/splunk-search/*", ActionRegistry.SPLUNK_SEARCH),
             Map.entry("POST /api/v2/splunk-search/*/cancel", ActionRegistry.SPLUNK_SEARCH),
             Map.entry("GET /api/v2/splunk-search/*/results.csv", ActionRegistry.SPLUNK_SEARCH),
-            // Read-only API accounts and their keys (contract 2026-12-30, lane 1): administration only, no key opens a route.
+            // Read-only API accounts, their keys and the record of their requests (contract 2026-12-30): administration only.
             Map.entry("GET /api/v2/api-accounts", ActionRegistry.API_ACCOUNT_READ),
+            Map.entry("GET /api/v2/api-account-usage", ActionRegistry.AUDIT_LOG_READ),
             Map.entry("POST /api/v2/api-accounts", ActionRegistry.API_ACCOUNT_WRITE),
             Map.entry("PUT /api/v2/api-accounts/*", ActionRegistry.API_ACCOUNT_WRITE),
             Map.entry("POST /api/v2/api-accounts/*/switch", ActionRegistry.API_ACCOUNT_WRITE),

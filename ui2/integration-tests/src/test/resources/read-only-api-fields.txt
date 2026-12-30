@@ -1,0 +1,348 @@
+# The fields of every answer of the read-only API (section 3.1 of its contract; pinned by ReadOnlyApiFieldPinTest), read
+# once in full from the code on 2026-12-30: also the fields no test estate has. One route, then its objects: the path, a colon and
+# the field names (an array adds nothing to a path; "any": the name is itself a value). A failing test gives the number of a line.
+# Read a new field before it goes in here: a field of credentials, jobs, backups, users or administrators belongs into
+# ReadOnlyApiRoutes.WITHHELD_FIELDS instead.
+/api/v2/ipam/networks
+  : total, page, size, rows, values, counts, lastImportAt, canManage, masked
+  rows: id, block, vlan, description, zone, role, environment, state, conflict, labels, view, source, importedAt, missingSince
+  rows: conflicts, ipam, assigned
+  rows.labels: labelId, state, reason
+  rows.ipam: zone, role, environment, ipType, lbRole, company, location, node, applicationOrigin, internalDependencyStatus
+  rows.ipam: disabled
+  rows.assigned: zone, role, environment
+  rows.assigned.zone: value, at
+  rows.assigned.role: value, at
+  rows.assigned.environment: value, at
+  values: zone, role, environment, state
+  values.zone: value, count
+  values.role: value, count
+  values.environment: value, count
+  values.state: value, count
+  counts: all, needsDecision, conflicts, missing
+  counts.needsDecision: zone, role, environment
+/api/v2/ipam/dc-networks
+  : total, page, size, rows, counts, uploadedAt, canManage, masked
+  rows: id, vlanId, vlanName, network, vrf, vlanGroup, tenant, secondSiteNetwork, status, conflict, secondSite, secondSiteStatus
+  counts: networks, conflictNetworks, keys, unmappedKeys, unmappedSecondSiteKeys
+/api/v2/ipam/dc-networks/lookup
+  : status, from, to, vrfs, site, matches, moreMatches, partlyInTable, policy, tableRows, tableUploadedAt
+  matches: network, secondSite, vlanId, vlanName, vrf, vlanGroup, tenant
+  policy: id, known, name, containerName, vendor
+/devices
+  : devices
+  devices: device_id, role, vendor_hint, enrollment_state, hostname, model, software_version, ha_role, cluster_member_ref
+  devices: ha_peer_unconfirmed, ha_pair_claim, virtual_systems, management_ip, ip_addresses, inventory_collected_at
+  devices: identity_check
+  devices: serial_number, hotfix_level, platform_family, content_versions, uptime_text, platform_facts_observed_at
+  devices: platform_facts_source, platform_facts_not_collected_reason
+  devices: policy_name, policy_installed_at, policy_installed_at_text, policy_read_at, declared_name, declared_name_source
+  devices: name_basis
+  devices.content_versions: any
+  devices.ha_pair_claim: recorded_at
+  devices.identity_check: state, basis, first_use, checked_at
+/devices/*
+  : device_id, role, vendor_hint, enrollment_state, disabled, facts, peer_follow_outcome, peer_follow_reason
+  : identity_mismatch_state, cluster_member_ref, identity_check
+  : serial_number, hotfix_level, platform_family, content_versions, uptime_text, platform_facts_observed_at
+  : platform_facts_source, platform_facts_not_collected_reason
+  : policy_name, policy_installed_at, policy_installed_at_text, policy_read_at, declared_name, declared_name_source, name_basis
+  content_versions: any
+  facts: hostname, model, software_version, ha_role
+  identity_check: state, basis, first_use, checked_at
+/devices/*/inventory
+  : device_id, collected_at, virtual_systems, contexts, grid_members, grid_summary, not_collected, interfaces_source
+  : not_collected_reason
+  contexts: context, vs_name, interfaces, routes, ha
+  contexts.interfaces: name, parent, kind, state, vlan_id, mac_address, zone, routing_context, evidence_grade, addresses
+  contexts.interfaces.addresses: address, family, role
+  contexts.routes: destination, next_hop, interface, protocol, table, is_active, is_ecmp, metric, next_hop_kind
+  contexts.ha: role, cluster_mode
+  grid_members: virtual_system, address, platform, hardware_type, hypervisor, grid_master, master_candidate, ha_enabled
+  grid_members: ha_status, node_status, replication, disk_percent, memory_percent, cpu_percent, db_percent, services
+  grid_members: health_state, health_errors, health_warnings, health_checked_at, health_messages
+  grid_members.services: service, status
+  grid_summary: dns_views, dns_views_at_least, auth_zones, auth_zones_at_least, dhcp_networks, dhcp_networks_at_least
+  grid_summary: dhcp_ranges, dhcp_ranges_at_least, top_networks, licenses
+  grid_summary.top_networks: network, percent
+  grid_summary.licenses: member, type, kind, expiration_status, expiry_date
+/clusters/*/inventory
+  : cluster_member_ref, members, contexts, virtual_systems
+  members: device_id, hostname, virtual_systems
+  contexts: context, vs_name, interfaces, routes
+  contexts.interfaces: name, kind, addresses, presence, differences, member_addresses, member_states, member_macs, member_zones
+  contexts.interfaces.addresses: address, family, role
+  contexts.interfaces.differences: device_id, field, value
+  contexts.interfaces.member_addresses: any
+  contexts.interfaces.member_addresses.any: address, family, role
+  contexts.interfaces.member_states: any
+  contexts.interfaces.member_macs: any
+  contexts.interfaces.member_zones: any
+  contexts.routes: destination, next_hop, interface, protocol, presence, differences
+  contexts.routes.differences: device_id, field, value
+/api/v2/generic-devices
+  : devices, total, check_interval_minutes
+  devices: device_id, name, vendor, disabled, connection_state, last_check_result, last_checked_at, state_changed_at
+  devices: enrollment_state, read_supported, identity_warning, last_successful_read_at, last_complete_read_at, read_stale
+  devices: next_scheduled_read_at, scheduled_reads_off, read
+  devices.read: state, finished_at, rows, classes
+  devices.read.rows: row, outcome, reason
+  devices.read.classes: row, outcome, items, skipped, read_at
+/api/v2/generic-devices/*
+  : device, last_read, limit, tables, limit_cut_to
+  device: device_id, name, vendor, disabled, connection_state, last_check_result, last_checked_at, state_changed_at
+  device: enrollment_state, read_supported, identity_warning, last_successful_read_at, last_complete_read_at, read_stale
+  device: next_scheduled_read_at, scheduled_reads_off, model, software_version
+  last_read: state, finished_at, could_not_read, failure_code
+  last_read.could_not_read: part, reason
+  tables: key, title, state, read_at, skipped, note, columns, child_columns, total, matched, offset, rows
+  tables.columns: key, label
+  tables.child_columns: key, label
+  tables.rows: action, address, addresses, affects, bridge_domain, code, command, destination, destination_ports, destinations
+  tables.rows: direction, down_action, ecmp, enforcement, ether_type, family, feature, floating, gives, grade, group, hashing, id
+  tables.rows: interface, kind, l3out, logic, mask, meaning, metric, name, networks, next_hop, next_hop_kind, next_hop_vrf
+  tables.rows: objects, parent, part, pool, port, preempt, preference, prefixes, priority, protocol, read_at, redirected
+  tables.rows: resilient, role, route_domain, routing, scope, source, source_ports, state, strict, tenant, threshold
+  tables.rows: traffic_domain, translate_address, translate_port, translation, type, uses, via, virtual_address, vlan, vlans, vrf
+  tables.rows: children, children_note
+  tables.rows.children: pool, via, address, port
+/api/v2/topology
+  : status, latest_snapshot, held_is_latest, snapshot_id, built_at, counts, nodes, segments, attachments, direct_edges, next_hops
+  : conflicts
+  latest_snapshot: snapshot_id, built_at, inventory_fingerprint, override_fingerprint, counts, conflicts_stored, build_millis
+  latest_snapshot.counts: devices, devices_without_inventory, nodes, cluster_units, clouds, segments, attachments, conflicts
+  latest_snapshot.counts: overrides_applied, overrides_unmatched
+  counts: devices, devices_without_inventory, nodes, cluster_units, clouds, segments, attachments, conflicts, overrides_applied
+  counts: overrides_unmatched
+  nodes: node_id, node_kind, vendor, cluster_member_ref, context, routing_context, active_member_device_id, flags, members
+  nodes: route_count
+  nodes.members: device_id, hostname, ha_role, run_id, collected_at
+  segments: segment_id, segment_kind, network, override_id
+  attachments: attachment_id, node_id, segment_id, interface_name, address, address_role, zone, corroborated, source
+  attachments: evidence_grade
+  direct_edges: segment_id, node_ids
+  next_hops: from_node_id, segment_id, to_node_id, route_count
+  conflicts: conflict_id, conflict_kind, resolution, device_id, peer_device_id, context, network, override_id, node_ids
+/api/v2/topology/map
+  : status, snapshot_id, built_at, counts, cut, nodes, networks, links, exits, middle
+  counts: devices, devices_without_inventory, units, networks, exits, units_without_routes, unplaced_routes
+  counts: units_without_routes_by_reason, unplaced_routes_by_reason, units_without_collected_at, oldest_collected_at
+  counts: load_balancers
+  counts.units_without_routes_by_reason: reason_code, count, units, node_ids
+  counts.unplaced_routes_by_reason: reason_code, count, units, node_ids
+  counts.load_balancers: entered, not_entered, not_entered_by_reason, missing_classes, next_hop_addresses_held_by_two
+  counts.load_balancers: answered_together
+  counts.load_balancers.not_entered_by_reason: any
+  counts.load_balancers.missing_classes: any
+  cut: units, networks, links, exits
+  nodes: node_id, node_kind, vendor, cluster_member_ref, context, routing_context, active_member_device_id, flags, members
+  nodes: route_count
+  nodes.members: device_id, hostname, ha_role, run_id, collected_at
+  networks: segment_id, segment_kind, network, override_id, node_ids
+  links: node_id, segment_id, interface_name, address, zone
+  exits: address, network, route_count, firewall_count, default_route, vsx_link, share_percent, segment_id, node_ids
+  middle: status, records, records_dropped, oldest_record_at, newest_record_at, devices, other_switches, unread_links, gateways
+  middle: attachments, links, unit_sites, standby_copies, networks_of, next_hops, coverage, unheld, left_out, cut
+  middle.devices: id, kind, vendor, name, members, shown_together, site, evidence, records, read_at, attached_by, unread_links
+  middle.other_switches: id, kind, vendor, name, members, shown_together, site, evidence, records, read_at, attached_by
+  middle.other_switches: unread_links
+  middle.unread_links: device_id, address, network, other_addresses
+  middle.gateways: id, device_id, address, network, outside, records, against, pieces, inferred, evidence
+  middle.attachments: gateway_id, node_id, address, other_addresses, interface_name, route_count, default_route
+  middle.links: a, b, records, shared_networks, evidence
+  middle.unit_sites: node_id, site
+  middle.standby_copies: node_ids, of_node_ids, same_addresses, addresses
+  middle.networks_of: device_id, network_id, address, evidence, floating, management
+  middle.next_hops: device_id, address, holder_id, default
+  middle.coverage: kind, read, drawn, not_drawn, linked
+  middle.coverage.not_drawn: any
+  middle.unheld: address, network, against, records
+  middle.left_out: any
+  middle.cut: devices, gateways, attachments, links, networks_of, next_hops, other_switches, unread_links
+/api/v2/topology/exits
+  : status, snapshot_id, built_at, total_addresses, total_routes, unplaced_routes, units_without_routes
+  : devices_without_inventory, exits
+  exits: address, network, route_count, firewall_count, default_route, vsx_link, share_percent
+/api/v2/topology/map/nodes/*/routes
+  : status, snapshot_id, node_id, total, cut, routes
+  routes: destination, next_hop, interface_name, protocol, next_hop_kind, active
+/api/v2/policy/tree
+  : sources, containers, policies, devices
+  sources: sourceId, sourceName, vendor
+  containers: containerId, containerName
+  devices: deviceId, name, context, syncStatus
+  policies: id, sourceId, sourceName, vendor, containerId, containerName, name, collectedAt, artefactRef, targets
+  policies: inventoryProvenance, delivery, notDeliveredSince, deliveryNote, oldestFirstHit
+  policies.targets: deviceId, name, context, syncStatus, serial
+  policies.inventoryProvenance: resolvedObjects, oldestCollectedAt
+/api/v2/policy/policies/*
+  : metadata, policyKind, failures, sections, objects, expiringHorizonDays, page, pageSize, total, ruleCounts
+  metadata: id, sourceId, sourceName, vendor, containerId, containerName, name, collectedAt, artefactRef, targets
+  metadata: inventoryProvenance, delivery, notDeliveredSince, deliveryNote, oldestFirstHit
+  metadata.targets: deviceId, name, context, syncStatus, serial
+  metadata.inventoryProvenance: resolvedObjects, oldestCollectedAt
+  failures: layerRef, reason, layerName, offset, natUidProbe
+  sections: id, name, source, parentRuleId, rules, total, layerEnd
+  sections.rules: id, uuid, number, name, enabled, source, destination, service, application, action, log, comment, extras
+  sections.rules: hitCounts, identityFallback, hygiene, timeStatus, timeStatusReason, expiring, expiringHorizonDays, schedules
+  sections.rules: scheduleStates, permissiveness, targetDevices
+  sections.rules.source: refs, negated
+  sections.rules.destination: refs, negated
+  sections.rules.service: refs, negated
+  sections.rules.application: refs, negated
+  sections.rules.extras: install-on, vpn, time, content, inline-layer, track-accounting, track-alert, track-per-connection
+  sections.rules.extras: track-per-session, track-enable-firewall-session, layer-name, time-uncollected, last-modified
+  sections.rules.extras: auto-generated
+  sections.rules.extras: translated-source, translated-destination, translated-service, translated-destination-port
+  sections.rules.extras: source-translation-type, source-translation-fallback-type, translated-source-fallback
+  sections.rules.extras: translated-destination-dynamic
+  sections.rules.extras: from, to, source-user, category, tag, schedule, rule-type, log-setting, target/negate
+  sections.rules.extras: profile-setting/group, profile-setting/profiles/virus, profile-setting/profiles/spyware
+  sections.rules.extras: profile-setting/profiles/vulnerability, profile-setting/profiles/url-filtering
+  sections.rules.extras: profile-setting/profiles/file-blocking, profile-setting/profiles/wildfire-analysis
+  sections.rules.extras: to-interface, nat-type, group-tag, active-active-device-binding, target-selectors, target-vsys
+  sections.rules.extras: target-tags, target-unrecognized
+  sections.rules.extras: asa-acl, asa-direction, asa-nat-interfaces, asa-nat-type, asa-unparsed, user, security-group
+  sections.rules.extras: time-schedule
+  sections.rules.extras: fgt-action, fgt-application, fgt-central-snat, fgt-internet-service, fgt-internet-service-src
+  sections.rules.extras: fgt-match-vip, fgt-match-vip-only, fgt-missing-default, fgt-not-evaluated-reason, fgt-policy-table
+  sections.rules.extras: fgt-unparsed, fgt-vip
+  sections.rules.hitCounts: hits, firstHit, lastHit, source, collectedAt, level, firewalls, counterState, missingGroups, createdAt
+  sections.rules.hitCounts.firewalls: deviceId, context, hits, firstHit, lastHit, createdAt, modifiedAt, collectedAt, name
+  sections.rules.hitCounts.firewalls: viaGroup
+  sections.rules.hygiene: shadowStatus, shadowReason, coveringRuleId, findings, permissiveness, timeStatus, expiring
+  sections.rules.hygiene: counterWindow, hitSource, hitsCollectedAt, blockingRuleId, blockingRuleNumber
+  sections.rules.hygiene.findings: findingClass, severity, evidence
+  sections.rules.hygiene.permissiveness: level, reasons, score
+  sections.rules.permissiveness: level, reasons, score
+  sections.rules.schedules: kind, start, end, windows, timezone, timezoneKnown
+  sections.rules.schedules.windows: days, monthDays, start, end, months
+  sections.rules.scheduleStates: status, statusBasis, expiring, daysLeft, recurring, timezoneKnown, asOf, expiringHorizonDays
+  sections.rules.targetDevices: serial, deviceId, name, enrolled
+  objects: id, name, type, members, values, status, schedule
+  objects.schedule: kind, start, end, windows, timezone, timezoneKnown
+  objects.schedule.windows: days, monthDays, start, end, months
+  ruleCounts: accessRuleCount, inlineLayerRuleCount, natRuleCount, otherRuleCount, inheritedAccessRuleCount, inheritedNatRuleCount
+/api/v2/policy/policies/*/rules
+  : metadata, rule, section, objects, expiringHorizonDays
+  metadata: id, sourceId, sourceName, vendor, containerId, containerName, name, collectedAt, artefactRef, targets
+  metadata: inventoryProvenance, delivery, notDeliveredSince, deliveryNote, oldestFirstHit
+  metadata.targets: deviceId, name, context, syncStatus, serial
+  metadata.inventoryProvenance: resolvedObjects, oldestCollectedAt
+  rule: id, uuid, number, name, enabled, source, destination, service, application, action, log, comment, extras, hitCounts
+  rule: identityFallback, hygiene, timeStatus, timeStatusReason, expiring, expiringHorizonDays, schedules, scheduleStates
+  rule: permissiveness, targetDevices
+  rule.source: refs, negated
+  rule.destination: refs, negated
+  rule.service: refs, negated
+  rule.application: refs, negated
+  rule.extras: install-on, vpn, time, content, inline-layer, track-accounting, track-alert, track-per-connection
+  rule.extras: track-per-session, track-enable-firewall-session, layer-name, time-uncollected, last-modified, auto-generated
+  rule.extras: translated-source, translated-destination, translated-service, translated-destination-port
+  rule.extras: source-translation-type, source-translation-fallback-type, translated-source-fallback
+  rule.extras: translated-destination-dynamic
+  rule.extras: from, to, source-user, category, tag, schedule, rule-type, log-setting, target/negate, profile-setting/group
+  rule.extras: profile-setting/profiles/virus, profile-setting/profiles/spyware, profile-setting/profiles/vulnerability
+  rule.extras: profile-setting/profiles/url-filtering, profile-setting/profiles/file-blocking
+  rule.extras: profile-setting/profiles/wildfire-analysis
+  rule.extras: to-interface, nat-type, group-tag, active-active-device-binding, target-selectors, target-vsys, target-tags
+  rule.extras: target-unrecognized
+  rule.extras: asa-acl, asa-direction, asa-nat-interfaces, asa-nat-type, asa-unparsed, user, security-group, time-schedule
+  rule.extras: fgt-action, fgt-application, fgt-central-snat, fgt-internet-service, fgt-internet-service-src, fgt-match-vip
+  rule.extras: fgt-match-vip-only, fgt-missing-default, fgt-not-evaluated-reason, fgt-policy-table, fgt-unparsed, fgt-vip
+  rule.hitCounts: hits, firstHit, lastHit, source, collectedAt, level, firewalls, counterState, missingGroups, createdAt
+  rule.hitCounts.firewalls: deviceId, context, hits, firstHit, lastHit, createdAt, modifiedAt, collectedAt, name, viaGroup
+  rule.hygiene: shadowStatus, shadowReason, coveringRuleId, findings, permissiveness, timeStatus, expiring, counterWindow
+  rule.hygiene: hitSource, hitsCollectedAt, blockingRuleId, blockingRuleNumber
+  rule.hygiene.findings: findingClass, severity, evidence
+  rule.hygiene.permissiveness: level, reasons, score
+  rule.permissiveness: level, reasons, score
+  rule.schedules: kind, start, end, windows, timezone, timezoneKnown
+  rule.schedules.windows: days, monthDays, start, end, months
+  rule.scheduleStates: status, statusBasis, expiring, daysLeft, recurring, timezoneKnown, asOf, expiringHorizonDays
+  rule.targetDevices: serial, deviceId, name, enrolled
+  section: id, name, source, parentRuleId, rules, total, layerEnd
+  objects: id, name, type, members, values, status, schedule
+  objects.schedule: kind, start, end, windows, timezone, timezoneKnown
+  objects.schedule.windows: days, monthDays, start, end, months
+/api/v2/policy/devices/*
+  : metadata, policyKind, failures, sections, objects, expiringHorizonDays, page, pageSize, total, ruleCounts
+  metadata: id, sourceId, sourceName, vendor, containerId, containerName, name, collectedAt, artefactRef, targets
+  metadata: inventoryProvenance, delivery, notDeliveredSince, deliveryNote, oldestFirstHit
+  metadata.targets: deviceId, name, context, syncStatus, serial
+  metadata.inventoryProvenance: resolvedObjects, oldestCollectedAt
+  failures: layerRef, reason, layerName, offset, natUidProbe
+  sections: id, name, source, parentRuleId, rules, total, layerEnd
+  sections.rules: id, uuid, number, name, enabled, source, destination, service, application, action, log, comment, extras
+  sections.rules: hitCounts, identityFallback, hygiene, timeStatus, timeStatusReason, expiring, expiringHorizonDays, schedules
+  sections.rules: scheduleStates, permissiveness, targetDevices
+  sections.rules.source: refs, negated
+  sections.rules.destination: refs, negated
+  sections.rules.service: refs, negated
+  sections.rules.application: refs, negated
+  sections.rules.extras: install-on, vpn, time, content, inline-layer, track-accounting, track-alert, track-per-connection
+  sections.rules.extras: track-per-session, track-enable-firewall-session, layer-name, time-uncollected, last-modified
+  sections.rules.extras: auto-generated
+  sections.rules.extras: translated-source, translated-destination, translated-service, translated-destination-port
+  sections.rules.extras: source-translation-type, source-translation-fallback-type, translated-source-fallback
+  sections.rules.extras: translated-destination-dynamic
+  sections.rules.extras: from, to, source-user, category, tag, schedule, rule-type, log-setting, target/negate
+  sections.rules.extras: profile-setting/group, profile-setting/profiles/virus, profile-setting/profiles/spyware
+  sections.rules.extras: profile-setting/profiles/vulnerability, profile-setting/profiles/url-filtering
+  sections.rules.extras: profile-setting/profiles/file-blocking, profile-setting/profiles/wildfire-analysis
+  sections.rules.extras: to-interface, nat-type, group-tag, active-active-device-binding, target-selectors, target-vsys
+  sections.rules.extras: target-tags, target-unrecognized
+  sections.rules.extras: asa-acl, asa-direction, asa-nat-interfaces, asa-nat-type, asa-unparsed, user, security-group
+  sections.rules.extras: time-schedule
+  sections.rules.extras: fgt-action, fgt-application, fgt-central-snat, fgt-internet-service, fgt-internet-service-src
+  sections.rules.extras: fgt-match-vip, fgt-match-vip-only, fgt-missing-default, fgt-not-evaluated-reason, fgt-policy-table
+  sections.rules.extras: fgt-unparsed, fgt-vip
+  sections.rules.hitCounts: hits, firstHit, lastHit, source, collectedAt, level, firewalls, counterState, missingGroups, createdAt
+  sections.rules.hitCounts.firewalls: deviceId, context, hits, firstHit, lastHit, createdAt, modifiedAt, collectedAt, name
+  sections.rules.hitCounts.firewalls: viaGroup
+  sections.rules.hygiene: shadowStatus, shadowReason, coveringRuleId, findings, permissiveness, timeStatus, expiring
+  sections.rules.hygiene: counterWindow, hitSource, hitsCollectedAt, blockingRuleId, blockingRuleNumber
+  sections.rules.hygiene.findings: findingClass, severity, evidence
+  sections.rules.hygiene.permissiveness: level, reasons, score
+  sections.rules.permissiveness: level, reasons, score
+  sections.rules.schedules: kind, start, end, windows, timezone, timezoneKnown
+  sections.rules.schedules.windows: days, monthDays, start, end, months
+  sections.rules.scheduleStates: status, statusBasis, expiring, daysLeft, recurring, timezoneKnown, asOf, expiringHorizonDays
+  sections.rules.targetDevices: serial, deviceId, name, enrolled
+  objects: id, name, type, members, values, status, schedule
+  objects.schedule: kind, start, end, windows, timezone, timezoneKnown
+  objects.schedule.windows: days, monthDays, start, end, months
+  ruleCounts: accessRuleCount, inlineLayerRuleCount, natRuleCount, otherRuleCount, inheritedAccessRuleCount, inheritedNatRuleCount
+  : policies
+  policies: id, sourceId, sourceName, vendor, containerId, containerName, name, collectedAt, artefactRef, targets
+  policies: inventoryProvenance, delivery, notDeliveredSince, deliveryNote, oldestFirstHit
+  policies.targets: deviceId, name, context, syncStatus, serial
+  policies.inventoryProvenance: resolvedObjects, oldestCollectedAt
+/api/v2/policy/domains/*/objects
+  : objects, total, page, pageSize, expiringHorizonDays, types, usageGaps, inventory
+  objects: id, uid, name, type, values, members, schedule, status, unused, unusedReasons, emptyGroup, singleMember, duplicateId
+  objects: ruleCount, groupCount, usageComplete, managementInUse, usageReasons, scheduleState
+  objects.schedule: kind, start, end, windows, timezone, timezoneKnown
+  objects.schedule.windows: days, monthDays, start, end, months
+  objects.scheduleState: status, statusBasis, expiring, daysLeft, recurring, timezoneKnown, asOf, expiringHorizonDays
+  types: type, status, collectedAt, objects
+  inventory: inventoryStatus, inventoryReason, scopes, oldestCollectedAt, inventoryNote
+  inventory.scopes: scopeRef, scopeKind, scopeName, depth, collectedAt, attemptedAt, attemptStatus, objectCount
+/api/v2/policy/domains/*/gateways
+  : sourceId, containerId, types, objects, total
+  types: type, status, reason, collectedAt, pages, objects, seconds
+  objects: id, uid, name, type, members, values, schedule, policyInstallations, vs, gateway
+  objects.schedule: kind, start, end, windows, timezone, timezoneKnown
+  objects.schedule.windows: days, monthDays, start, end, months
+  objects.policyInstallations: policyName, installed
+  objects.vs: interfaces, complete
+  objects.vs.interfaces: address, maskLength
+  objects.gateway: ipv4, complete
+/api/v2/policy/objects/*
+  : object
+  object: id, name, type, members, values, status, schedule, totalMembers, children, resolution
+  object.schedule: kind, start, end, windows, timezone, timezoneKnown
+  object.schedule.windows: days, monthDays, start, end, months
+  object.children: id, name, type, members, values, status, schedule, totalMembers, children, resolution
+  object.children.schedule: kind, start, end, windows, timezone, timezoneKnown
+  object.children.schedule.windows: days, monthDays, start, end, months

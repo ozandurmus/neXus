@@ -10,6 +10,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 
@@ -21,28 +22,33 @@ import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
 import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.identity.ApiAccessRepository.Usage;
+import com.securityexpert.nexus.ui2.persistence.identity.ApiAccessRepository.UsageQuery;
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository.Account;
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository.Key;
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository.KeyState;
+import com.securityexpert.nexus.ui2.persistence.identity.JooqApiAccessRepository;
 import com.securityexpert.nexus.ui2.persistence.identity.JooqApiAccountRepository;
 import com.securityexpert.nexus.ui2.service.apiaccount.ApiAccountService;
 import com.securityexpert.nexus.ui2.service.apiaccount.ApiKeys;
 
-/** Read-only API accounts on PostgreSQL (V502), through the service that the admin routes call. Synthetic values only. */
+/** Read-only API accounts on PostgreSQL (V502, V504), through the service that the admin routes call. Synthetic values only. */
 class ReadOnlyApiAccountStoreTest {
 
     private static final String ACTOR = "actor-synthetic";
 
     private static Ui2PostgresFixture fixture;
     private static JooqApiAccountRepository store;
+    private static JooqApiAccessRepository usage;
     private static ApiAccountService service;
 
     @BeforeAll
     static void migrate() {
         fixture = Ui2PostgresFixture.createAndMigrate("read_only_api_accounts");
-        store = new JooqApiAccountRepository(new JooqTransactionBoundary(
-                DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
-        service = new ApiAccountService(store, actor -> actor);
+        var transactions = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
+        store = new JooqApiAccountRepository(transactions);
+        usage = new JooqApiAccessRepository(transactions);
+        service = new ApiAccountService(store, usage, actor -> actor);
     }
 
     @AfterAll
@@ -165,7 +171,7 @@ class ReadOnlyApiAccountStoreTest {
         assertEquals(List.of(KeyState.REVOKED), states(one));
         assertEquals(List.of(KeyState.LIVE), states(two));
 
-        service.saveAccess(ACTOR, true, 30, "On, shorter keys");
+        service.saveAccess(ACTOR, true, 30, null, "On, shorter keys");
         assertTrue(store.access().enabled());
         service.rotate(ACTOR, two, "Rotate");
         assertTrue(account(two).keys().stream().anyMatch(
@@ -178,7 +184,7 @@ class ReadOnlyApiAccountStoreTest {
         assertEquals(0, count("select count(*) from api_account_key where revoked_at is null"));
         assertEquals(1, count("select count(*) from audit_log where action_id = 'api_access_revoke_all' and table_name = "
                 + "'api_access_setting' and after_state ->> 'reason' = 'Suspected leak'"));
-        service.saveAccess(ACTOR, false, 180, "Back to the start");
+        service.saveAccess(ACTOR, false, 180, null, "Back to the start");
     }
 
     /** Digest, account and end of a key are fixed when it is made, for the service's own database roles too. */
@@ -204,5 +210,142 @@ class ReadOnlyApiAccountStoreTest {
                 "not has_table_privilege('ui2_policy', 'api_account_key', 'SELECT')")) {
             assertEquals(1, count("select count(*) where " + check), check);
         }
+    }
+
+    // ------------------------------------------------------------------ V504: the key check, the record and its retention
+
+    private static Usage row(Instant at, String account, String key, String result, int status, long bytes) {
+        return new Usage(at, 12, account, key, "192.0.2.10", "GET", "/devices/*", List.of("device-1"), "{\"page\":\"2\"}", result,
+                status, status == 200 ? 7 : null, bytes, 1);
+    }
+
+    private static Instant ago(long amount, ChronoUnit unit) {
+        return Instant.now().minus(Duration.of(amount, unit)).truncatedTo(ChronoUnit.MILLIS);
+    }
+
+    private static String keyOf(String account) {
+        return account(account).keys().get(0).keyId();
+    }
+
+    @Test
+    void theKeyCheckComparesTheAddressInTheDatabaseAndSaysNothingOfAnUnknownKey() {
+        String id = create("system-golf");
+        var check = usage.check(keyOf(id), "192.0.2.10").orElseThrow().holder().orElseThrow();
+        assertTrue(check.addressAllowed());
+        assertFalse(check.accountOn() || check.realNames() || check.revoked() || check.expired());
+        assertEquals(List.of(600, 30, 4), List.of(check.requestsPerMinute(), check.deviceListsPerMinute(), check.parallelRequests()));
+        assertTrue(usage.check(keyOf(id), "2001:db8::7").orElseThrow().holder().orElseThrow().addressAllowed());
+        for (String other : new String[] {"192.0.2.11", "2001:db8:1::7", null}) {
+            assertFalse(usage.check(keyOf(id), other).orElseThrow().holder().orElseThrow().addressAllowed());
+        }
+        assertTrue(usage.check("0".repeat(16), "192.0.2.10").orElseThrow().holder().isEmpty());
+        service.revokeKey(ACTOR, keyOf(id), "Revoke");
+        assertTrue(usage.check(keyOf(id), "192.0.2.10").orElseThrow().holder().orElseThrow().revoked());
+    }
+
+    @Test
+    void theFirstUseOfAKeyFromAnAddressIsOneRowAndOneAuditRow() throws Exception {
+        String id = create("system-hotel");
+        String key = keyOf(id);
+        Instant before = usage.now().minusSeconds(1);
+        assertTrue(usage.firstUse("api:" + id, key, "192.0.2.10"));
+        assertFalse(usage.firstUse("api:" + id, key, "192.0.2.10"));
+        assertTrue(usage.firstUse("api:" + id, key, "2001:db8::9"));
+        assertEquals(2, count("select count(*) from api_account_key_address where key_id = '" + key + "'"));
+        assertEquals(2, count("select count(*) from audit_log where table_name = 'api_account_key_address' and row_pk = '" + key
+                + "' and actor_fingerprint = 'api:" + id + "'"));
+        assertEquals(2, usage.firstUses(before, usage.now()).stream().filter(e -> e.keyId().equals(key)).count());
+        assertTrue(usage.keysMade(before.minusSeconds(60), usage.now()).stream()
+                .anyMatch(e -> e.keyId().equals(key) && e.firstKey()));
+    }
+
+    @Test
+    void aUsageRowIsReadBackAsItWasStoredNewestFirst() {
+        String id = create("system-india");
+        String key = keyOf(id);
+        Instant older = ago(2, ChronoUnit.HOURS);
+        Instant newer = ago(1, ChronoUnit.HOURS);
+        usage.firstUse("api:" + id, key, "192.0.2.10");
+        usage.record(row(older, id, key, "OK", 200, 4_000_000_000L));
+        usage.record(row(newer, id, key, "RATE_LIMITED", 429, 34));
+        usage.record(new Usage(older, 0, null, null, null, null, null, List.of(), "{}", "REFUSALS_SUMMED", null, null, 0, 321));
+
+        var rows = usage.usage(new UsageQuery(id, null, null, 10));
+        assertEquals(List.of("RATE_LIMITED", "OK"), rows.stream().map(r -> r.usage().result()).toList());
+        Usage read = rows.get(1).usage();
+        assertEquals(List.of(older, 12, "192.0.2.10", "GET", "/devices/*", List.of("device-1"), 200, 7, 4_000_000_000L, 1),
+                List.of(read.occurredAt(), read.durationMillis(), read.clientAddress(), read.method(), read.route(), read.routeIds(),
+                        read.status(), read.rows(), read.bytes(), read.requests()));
+        assertEquals(1, usage.usage(new UsageQuery(id, rows.get(0).usage().occurredAt(), rows.get(0).usageId(), 10)).size());
+        assertTrue(usage.usage(new UsageQuery(null, null, null, 200)).stream().anyMatch(r -> r.usage().requests() == 321
+                && r.usage().status() == null && r.usage().accountId() == null));
+
+        assertEquals(older, usage.lastUses().stream().filter(u -> u.keyId().equals(key)).findFirst().orElseThrow().at());
+        assertEquals(1, usage.limitHitsOfTheLastDay().stream().filter(h -> h.accountId().equals(id)).findFirst().orElseThrow().requests());
+        assertTrue(usage.usageTableBytes() > 0);
+    }
+
+    @Test
+    void whatTheNotificationsAskForComesFromTheStoredRows() {
+        String id = create("system-juliett");
+        String key = keyOf(id);
+        for (int day = 1; day <= 3; day++) usage.record(row(ago(day * 24 + 2, ChronoUnit.HOURS), id, key, "OK", 200, 100));
+        assertTrue(usage.volumes(3).stream().noneMatch(v -> v.accountId().equals(id)), "not used today");
+        usage.record(row(ago(1, ChronoUnit.HOURS), id, key, "OK", 200, 500));
+        var volume = usage.volumes(3).stream().filter(v -> v.accountId().equals(id)).findFirst().orElseThrow();
+        assertEquals(List.of(500L, 100L), List.of(volume.today(), volume.usualDay()));
+        assertTrue(usage.volumes(4).stream().noneMatch(v -> v.accountId().equals(id)), "too few earlier days");
+
+        usage.record(row(ago(30, ChronoUnit.MINUTES), id, key, "KEY_REVOKED", 401, 0));
+        usage.record(row(ago(29, ChronoUnit.MINUTES), id, key, "KEY_REVOKED", 429, 0));
+        var refused = usage.refusals(ago(1, ChronoUnit.HOURS), Instant.now(), List.of("KEY_REVOKED", "KEY_EXPIRED")).stream()
+                .filter(r -> r.keyId().equals(key)).toList();
+        assertEquals(1, refused.size());
+        assertEquals(2, refused.get(0).requests());
+        assertTrue(usage.keysExpiringWithinDays(30).stream().noneMatch(k -> k.keyId().equals(key)));
+        assertTrue(usage.keysExpiringWithinDays(181).stream().anyMatch(k -> k.keyId().equals(key)));
+    }
+
+    @Test
+    void oldRowsLeaveInBatchesAndNoRowYoungerThanThirtyDaysEver() throws Exception {
+        String id = create("system-kilo");
+        String key = keyOf(id);
+        for (int i = 0; i < 3; i++) usage.record(row(ago(200, ChronoUnit.DAYS), id, key, "OK", 200, 1));
+        usage.record(row(ago(100, ChronoUnit.DAYS), id, key, "OK", 200, 1));
+        assertEquals(2, usage.pruneUsage(180, 2));
+        assertEquals(1, usage.pruneUsage(180, 2));
+        assertEquals(0, usage.pruneUsage(180, 2));
+        assertEquals(1, usage.usage(new UsageQuery(id, null, null, 10)).size());
+        assertThrows(RuntimeException.class, () -> usage.pruneUsage(29, 100));
+        assertEquals(1, usage.usage(new UsageQuery(id, null, null, 10)).size());
+
+        // Neither database role of the service changes or removes a row in another way.
+        for (String sql : List.of("update api_account_usage set result = 'OK'", "delete from api_account_usage",
+                "truncate api_account_usage", "update api_account_key_address set first_seen_at = now()",
+                "delete from api_account_key_address")) {
+            assertEquals("42501", assertThrows(SQLException.class, () -> {
+                try (Connection db = fixture.appConnection(); var st = db.createStatement()) {
+                    st.execute(sql);
+                }
+            }).getSQLState(), sql);
+        }
+        for (String check : List.of("has_table_privilege('ui2_service', 'api_account_usage', 'SELECT, INSERT')",
+                "not has_table_privilege('ui2_service', 'api_account_usage', 'UPDATE')",
+                "not has_table_privilege('ui2_service', 'api_account_usage', 'DELETE')",
+                "not has_table_privilege('ui2_service', 'api_account_key_address', 'DELETE')",
+                "not has_table_privilege('ui2_policy', 'api_account_usage', 'SELECT')",
+                "has_function_privilege('ui2_service', 'ui2_api_account_usage_prune(integer, integer)', 'EXECUTE')",
+                "not has_function_privilege('ui2_policy', 'ui2_api_account_usage_prune(integer, integer)', 'EXECUTE')")) {
+            assertEquals(1, count("select count(*) where " + check), check);
+        }
+    }
+
+    @Test
+    void theRetentionIsASettingWithAStartingValueAndStaysWhenItIsNotSent() {
+        assertEquals(180, store.access().usageRetentionDays());
+        service.saveAccess(ACTOR, false, 180, 365, "Keep longer");
+        service.saveAccess(ACTOR, false, 180, null, "Same retention");
+        assertEquals(365, store.access().usageRetentionDays());
+        service.saveAccess(ACTOR, false, 180, 180, "Back to the start");
     }
 }

@@ -24,6 +24,8 @@ import jakarta.servlet.http.HttpServletRequest;
  * {@code SecurityWebMvcConfig.ACTION_ID_BY_ROUTE}) and the decision exist once. The caller says whether Spring MVC selected a
  * static-resource handler for the request: static files carry no product action, but anything under {@code /api/} that is not a
  * controller is refused.</p>
+ *
+ * <p>A request on the read-only API port takes a path of its own, {@link #decideReadOnlyApi}.</p>
  */
 public final class RouteActionGate {
 
@@ -60,7 +62,48 @@ public final class RouteActionGate {
         this.localRoleTokenResolver = localRoleTokenResolver;
     }
 
+    private volatile int readOnlyApiPort;
+
+    /**
+     * The port of the read-only API (C3 Amendment A-2026-12-30); 0 is none. A request on it is judged by {@link #decideReadOnlyApi}
+     * and by nothing else: no session, cookie or role opens a route there.
+     */
+    public RouteActionGate withReadOnlyApiPort(int port) {
+        this.readOnlyApiPort = port;
+        return this;
+    }
+
+    /**
+     * The request on the API port: the account the port's filter found, the closed route list in place of E4, then E2 and E3. The
+     * filter checked the route already; it is checked again here, on the path Spring MVC will serve.
+     */
+    private Verdict decideReadOnlyApi(HttpServletRequest request, boolean resourceHandler) {
+        Verdict refused = Verdict.refuse(403, Map.of("error", ReadOnlyApiRoutes.REFUSED));
+        if (resourceHandler || !(request.getAttribute(ReadOnlyApiCaller.ATTRIBUTE) instanceof ReadOnlyApiCaller caller)) {
+            return refused;
+        }
+        Optional<ReadOnlyApiRoutes.Route> route = ReadOnlyApiRoutes.resolve(request.getMethod(), request.getServletPath());
+        String actionId = route.map(listed -> actionIdByRoute.get(listed.key())).orElse(null);
+        if (actionId == null || gateChain == null) {
+            return refused;
+        }
+        Optional<GateOutcome.Refused> inadmissible = gateChain.refuseInadmissible(actionId);
+        if (inadmissible.isPresent()) {
+            return Verdict.refuse(inadmissible.get().httpStatus(), inadmissible.get().body());
+        }
+        Map<String, Object> attributes = new LinkedHashMap<>();
+        attributes.put(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, caller.actor());
+        if (!caller.realNames()) {
+            attributes.put(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true);
+        }
+        return Verdict.permit(attributes);
+    }
+
     public Verdict decide(HttpServletRequest request, boolean resourceHandler) {
+        int apiPort = readOnlyApiPort;
+        if (apiPort > 0 && request.getLocalPort() == apiPort) {
+            return decideReadOnlyApi(request, resourceHandler);
+        }
         String path = (request.getServletPath().length() > 1 && request.getServletPath().endsWith("/"))
                 ? request.getServletPath().substring(0, request.getServletPath().length() - 1)
                 : request.getServletPath();

@@ -32,10 +32,11 @@ public final class JooqApiAccountRepository implements ApiAccountRepository {
 
     @Override
     public Access access() {
-        return transactions.inTransaction(db -> db.fetch("select enabled, key_validity_days, reason, changed_by, changed_at "
-                + "from api_access_setting where setting_id = 'current'").stream().findFirst()
+        return transactions.inTransaction(db -> db.fetch("select enabled, key_validity_days, usage_retention_days, reason, "
+                + "changed_by, changed_at from api_access_setting where setting_id = 'current'").stream().findFirst()
                 .map(r -> new Access(r.get("enabled", Boolean.class), r.get("key_validity_days", Integer.class),
-                        r.get("reason", String.class), r.get("changed_by", String.class), instant(r, "changed_at")))
+                        r.get("usage_retention_days", Integer.class), r.get("reason", String.class),
+                        r.get("changed_by", String.class), instant(r, "changed_at")))
                 .orElseThrow(() -> new IllegalStateException("the API access switch has no row")));
     }
 
@@ -139,22 +140,27 @@ public final class JooqApiAccountRepository implements ApiAccountRepository {
     }
 
     @Override
-    public void saveAccess(String actor, boolean enabled, int keyValidityDays, String reason) {
-        audited.inTransaction(actor, "api_access_change", db -> setAccess(db, actor, enabled, keyValidityDays, reason));
+    public void saveAccess(String actor, boolean enabled, int keyValidityDays, Integer usageRetentionDays, String reason) {
+        audited.inTransaction(actor, "api_access_change",
+                db -> setAccess(db, actor, enabled, keyValidityDays, usageRetentionDays, reason));
     }
 
     @Override
     public int revokeAll(String actor, String reason) {
         return audited.inTransaction(actor, "api_access_revoke_all", db -> {
-            setAccess(db, actor, false, null, reason);
+            setAccess(db, actor, false, null, null, reason);
             return db.execute(REVOKE, actor, reason);
         });
     }
 
-    /** {@code days} null keeps the stored validity. Fails when the row is missing: a switch that is not there cannot be set. */
-    private static int setAccess(DSLContext db, String actor, boolean enabled, Integer days, String reason) {
+    /**
+     * {@code days} and {@code keep} null keep the stored numbers.
+     * Fails when the row is missing: a switch that is not there cannot be set.
+     */
+    private static int setAccess(DSLContext db, String actor, boolean enabled, Integer days, Integer keep, String reason) {
         int rows = db.execute("update api_access_setting set enabled = ?, key_validity_days = coalesce(?::int, key_validity_days), "
-                + "reason = ?, changed_by = ?, changed_at = now() where setting_id = 'current'", enabled, days, reason, actor);
+                + "usage_retention_days = coalesce(?::int, usage_retention_days), reason = ?, changed_by = ?, changed_at = now() "
+                + "where setting_id = 'current'", enabled, days, keep, reason, actor);
         if (rows != 1) throw new IllegalStateException("the API access switch has no row");
         return rows;
     }

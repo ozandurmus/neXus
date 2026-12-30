@@ -138,6 +138,8 @@ class AuditCoverageCompletenessTest {
             Map.entry("api_access_setting", Set.of("tr_audit_api_access_setting")),
             Map.entry("api_account", Set.of("tr_audit_api_account")),
             Map.entry("api_account_key", Set.of("tr_audit_api_account_key")),
+            // V504: the first use of a key from an address, which is how the audit log says which key was used from where
+            Map.entry("api_account_key_address", Set.of("tr_audit_api_account_key_address")),
             // V477: a device read's INSERT is covered by its device_inventory_change rows (V13 triggers disabled);
             // every other INSERT and every UPDATE and DELETE is audited as before
             Map.entry("device_route", Set.of("trg_audit_device_route_insert", "trg_audit_device_route_change")),
@@ -351,6 +353,8 @@ class AuditCoverageCompletenessTest {
                     + "no device name, address or raw answer"),
             Map.entry("device_metric_hourly", "V268: derived hourly p95 and maximum rollup of device_metric_sample written "
                     + "only by the worker; no identity or secret"),
+            Map.entry("api_account_usage", "V504: one row per request on the read-only API port, a record itself; the frozen contract asks for no "
+                    + "trigger (section 7). No role may update or delete a row; the first use of a key is audited in api_account_key_address"),
             Map.entry("policy_change_event", "V323: accepted direct-syslog events (closed words, opaque source id, keyed dedupe hash, "
                     + "receive time), written once per event by the receiver path as a system actor and removed after 90 days; no "
                     + "tier-1 or tier-2 text column exists (no address, label, host name or line), and an audit row per event would "

@@ -32,6 +32,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.securityexpert.nexus.ui2.persistence.identity.ApiAccessRepository;
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository;
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository.Access;
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository.Account;
@@ -51,11 +52,12 @@ class ApiAccountServiceTest {
     private static final String REASON = "Synthetic reason";
 
     private final ApiAccountRepository repository = mock(ApiAccountRepository.class);
-    private final ApiAccountService service = new ApiAccountService(repository, actor -> "name of " + actor);
+    private final ApiAccessRepository usage = mock(ApiAccessRepository.class);
+    private final ApiAccountService service = new ApiAccountService(repository, usage, actor -> "name of " + actor);
 
     @BeforeEach
     void stored() {
-        when(repository.access()).thenReturn(new Access(false, 180, "Starting value: off", "migration", Instant.EPOCH));
+        when(repository.access()).thenReturn(new Access(false, 180, 180, "Starting value: off", "migration", Instant.EPOCH));
         when(repository.accounts()).thenReturn(List.of());
     }
 
@@ -130,7 +132,7 @@ class ApiAccountServiceTest {
         assertEquals("REASON_REQUIRED", code(() -> service.revokeKey(ACTOR, "key", "")));
         assertEquals("REASON_REQUIRED", code(() -> service.revokeAccount(ACTOR, "account", null)));
         assertEquals("REASON_REQUIRED", code(() -> service.switchAccount(ACTOR, "account", true, null)));
-        assertEquals("REASON_REQUIRED", code(() -> service.saveAccess(ACTOR, true, 180, null)));
+        assertEquals("REASON_REQUIRED", code(() -> service.saveAccess(ACTOR, true, 180, null, null)));
         assertEquals("REASON_REQUIRED", code(() -> service.revokeAll(ACTOR, "x".repeat(501))));
         String pasted = "old key was " + ApiKeys.mint().key().text();
         assertEquals("TEXT_HOLDS_A_KEY", code(() -> service.revokeAll(ACTOR, pasted)));
@@ -145,7 +147,7 @@ class ApiAccountServiceTest {
         }
         // "Never" does not exist.
         for (Integer days : new Integer[] {null, 0, -1, 3651}) {
-            assertEquals("KEY_VALIDITY_INVALID", code(() -> service.saveAccess(ACTOR, false, days, REASON)));
+            assertEquals("KEY_VALIDITY_INVALID", code(() -> service.saveAccess(ACTOR, false, days, null, REASON)));
         }
         // A change replaces all values, so none may be left out and masked or real is never decided by silence.
         assertEquals("NAMES_INVALID", code(() -> service.change(ACTOR, "account", entry(), 1, REASON)));
@@ -202,7 +204,34 @@ class ApiAccountServiceTest {
                 controller.switchAccount("account", new ApiAccountController.SwitchRequest(true, REASON), request),
                 controller.rotate("account", reason, request), controller.revokeKey("key", reason, request),
                 controller.revokeAccount("account", reason, request),
-                controller.saveAccess(new ApiAccountController.AccessRequest(true, 180, REASON), request),
-                controller.revokeAll(reason, request));
+                controller.saveAccess(new ApiAccountController.AccessRequest(true, 180, 180, REASON), request),
+                controller.revokeAll(reason, request), controller.usage(null, null, null, request));
+    }
+
+    @Test
+    void theRetentionHasTheRangeOfTheContractAndMayBeLeftOut() {
+        for (int days : new int[] {29, 731, 0}) {
+            assertEquals("USAGE_RETENTION_INVALID", code(() -> service.saveAccess(ACTOR, false, 180, days, REASON)));
+        }
+        verify(repository, never()).saveAccess(any(), org.mockito.ArgumentMatchers.anyBoolean(), anyInt(), any(), any());
+        service.saveAccess(ACTOR, false, 180, 30, REASON);
+        verify(repository).saveAccess(ACTOR, false, 180, 30, REASON);
+        service.saveAccess(ACTOR, false, 180, null, REASON);
+        verify(repository).saveAccess(ACTOR, false, 180, null, REASON);
+    }
+
+    @Test
+    void theUsageIsReadInPagesOfTwoHundredNewestFirst() {
+        var row = new ApiAccessRepository.StoredUsage(7, new ApiAccessRepository.Usage(Instant.EPOCH, 3, "account", "0123456789abcdef",
+                "192.0.2.10", "GET", "/devices/*", List.of("device-1"), "{\"page\":\"1\"}", "OK", 200, null, 10, 1));
+        when(usage.usage(any())).thenReturn(java.util.Collections.nCopies(201, row));
+        Map<String, Object> page = service.usage("account", "2026-12-30T10:00:00Z", 9L);
+        assertEquals(200, ((List<?>) page.get("rows")).size());
+        assertEquals(true, page.get("more"));
+        verify(usage).usage(new ApiAccessRepository.UsageQuery("account", Instant.parse("2026-12-30T10:00:00Z"), 9L, 201));
+        Map<?, ?> first = (Map<?, ?>) ((List<?>) page.get("rows")).get(0);
+        assertEquals(Map.of("page", "1"), first.get("parameters"));
+        assertEquals(List.of("device-1"), first.get("route_ids"));
+        assertEquals("BEFORE_INVALID", code(() -> service.usage(null, "yesterday", null)));
     }
 }
