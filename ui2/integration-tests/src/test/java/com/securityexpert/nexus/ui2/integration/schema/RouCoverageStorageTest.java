@@ -26,6 +26,8 @@ import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.Co
 import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.CoverageWord;
 import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.SnapshotBasis;
 import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.Upload;
+import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.Dimension;
+import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.DailyRow;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Cell;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Metadata;
@@ -177,6 +179,17 @@ class RouCoverageStorageTest {
         service.recomputeDay(ACTOR, POLICY, D30);
         assertEquals(a, repo.coverage(POLICY, key("uid-a")));
         assertEquals(6L, count("select count(*) from rou_ledger_coverage where scope = '" + POLICY + "'"));
+    }
+
+    @Test
+    void theRuleKeysWithDailyRowsAreThoseOfTheDaysUploads() {
+        String scope = POLICY + "-rows";
+        var upload = new Upload("up-" + scope + "-rows", scope, D28, List.of("dev-gw-1"), "S1", null, "q-v1", "UTC",
+            String.format("%064x", 77), null, 1, 1, 0, 0, Map.of());
+        repo.putUpload(ACTOR, upload, List.of("dev-gw-1"),
+            List.of(new DailyRow("rule-key-1", Dimension.RULE, "", 1, start(D28), start(D28))), List.of(), D30);
+        assertEquals(Set.of("rule-key-1"), repo.ruleKeysWithRows(scope, D28));
+        assertEquals(Set.of(), repo.ruleKeysWithRows(scope, D29));
     }
 
     private static long count(String sql) {

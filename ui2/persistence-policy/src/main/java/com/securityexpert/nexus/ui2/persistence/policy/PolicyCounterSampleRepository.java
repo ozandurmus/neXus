@@ -7,10 +7,12 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Counter samples (V406; docs/design/POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md, FROZEN). Two append-only tables:
@@ -90,6 +92,20 @@ public final class PolicyCounterSampleRepository {
                     row.get("marker", String.class), row.get("collection_id", Long.class))));
             return result;
         });
+    }
+
+    /**
+     * Rule key digests (lower-case hex) whose hit count rose between two consecutive samples of one target, both taken inside
+     * {@code [from, to)}, the later one marked {@link #CONTINUES} (a reset or a gap in the series proves nothing).
+     */
+    public Set<String> increasedRuleKeys(String policyId, Instant from, Instant to) {
+        return transactions.inTransaction(db -> new LinkedHashSet<>(db.fetch("select distinct encode(rule_key, 'hex') as rule_key from ("
+                + "select s.rule_key, s.marker, s.hits, lag(s.hits) over (partition by s.rule_key, s.target_ref order by s.evidence_at) as previous "
+                + "from policy_counter_sample s join policy_counter_collection c on c.collection_id = s.collection_id "
+                + "where c.policy_id = {0} and c.evidence_at >= {1}::timestamptz and s.policy_id = {0} "
+                + "and s.evidence_at >= {1}::timestamptz and s.evidence_at < {2}::timestamptz) x "
+                + "where marker = 'CONTINUES' and hits > previous", policyId, from.toString(), to.toString())
+            .map(row -> row.get("rule_key", String.class))));
     }
 
     /** Collection ids recorded before {@code cutoff}, oldest first, at most {@code limit} (the pruner's expired set). */

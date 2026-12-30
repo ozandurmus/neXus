@@ -53,6 +53,7 @@ class RouCoverageServiceTest {
         final Map<String, List<StoredUpload>> uploads = new LinkedHashMap<>();
         final Map<String, List<CoverageRow>> coverage = new LinkedHashMap<>();
         int replaceCalls;
+        Set<String> keysWithRows = Set.of();
 
         RouLedgerRepository port() {
             return (RouLedgerRepository) Proxy.newProxyInstance(RouLedgerRepository.class.getClassLoader(),
@@ -60,6 +61,7 @@ class RouCoverageServiceTest {
                     try {
                         return switch (method.getName()) {
                             case "uploadsOfDay" -> uploads.getOrDefault(args[0] + "|" + args[1], List.of());
+                            case "ruleKeysWithRows" -> keysWithRows;
                             case "replaceCoverage" -> {
                                 replaceCalls++;
                                 coverage.put(args[1] + "|" + args[2], List.copyOf((List<CoverageRow>) args[3]));
@@ -438,5 +440,48 @@ class RouCoverageServiceTest {
         assertEquals(0, off);
         var offRule = new PolicyInsightsUnusedMember.Rule(key("uid-b"), off, true, Map.of("NOT_LOGGED", 110));
         assertTrue(PolicyInsightsUnusedMember.evaluate(offRule, new Member("obj-1", MemberState.NOT_SEEN, 110, null, null)).isEmpty());
+    }
+
+    /** ROU-L13: a counter increase with zero attributed rows on a would-be covered day is a mismatch; nothing else changes. */
+    @Test
+    void rouL13_counterIncreaseWithNoAttributedRowIsAMismatch() {
+        Set<String> increased = Set.of(sha256("uuid:uid-a"), sha256("uuid:uid-b"));
+        Fake fake = new Fake();
+        fake.upload(DAY, List.of("dev-1", "dev-2"), 10, 0);
+        var counting = new RouCoverageService(fake.port(), id -> Optional.of(SNAPSHOT), (id, from, to) -> List.of(), TABLE, () -> 0,
+            (id, from, to) -> increased);
+        counting.recomputeDay(SCOPE, DAY);
+        assertEquals(CoverageWord.LOG_COUNTER_MISMATCH, wordOf(fake, "uid-a"));
+        assertEquals(CoverageWord.NOT_LOGGED, wordOf(fake, "uid-b")); // a rule that does not log is expected to have no row
+        assertEquals(CoverageWord.COVERED, wordOf(fake, "uid-d")); // no increase: unchanged
+        assertEquals(0, counting.coveredDays(SCOPE, key("uid-a"), null).coveredDays());
+
+        fake.keysWithRows = Set.of(key("uid-a")); // with attributed rows the counter is context only
+        counting.recomputeDay(SCOPE, DAY);
+        assertEquals(CoverageWord.COVERED, wordOf(fake, "uid-a"));
+    }
+
+    @Test
+    void unreadableCountersWriteNothing() {
+        Fake fake = new Fake();
+        fake.upload(DAY, List.of("dev-1", "dev-2"), 10, 0);
+        var broken = new RouCoverageService(fake.port(), id -> Optional.of(SNAPSHOT), (id, from, to) -> List.of(), TABLE, () -> 0,
+            (id, from, to) -> { throw new IllegalStateException("synthetic"); });
+        var failure = assertThrows(CoverageUnavailableException.class, () -> broken.recomputeDay(SCOPE, DAY));
+        assertEquals(Unavailable.COUNTERS_UNREADABLE, failure.reason());
+        assertEquals(0, fake.replaceCalls);
+    }
+
+    private static CoverageWord wordOf(Fake fake, String uid) {
+        return fake.rows(DAY).stream().filter(r -> r.ruleKey().equals(key(uid))).findFirst().orElseThrow().word();
+    }
+
+    private static String sha256(String text) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 }

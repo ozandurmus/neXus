@@ -1124,6 +1124,15 @@
       "priority": "P1",
       "target": "ROU_LEDGER_DRAFT",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l11_counters",
+      "category": "policy",
+      "title": "ROU ledger L11: counter-covered days - done when ROU-L13 passes",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "ROU_LEDGER_DRAFT",
+      "note": ""
     }
   ]
 }
