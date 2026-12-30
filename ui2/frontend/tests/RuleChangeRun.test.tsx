@@ -588,6 +588,22 @@ describe("the settings", () => {
     await waitFor(() => expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ new_rules_per_job: 10 }));
   });
 
+  it("saves both numbers of a Panorama manager, with no ceiling of 100 or 10,000", async () => {
+    const body = settings();
+    const calls = api({
+      ...read({ ...body, managers: [{ ...body.managers[0], daily_rule_limit: 200, job_rule_limit: 3 }] }),
+      "PUT /api/v2/rule-change-settings/managers/m1/daily-rule-limit": () => ({ body: {} }),
+    });
+    at("/m/change/rule-jobs/settings");
+    expect(await screen.findByText("New rules a day: 200")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Most new rules in one job"), { target: { value: "250" } });
+    await press("Save the job limit");
+    await waitFor(() => expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ new_rules_per_job: 250 }));
+    fireEvent.change(screen.getByLabelText("New rules a day"), { target: { value: "20000" } });
+    await press("Save the limit");
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT" && JSON.stringify(c.body) === JSON.stringify({ new_rules_per_day: 20000 }))).toBe(true));
+  });
+
   it("counts the managers without a stored policy in one line", async () => {
     api(read(settings({ managers_without_policy: 2 })));
     at("/m/change/rule-jobs/settings");
