@@ -344,6 +344,7 @@ describe("Rule activity: narrowing the opened rule", () => {
     expect(await screen.findByText("Enter the start of the period above first.")).toBeInTheDocument();
     expect(screen.getByRole("button", ASK_LOG)).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Start of the period"), { target: { value: "2026-12-01T12:00" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Show accesses from this time" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Show accesses from this time" }));
     await askLog();
     await waitFor(() => expect(api.logPosts().map(call => call.body))
