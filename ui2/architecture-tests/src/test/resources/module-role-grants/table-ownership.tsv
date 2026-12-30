@@ -163,3 +163,6 @@ policy_publish_session	platform-shared	OWNED	service	V479; granted through the m
 policy_publish_change	platform-shared	OWNED	service	V479; granted through the module grant function; written by the syslog receiver in the service
 policy_publish_trial	platform-shared	OWNED	service	V480; granted through the module grant function; written by the publish trial runner in the service
 protected_site_settings	platform-shared	OWNED	service	V486; written by the rule change settings page
+api_access_setting	platform-shared	OWNED	service	V502; granted through the module grant function; the product switch and the validity of new keys
+api_account	platform-shared	OWNED	service	V502; granted through the module grant function; the read-only API accounts
+api_account_key	platform-shared	OWNED	service	V502; granted through the module grant function; their keys, digest only; the service updates the revocation columns only

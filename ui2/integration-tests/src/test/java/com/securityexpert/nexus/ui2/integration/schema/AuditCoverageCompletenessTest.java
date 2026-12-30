@@ -134,6 +134,10 @@ class AuditCoverageCompletenessTest {
             Map.entry("ipam_vrf_tenant_mapping", Set.of("tr_audit_ipam_vrf_tenant_mapping")),
             // V471 the Splunk connection: every save and every connection event on the one row
             Map.entry("splunk_setting", Set.of("tr_audit_splunk_setting")),
+            // V502 read-only API accounts, their keys and the product switch: every change, row by row
+            Map.entry("api_access_setting", Set.of("tr_audit_api_access_setting")),
+            Map.entry("api_account", Set.of("tr_audit_api_account")),
+            Map.entry("api_account_key", Set.of("tr_audit_api_account_key")),
             // V477: a device read's INSERT is covered by its device_inventory_change rows (V13 triggers disabled);
             // every other INSERT and every UPDATE and DELETE is audited as before
             Map.entry("device_route", Set.of("trg_audit_device_route_insert", "trg_audit_device_route_change")),
