@@ -23,7 +23,8 @@ import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 /**
  * The stored side of "a received policy change event starts one policy read" (PO 2026-11-26 Q6): the due debounce scopes,
  * what the job tables say about a source's management server, the one job insert and the stored reason of a scope that was
- * not submitted. The decisions themselves are the caller's.
+ * not submitted. The same for the read a published change asks of one policy (PO 2026-12-28): the waiting publish results of
+ * a source and the one job insert per policy. The decisions themselves are the caller's.
  *
  * <p><b>One transaction per scope.</b> {@link #inDueScope} takes a fleet-wide advisory lock without waiting (so one runner
  * acts at a time), locks the scope row and runs the caller's work: the scope change and the job insert commit together, so a
@@ -73,6 +74,36 @@ public class PolicyEventTriggerRepository {
             return Optional.of(work.apply(new Scope(db, sourceId, eventId == null ? null : eventId.toString(),
                     row.get("submit_reason", String.class))));
         });
+    }
+
+    /** The sources with a publish result waiting for its read, longest waiting first. */
+    public List<String> publishPendingSources(int limit) {
+        return transactions.inTransaction(db -> db.fetch("select event_source_id from policy_publish_trial "
+                + "where read_state = 'PENDING' group by event_source_id order by min(judged_at), event_source_id limit {0}", limit)
+                .map(r -> r.get("event_source_id", String.class)));
+    }
+
+    /**
+     * Runs {@code work} for one source's waiting publish results in one transaction, under the lock the due scopes use, so the
+     * caps are counted by one runner at a time. Empty (and nothing run) when another runner holds it.
+     */
+    public <T> Optional<T> inPublishSource(String sourceId, Function<Scope, T> work) {
+        return new AuditedTransactionBoundary(transactions).inTransaction(JooqJobRecordDao.EVENT_TRIGGER_ACTOR, ACTION, db -> {
+            if (!Boolean.TRUE.equals(db.fetchOne("select pg_try_advisory_xact_lock(hashtextextended({0}, 0)) as got", RUNNER_LOCK)
+                    .get("got", Boolean.class))) {
+                return Optional.<T>empty();
+            }
+            return Optional.ofNullable(work.apply(new Scope(db, sourceId, null, null)));
+        });
+    }
+
+    /** One publish result waiting for its read: its binding, the policies still to read and the reads already started. */
+    public record PendingPublish(UUID trialId, String managerDeviceId, String domainRef, Instant lastPublishedAt, Instant judgedAt,
+            List<String> pending, List<String> jobs) {
+        public PendingPublish {
+            pending = List.copyOf(pending);
+            jobs = List.copyOf(jobs);
+        }
     }
 
     /** The enrolled source of a scope: its vendor word and its binding (manager and domain null when not bound). */
@@ -175,6 +206,56 @@ public class PolicyEventTriggerRepository {
                     + "values ({0}, {1}, {2}, true, 'CHANGED_ONLY')", id, manager.sourceId(), domainRef));
             close(null);
             return created;
+        }
+
+        /** The source's waiting publish results, oldest first. */
+        public List<PendingPublish> pendingPublishes() {
+            return db.fetch("select trial_id, manager_device_id, domain_ref, last_published_at, judged_at, read_pending, read_jobs "
+                    + "from policy_publish_trial where event_source_id = {0} and read_state = 'PENDING' "
+                    + "order by judged_at, trial_id for update", sourceId)
+                    .map(r -> new PendingPublish(r.get("trial_id", UUID.class), r.get("manager_device_id", String.class),
+                            r.get("domain_ref", String.class), r.get("last_published_at", OffsetDateTime.class).toInstant(),
+                            r.get("judged_at", OffsetDateTime.class).toInstant(), List.of(r.get("read_pending", String[].class)),
+                            List.of(r.get("read_jobs", String[].class))));
+        }
+
+        /**
+         * Whether a read submitted after {@code publishedAt} has completed for the policy: of it alone, or a complete run of its
+         * domain that stored its copy after that time.
+         */
+        public boolean readAfter(String managerDeviceId, String domainRef, String policyId, Instant publishedAt) {
+            return !db.fetch("select 1 from jobs j join policy_collection_request p on p.job_id = j.job_id "
+                    + "join policy_snapshot s on s.policy_id = {2} and s.collected_at > {3}::timestamptz "
+                    + "where p.source_id = {0} and j.state = 'COMPLETED' and j.submitted_at > {3}::timestamptz "
+                    + "and p.mode not in ('CONFIG_LOG_BACKFILL', 'OBJECTS') and (p.policy_id = {2} "
+                    + "or (p.policy_id = '' and p.domain_ref in ('', {1}))) limit 1",
+                    managerDeviceId, domainRef, policyId, utc(publishedAt)).isEmpty();
+        }
+
+        /** Whether the policy is still a stored policy of the manager's domain. */
+        public boolean storedPolicy(String managerDeviceId, String domainRef, String policyId) {
+            return policies().storedPolicy(managerDeviceId, domainRef, policyId);
+        }
+
+        /**
+         * Makes exactly one changed-only read (no hit counts) of one policy, the same collection the button asks for. The job
+         * is automatic and carries the event exemption, so the kill switch also holds it at claim. Empty when the job for this
+         * result and policy already exists.
+         */
+        public Optional<String> submitPolicy(PolicyCollectionRepository.Source manager, String domainRef, String policyId,
+                UUID trialId, Instant now) {
+            var created = new JooqJobRecordDao(scoped(db), windows).insertEventTriggeredPolicyRead(UUID.randomUUID().toString(),
+                    "event-publish:" + trialId + ":" + policyId, manager.runId(), trialId.toString(), sourceId, now, ACTION);
+            created.ifPresent(id -> db.execute("insert into policy_collection_request(job_id, source_id, domain_ref, automatic, "
+                    + "mode, policy_id) values ({0}, {1}, {2}, true, 'CHANGED_ONLY', {3})", id, manager.sourceId(), domainRef,
+                    policyId));
+            return created;
+        }
+
+        /** Stores what became of one publish result's read. */
+        public void savePublish(UUID trialId, String state, String reason, List<String> pending, List<String> jobs) {
+            db.execute("update policy_publish_trial set read_state = {0}, read_reason = {1}, read_pending = {2}, read_jobs = {3} "
+                    + "where trial_id = {4}", state, reason, pending.toArray(String[]::new), jobs.toArray(String[]::new), trialId);
         }
 
         /** Keeps the scope dirty and stores why nothing was submitted. */

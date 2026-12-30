@@ -11,11 +11,12 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies;
-import com.securityexpert.nexus.ui2.persistence.policy.CpPolicyContentDigest;
+import com.securityexpert.nexus.ui2.persistence.policy.CpPolicyRuleTimes;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository.Binding;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository.Result;
@@ -24,45 +25,63 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialReposit
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository.StoredChange;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository.StoredPolicy;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository.Waiting;
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerTiming;
 
 /**
- * The silent trial of "read at publish" (PO 2026-12-28): it records which policies a published change WOULD have read, or why
- * that is not determined, and after the next completed read of the domain whether the policies that really changed were among
- * them. It starts no read, submits no job, marks no trigger scope, sends nothing to a manager and reads no switch.
+ * The judgement of "read at publish" (PO 2026-12-28): it records which policies a published change names for a read, or why
+ * that is not determined, and after those policies were read again whether the changed rules really were in them. It starts no
+ * read, submits no job, marks no trigger scope, sends nothing to a manager and reads no switch; the read of a listed policy is
+ * {@link PolicyPublishReadStarter}'s.
  *
- * <p>Sessions of one source published within {@link #QUIET} of each other form one result, judged when the newest message of
- * them is that old. One result is one short transaction; policy documents are read one at a time, so the memory of a result is
- * that of its largest single policy plus one digest per rule.</p>
+ * <p>Publishes of one source close together form one result: each within the quiet debounce time of the one before, and none
+ * later than the longest debounce wait less that quiet time after the first. It is judged when its newest message is the quiet
+ * time old, or at the latest the longest wait after its first publish. Both times are the event trigger timing values
+ * ({@link EventTriggerTiming#quietDebounceSeconds} and {@link EventTriggerTiming#maxDebounceWaitSeconds}, shipped 90 s and
+ * 600 s). One result is one short transaction; policy documents are read one at a time, so the memory of a result is that of
+ * its largest single policy.</p>
+ *
+ * <p>The comparison uses each rule's own {@code last-modified} time, so a read of the listed policy alone is enough.</p>
  */
 public final class PolicyPublishTrialRunner {
 
     private static final Logger LOG = Logger.getLogger(PolicyPublishTrialRunner.class.getName());
 
-    /** The quiet time of the trigger (design: 90 s). */
-    static final Duration QUIET = Duration.ofSeconds(90);
     static final int MAX_SOURCES_PER_PASS = 20;
     static final int MAX_CHECKS_PER_PASS = 10;
     static final int MAX_SESSIONS_PER_RESULT = 100;
     /** Above this many changes in one result nothing is narrowed (the cap one session already has). */
     static final int MAX_CHANGES_PER_RESULT = 2_000;
+    /** How long before its publish an announced rule may have been edited and still count as changed by it. */
+    static final Duration ANNOUNCED_LOOKBACK = Duration.ofHours(24);
+    /** The same for a rule no message names, found in a policy that is not listed; never back past the publish before. */
+    static final Duration UNANNOUNCED_LOOKBACK = Duration.ofMinutes(60);
+    /** Allowance between the manager's clock (rule times) and ours (publish receive times). */
+    static final Duration CLOCK_TOLERANCE = Duration.ofMinutes(5);
 
     static final String NOT_BOUND = "NOT_BOUND";
     static final String MATCH = "MATCH", MISSED = "MISSED", EXTRA = "EXTRA", NOT_EVALUABLE = "NOT_EVALUABLE";
-    static final String NO_EARLIER_COPY = "NO_EARLIER_COPY", READ_OVERLAPPED = "READ_OVERLAPPED",
-            ANOTHER_PUBLISH = "ANOTHER_PUBLISH", READ_INCOMPLETE = "READ_INCOMPLETE", NOT_READ_AGAIN = "NOT_READ_AGAIN";
+    static final String READ_INCOMPLETE = "READ_INCOMPLETE", NOT_READ_AGAIN = "NOT_READ_AGAIN", NO_RULE_TIMES = "NO_RULE_TIMES";
 
     private final PolicyPublishTrialRepository trials;
+    private final Supplier<EventTriggerTiming> timing;
 
     public PolicyPublishTrialRunner(PolicyPublishTrialRepository trials) {
-        this.trials = Objects.requireNonNull(trials, "trials");
+        this(trials, () -> EventTriggerTiming.DEFAULTS);
     }
 
-    /** One bounded pass at {@code now}: judges quiet publishes, then checks results whose domain was read again. */
+    public PolicyPublishTrialRunner(PolicyPublishTrialRepository trials, Supplier<EventTriggerTiming> timing) {
+        this.trials = Objects.requireNonNull(trials, "trials");
+        this.timing = Objects.requireNonNull(timing, "timing");
+    }
+
+    /** One bounded pass at {@code now}: judges quiet publishes, then checks results whose policies were read again. */
     public void runOnce(Instant now) {
         Objects.requireNonNull(now, "now");
-        for (String sourceId : trials.quietSources(now.minus(QUIET), MAX_SOURCES_PER_PASS)) {
+        EventTriggerTiming inForce = timing.get() == null ? EventTriggerTiming.DEFAULTS : timing.get();
+        Duration quiet = inForce.quietDebounce(), maxWait = inForce.maxDebounceWait();
+        for (String sourceId : trials.quietSources(now.minus(quiet), now.minus(maxWait), MAX_SOURCES_PER_PASS)) {
             attempt(() -> trials.exclusive(step -> {
-                judge(step, sourceId, now);
+                judge(step, sourceId, now, quiet, maxWait);
                 return true;
             }));
         }
@@ -84,28 +103,33 @@ public final class PolicyPublishTrialRunner {
     }
 
     /**
-     * The first group of {@code pending} (in publish order): the sessions published within {@link #QUIET} of the one before.
-     * Empty when there is none or a message of the group is younger than {@link #QUIET}.
+     * The first group of {@code pending} (in publish order): each session published within {@code quiet} of the one before and
+     * within {@code maxWait - quiet} of the first. Empty when there is none, or when a message of it is younger than
+     * {@code quiet} and the first publish is younger than {@code maxWait}.
      */
-    static List<Session> quietGroup(List<Session> pending, Instant now) {
+    static List<Session> quietGroup(List<Session> pending, Instant now, Duration quiet, Duration maxWait) {
         List<Session> group = new ArrayList<>();
         for (Session session : pending) {
-            if (!group.isEmpty() && Duration.between(group.get(group.size() - 1).publishedAt(), session.publishedAt())
-                    .compareTo(QUIET) > 0) break;
+            if (!group.isEmpty()
+                    && (Duration.between(group.get(group.size() - 1).publishedAt(), session.publishedAt()).compareTo(quiet) > 0
+                    || Duration.between(group.get(0).publishedAt(), session.publishedAt()).compareTo(maxWait.minus(quiet)) > 0)) {
+                break;
+            }
             group.add(session);
         }
-        return group.stream().anyMatch(s -> s.lastSeenAt().isAfter(now.minus(QUIET))) ? List.of() : group;
+        if (group.isEmpty() || !group.get(0).publishedAt().isAfter(now.minus(maxWait))) return group;
+        return group.stream().anyMatch(s -> s.lastSeenAt().isAfter(now.minus(quiet))) ? List.of() : group;
     }
 
-    private void judge(Step step, String sourceId, Instant now) {
-        List<Session> group = quietGroup(step.pending(sourceId, MAX_SESSIONS_PER_RESULT), now);
+    private void judge(Step step, String sourceId, Instant now, Duration quiet, Duration maxWait) {
+        List<Session> group = quietGroup(step.pending(sourceId, MAX_SESSIONS_PER_RESULT), now, quiet, maxWait);
         if (group.isEmpty()) return;
         List<String> uids = group.stream().map(Session::sessionUid).toList();
         Instant first = group.get(0).publishedAt(), last = group.get(group.size() - 1).publishedAt();
         Binding binding = step.binding(sourceId).orElse(null);
         if (binding == null) {
             step.save(new Result(UUID.randomUUID(), sourceId, null, uids, first, last, now, NOT_BOUND, List.of(), null, null,
-                    null, null, null));
+                    null));
             return;
         }
 
@@ -116,15 +140,16 @@ public final class PolicyPublishTrialRunner {
         changes.forEach(c -> changedUids.add(c.objectUid()));
         List<StoredPolicy> domain = step.policies(binding);
 
-        Map<String, String> digests = new LinkedHashMap<>();
+        Map<String, List<String>> known = new LinkedHashMap<>();
         Set<String> found = new HashSet<>();
         Set<String> loaded = new HashSet<>();
         java.util.function.Function<String, Optional<String>> load = policyId -> {
             Optional<String> document = step.document(policyId);
             if (loaded.add(policyId)) {
-                document.flatMap(text -> CpPolicyContentDigest.of(text, changedUids)).ifPresent(digest -> {
-                    digests.put(policyId, digest.sha256());
-                    found.addAll(digest.foundRuleUids());
+                document.flatMap(CpPolicyRuleTimes::of).ifPresent(rules -> {
+                    List<String> held = changedUids.stream().filter(rules.uids()::contains).sorted().toList();
+                    if (!held.isEmpty()) known.put(policyId, held);
+                    found.addAll(held);
                 });
             }
             return document;
@@ -140,33 +165,17 @@ public final class PolicyPublishTrialRunner {
                     domain.stream().map(p -> new CpChangedPolicies.StoredPolicy(p.policyId(), () -> load.apply(p.policyId())))
                             .toList());
         }
-        // The calculation stops early; the uid count and the earlier copy need every stored policy once.
+        // The calculation stops early; the uid count needs every stored policy once.
         domain.stream().filter(p -> !loaded.contains(p.policyId())).forEach(p -> load.apply(p.policyId()));
         int uidFound = found.size(), uidNotFound = changedUids.size() - found.size();
 
         if (answer instanceof CpChangedPolicies.NotDetermined undetermined) {
             step.save(new Result(UUID.randomUUID(), sourceId, binding, uids, first, last, now, undetermined.reason().name(),
-                    List.of(), uidFound, uidNotFound, null, null, null));
+                    List.of(), uidFound, uidNotFound, null));
             return;
         }
-        List<String> wouldRead = ((CpChangedPolicies.Read) answer).policyIds();
-        String unusable = earlierCopyProblem(step, binding, domain, digests, uids, first);
-        step.save(new Result(UUID.randomUUID(), sourceId, binding, uids, first, last, now, null, wouldRead, uidFound,
-                uidNotFound, unusable == null ? digests : null, unusable == null ? null : NOT_EVALUABLE, unusable));
-    }
-
-    /** Null when the stored copies are proven to be from before the publish, else the closed reason they are not. */
-    private static String earlierCopyProblem(Step step, Binding binding, List<StoredPolicy> domain,
-            Map<String, String> digests, List<String> uids, Instant first) {
-        if (digests.size() != domain.size() || domain.stream().anyMatch(p -> !p.collectedAt().isBefore(first))
-                || step.readSince(binding, first)) {
-            return NO_EARLIER_COPY;
-        }
-        if (step.readOverlapped(binding, first)) return READ_OVERLAPPED;
-        Instant lastRead = step.lastCompleteReadBefore(binding, first).orElse(null);
-        if (lastRead == null) return NO_EARLIER_COPY;
-        // A publish between that read and this one is already missing from the copy.
-        return step.otherPublish(binding, lastRead, first, uids) ? ANOTHER_PUBLISH : null;
+        step.save(new Result(UUID.randomUUID(), sourceId, binding, uids, first, last, now, null,
+                ((CpChangedPolicies.Read) answer).policyIds(), uidFound, uidNotFound, known));
     }
 
     private static CpChangedPolicies.Change change(StoredChange stored) {
@@ -177,42 +186,83 @@ public final class PolicyPublishTrialRunner {
                 stored.objectUid());
     }
 
+    /**
+     * MISSED: a changed rule is outside the list (in a policy read since the publish, or a changed uid found nowhere). EXTRA: a
+     * listed policy shows no changed rule. Only policies read since the publish can be looked at beside the listed ones.
+     */
     private void check(Step step, Waiting result, Instant now) {
-        var read = step.nextRead(result.binding(), result.lastPublishedAt()).orElse(null);
-        if (read == null) return;
-        Instant finished = read.finishedAt() == null ? now : read.finishedAt();
-        if (step.otherPublish(result.binding(), result.firstPublishedAt().minusMillis(1), finished, result.sessionUids())) {
-            notEvaluable(step, result, ANOTHER_PUBLISH, now);
-            return;
-        }
-        if ("REUSED".equals(read.status())) {
-            notEvaluable(step, result, NOT_READ_AGAIN, now);
-            return;
-        }
-        if (!"COLLECTED".equals(read.status()) || !read.complete()) {
-            notEvaluable(step, result, READ_INCOMPLETE, now);
-            return;
-        }
-        Map<String, String> current = new LinkedHashMap<>();
-        for (StoredPolicy policy : step.policies(result.binding())) {
-            var digest = step.document(policy.policyId()).flatMap(text -> CpPolicyContentDigest.of(text, Set.of()));
-            if (digest.isEmpty()) {
+        Instant first = result.firstPublishedAt(), last = result.lastPublishedAt();
+        Instant announcedSince = first.minus(ANNOUNCED_LOOKBACK);
+        Map<String, StoredPolicy> stored = new LinkedHashMap<>();
+        step.policies(result.binding()).forEach(p -> stored.put(p.policyId(), p));
+
+        Map<String, CpPolicyRuleTimes.Result> listed = new LinkedHashMap<>();
+        for (String policyId : result.policyIds()) {
+            StoredPolicy policy = stored.get(policyId);
+            if (policy != null && !policy.collectedAt().isAfter(last)) {
+                notEvaluable(step, result, step.reusedSince(result.binding(), last) ? NOT_READ_AGAIN : READ_INCOMPLETE, now);
+                return;
+            }
+            var rules = policy == null ? Optional.<CpPolicyRuleTimes.Result>empty()
+                    : step.document(policyId).flatMap(CpPolicyRuleTimes::of);
+            if (rules.isEmpty() || !rules.get().complete()) {
                 notEvaluable(step, result, READ_INCOMPLETE, now);
                 return;
             }
-            current.put(policy.policyId(), digest.get().sha256());
+            listed.put(policyId, rules.get());
         }
-        if (result.earlierDigests() == null) {
-            notEvaluable(step, result, NO_EARLIER_COPY, now);
+
+        Set<String> announced = new HashSet<>();
+        step.changes(result.sourceId(), result.sessionUids(), MAX_CHANGES_PER_RESULT)
+                .values().forEach(changes -> changes.forEach(c -> announced.add(c.objectUid())));
+        Set<String> unaccounted = new HashSet<>(announced);
+        result.knownUids().values().forEach(unaccounted::removeAll);
+
+        int extra = 0;
+        boolean untimed = false;
+        for (var policy : listed.entrySet()) {
+            CpPolicyRuleTimes.Result rules = policy.getValue();
+            unaccounted.removeAll(rules.uids());
+            boolean changed = result.knownUids().getOrDefault(policy.getKey(), List.of()).stream()
+                    .anyMatch(uid -> !rules.uids().contains(uid)) // removed
+                    || announced.stream().anyMatch(uid -> modifiedSince(rules, uid, announcedSince));
+            if (changed) continue;
+            if (announced.stream().anyMatch(uid -> rules.uids().contains(uid) && !rules.modified().containsKey(uid))) {
+                untimed = true;
+            } else {
+                extra++;
+            }
+        }
+
+        int missed = 0;
+        Set<String> elsewhere = step.changedElsewhere(result.binding(), result.sessionUids(), announcedSince);
+        Instant lookback = first.minus(UNANNOUNCED_LOOKBACK), until = last.plus(CLOCK_TOLERANCE);
+        // A rule changed before the publish before belongs to that one.
+        Instant unannouncedSince = step.publishBefore(result.binding(), first, result.sessionUids())
+                .filter(previous -> previous.isAfter(lookback)).orElse(lookback);
+        for (StoredPolicy policy : stored.values()) {
+            if (listed.containsKey(policy.policyId()) || !policy.collectedAt().isAfter(last)) continue;
+            var rules = step.document(policy.policyId()).flatMap(CpPolicyRuleTimes::of).orElse(null);
+            if (rules == null) continue;
+            unaccounted.removeAll(rules.uids());
+            boolean changed = rules.modified().entrySet().stream().anyMatch(rule -> announced.contains(rule.getKey())
+                    ? rule.getValue().isAfter(announcedSince)
+                    : !elsewhere.contains(rule.getKey()) && rule.getValue().isAfter(unannouncedSince)
+                            && !rule.getValue().isAfter(until));
+            if (changed) missed++;
+        }
+        if (missed == 0 && !unaccounted.isEmpty()) missed = 1;
+
+        if (missed == 0 && untimed) {
+            notEvaluable(step, result, NO_RULE_TIMES, now);
             return;
         }
-        Set<String> differing = new HashSet<>(current.keySet());
-        differing.addAll(result.earlierDigests().keySet());
-        differing.removeIf(id -> Objects.equals(current.get(id), result.earlierDigests().get(id)));
-        Set<String> predicted = new HashSet<>(result.policyIds());
-        int missed = (int) differing.stream().filter(id -> !predicted.contains(id)).count();
-        int extra = (int) predicted.stream().filter(id -> !differing.contains(id)).count();
         step.checked(result.trialId(), missed > 0 ? MISSED : extra > 0 ? EXTRA : MATCH, null, missed, extra, now);
+    }
+
+    private static boolean modifiedSince(CpPolicyRuleTimes.Result rules, String uid, Instant since) {
+        Instant at = rules.modified().get(uid);
+        return at != null && at.isAfter(since);
     }
 
     private static void notEvaluable(Step step, Waiting result, String reason, Instant now) {

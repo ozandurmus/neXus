@@ -54,3 +54,23 @@ session sends.
 3. Changes are stored per source and session, at most 2,000 per session; above it the session is marked too many. A
    publish without any stored change means the changes were not seen. Retention is the event retention.
 4. Neither message marks a trigger scope or starts a job, with every switch position.
+
+## Addendum 2026-12-30: what the shadow trial measured, and step 2
+
+Section 4 recorded as UNKNOWN whether `uid` of a change message is the uid of the changed rule. Measured on the live pilot
+domain on 2026-12-30:
+
+- 17 publish groups with a determined list since the source was bound. Each named exactly one policy, always the same one
+  (`POLICY-TANGO` here).
+- Independent check against the rules' own last-modified time in the policies read afterwards: in the window of the first 14
+  groups, 100 rules of that policy had changed and the trial had found 100 changed uids; the two other active policies of the
+  domain had no changed rule. **`uid` of a change message is the uid of the changed rule.** The sentence of section 4 and the
+  UNKNOWN of section 6 about it are settled by this.
+- 2 groups ended `OTHER_CHANGE` with uids not found (39 found of 81, and 2 of 12): work that also created rules or objects.
+- No group could be compared by the trial itself: one-policy reads and further publishes in between
+  (`READ_OVERLAPPED`, `ANOTHER_PUBLISH`), and no full domain read ran.
+
+Step 2 (delivery note `POLICY_READ_AT_PUBLISH_STEP_2_DELIVERY_NOTE_2026_12_30.md`) starts the read of the listed policies
+under the existing event switches and limits. It approves no device command, gate row, frequency or switch position; the
+switches stay OFF until the PO is asked again (section 2, item 6). It replaces, for the change messages, sentence 4 of
+section 5: a publish group may now start a job, and only as section 2 says.
