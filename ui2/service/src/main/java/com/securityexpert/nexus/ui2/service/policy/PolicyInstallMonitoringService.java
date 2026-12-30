@@ -5,7 +5,12 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstall;
 import com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstallRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.JooqDevicePolicyInstallRepository;
+import com.securityexpert.nexus.ui2.persistence.device.VirtualSystemPolicyInstall;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.VirtualSystemLookup;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
 import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
@@ -82,8 +87,13 @@ public final class PolicyInstallMonitoringService {
     );
 
     public static final String REASON_MANAGEMENT_ONLY = "MANAGEMENT_ONLY";
-    public static final String REASON_NEEDS_UNAPPROVED_READ_GI1 =
-            "needs a read not approved yet (GI-1: per-VS cpstat policy read)";
+    /** GI-1 is approved and read (PO 2026-12-30); a target that no one reported virtual system name ties stays UNKNOWN. */
+    public static final String REASON_VIRTUAL_SYSTEM_NOT_TIED =
+            "Virtual system name is not reported by exactly one gateway or cluster";
+    public static final String REASON_VIRTUAL_SYSTEM_NOT_READ = "Policy of this virtual system not read yet";
+    public static final String REASON_VIRTUAL_SYSTEM_MEMBERS_DIFFER =
+            "Members of the virtual system report different installed policies";
+    public static final String REASON_VIRTUAL_SYSTEM_READ_FAILED = "Policy read of this virtual system gave no value: ";
     public static final String REASON_NEEDS_UNAPPROVED_READ_GI2 =
             "needs a read not approved yet (GI-2: Panorama commit-all job history read)";
     public static final String REASON_NEEDS_UNAPPROVED_READ_GI3 =
@@ -132,14 +142,43 @@ public final class PolicyInstallMonitoringService {
             Map<String, String> linksByObjectUid
     ) {}
 
+    /**
+     * What a Check Point virtual system is read from (GI-1): the exact name its gateways report for a VSID
+     * ({@link VirtualSystemLookup}, PO 2026-12-26), the devices that have an inventory run of their own, and the stored
+     * per-virtual-system policy reads by member device.
+     */
+    public record VirtualSystems(
+            VirtualSystemLookup lookup,
+            Set<String> devicesWithInventory,
+            Map<String, List<VirtualSystemPolicyInstall>> reads
+    ) {}
+
     public record StoredEvidence(
             List<PolicySnapshot.Metadata> snapshots,
             Map<String, DomainGatewayInventory> cpDomainGateways,
             Map<String, Instant> packageLastChangeAt,
             Map<String, DevicePolicyInstall> deviceInstalls,
             List<AsaInput> asaGateways,
-            List<FortiGateInput> fortinetDevices
-    ) {}
+            List<FortiGateInput> fortinetDevices,
+            VirtualSystems virtualSystems
+    ) {
+        public StoredEvidence(
+                List<PolicySnapshot.Metadata> snapshots,
+                Map<String, DomainGatewayInventory> cpDomainGateways,
+                Map<String, Instant> packageLastChangeAt,
+                Map<String, DevicePolicyInstall> deviceInstalls,
+                List<AsaInput> asaGateways,
+                List<FortiGateInput> fortinetDevices
+        ) {
+            this(snapshots, cpDomainGateways, packageLastChangeAt, deviceInstalls, asaGateways, fortinetDevices, null);
+        }
+    }
+
+    /**
+     * One virtual system's read over its members: {@code install} when every reporting member read the same policy,
+     * otherwise the reason why not; {@code neverRead} when no member has any stored read of it.
+     */
+    record VirtualSystemRead(DevicePolicyInstall install, String unknownReason, boolean neverRead) {}
 
     private final TransactionBoundary transactions;
     private final PolicySnapshotRepository snapshotRepository;
@@ -150,6 +189,7 @@ public final class PolicyInstallMonitoringService {
     private final java.util.function.Function<Set<String>, StoredEvidence> scopedEvidence;
     private volatile DevicePolicyInstallRepository installRepository;
     private volatile DeviceRepository devices;
+    private volatile DeviceInventoryRepository inventory;
     private volatile PolicyFirewallNames firewalls;
 
     @Autowired
@@ -185,6 +225,11 @@ public final class PolicyInstallMonitoringService {
     }
 
     @Autowired(required = false)
+    public void setDeviceInventoryRepository(DeviceInventoryRepository inventory) {
+        this.inventory = inventory;
+    }
+
+    @Autowired(required = false)
     public void setPolicyInstallRepository(DevicePolicyInstallRepository installRepository) {
         if (installRepository != null) {
             this.installRepository = installRepository;
@@ -208,8 +253,9 @@ public final class PolicyInstallMonitoringService {
      * (comparing the package's own {@code packageLastChangeAt} and {@code packageName} against the
      * gateway's direct {@code cpstat} read), never from the MDS domain's last-published session.
      * Contract 3.1 step 1 names the VS0 contexts ("", "0", "VS0", "physical"); any other context token (a
-     * {@code vs_0} spelling included) needs candidate read {@code GI-1} and remains {@code UNKNOWN}
-     * with {@link #REASON_NEEDS_UNAPPROVED_READ_GI1}.
+     * {@code vs_0} spelling included) is a virtual system, whose value never comes from the device's own read: called
+     * with such a context this answers {@code UNKNOWN} with {@link #REASON_VIRTUAL_SYSTEM_NOT_TIED}. The virtual
+     * system's own read (GI-1, {@link #virtualSystemRead}) is passed in with an empty context.
      */
     public static DerivedStatus deriveCheckPointState(
             String packageName,
@@ -219,7 +265,7 @@ public final class PolicyInstallMonitoringService {
             Instant packageLastChangeAt
     ) {
         if (requiresCheckPointPerVsRead(targetContext)) {
-            return new DerivedStatus(STATE_UNKNOWN, null, REASON_NEEDS_UNAPPROVED_READ_GI1);
+            return new DerivedStatus(STATE_UNKNOWN, null, REASON_VIRTUAL_SYSTEM_NOT_TIED);
         }
         if (directInstall == null) {
             if (Boolean.TRUE.equals(managementClaimedInstalled)) {
@@ -418,7 +464,7 @@ public final class PolicyInstallMonitoringService {
         List<PolicySnapshot.Metadata> snapshots = (all.snapshots() == null ? List.<PolicySnapshot.Metadata>of() : all.snapshots()).stream()
                 .filter(m -> packageIds.contains(m.id())).toList();
         StoredEvidence narrowed = new StoredEvidence(snapshots, all.cpDomainGateways(), all.packageLastChangeAt(), all.deviceInstalls(),
-                List.of(), List.of());
+                List.of(), List.of(), all.virtualSystems());
         return buildRows(narrowed, false);
     }
 
@@ -442,7 +488,7 @@ public final class PolicyInstallMonitoringService {
             String snapshotVendor = snapshot.vendor() == null ? "" : snapshot.vendor();
             Instant pkgLastChange = lastChanges.get(snapshot.id());
             if ("CP".equalsIgnoreCase(snapshotVendor)) {
-                buildCheckPointRowsForPackage(snapshot, cpDomains, installs, pkgLastChange, masked, rows);
+                buildCheckPointRowsForPackage(snapshot, cpDomains, installs, evidence.virtualSystems(), pkgLastChange, masked, rows);
             } else if ("PAN".equalsIgnoreCase(snapshotVendor)) {
                 buildPaloAltoRowsForDeviceGroup(snapshot, installs, pkgLastChange, masked, rows);
             }
@@ -555,6 +601,7 @@ public final class PolicyInstallMonitoringService {
             PolicySnapshot.Metadata snapshot,
             Map<String, DomainGatewayInventory> cpDomains,
             Map<String, DevicePolicyInstall> installs,
+            VirtualSystems virtualSystems,
             Instant pkgLastChange,
             boolean masked,
             List<BuiltRow> out
@@ -589,14 +636,10 @@ public final class PolicyInstallMonitoringService {
                         deviceId = matchedTarget.deviceId();
                     }
                     String context = matchedTarget != null && matchedTarget.context() != null ? matchedTarget.context() : "";
-                    DevicePolicyInstall direct = deviceId == null ? null : installs.get(deviceId);
-                    DerivedStatus derived = deriveCheckPointState(
-                            snapshot.name(),
-                            context,
-                            inst.installed(),
-                            direct,
-                            pkgLastChange
-                    );
+                    CheckPointRead read = checkPointRead(snapshot.name(), context, inst.installed(), deviceId, gw.name(),
+                            installs, virtualSystems, pkgLastChange);
+                    DevicePolicyInstall direct = read.install();
+                    DerivedStatus derived = read.derived();
                     String targetKey = deviceId != null && !deviceId.isBlank() ? deviceId : gw.uid();
                     emittedKeys.add(targetKey + ":" + context);
                     if (matchedTarget != null && matchedTarget.name() != null) {
@@ -634,14 +677,10 @@ public final class PolicyInstallMonitoringService {
                 continue;
             }
             Boolean mgmtClaimed = isManagementClaimedInstalled(target.syncStatus());
-            DevicePolicyInstall direct = deviceId == null ? null : installs.get(deviceId);
-            DerivedStatus derived = deriveCheckPointState(
-                    snapshot.name(),
-                    context,
-                    mgmtClaimed,
-                    direct,
-                    pkgLastChange
-            );
+            CheckPointRead read = checkPointRead(snapshot.name(), context, mgmtClaimed, deviceId, target.name(),
+                    installs, virtualSystems, pkgLastChange);
+            DevicePolicyInstall direct = read.install();
+            DerivedStatus derived = read.derived();
             String targetKey = deviceId != null ? deviceId : (target.name() == null ? "unknown" : target.name());
             out.add(toRowMap(
                     "cp:" + snapshot.id() + ":",
@@ -662,6 +701,75 @@ public final class PolicyInstallMonitoringService {
                     masked
             ));
         }
+    }
+
+    /** The read a Check Point row shows and the state derived from it. */
+    private record CheckPointRead(DevicePolicyInstall install, DerivedStatus derived) {}
+
+    /**
+     * A target that is a virtual system takes the virtual system's own read, any other the device's. A virtual system is a
+     * target in a non-VS0 context, or one without an inventory run of its own whose exact name the gateways report
+     * (the rule of {@code VirtualSystemTie}, PO 2026-12-26).
+     */
+    private static CheckPointRead checkPointRead(String packageName, String context, Boolean claimed, String deviceId,
+            String targetName, Map<String, DevicePolicyInstall> installs, VirtualSystems virtualSystems, Instant lastChange) {
+        boolean virtualSystem = requiresCheckPointPerVsRead(context)
+                || virtualSystems != null && targetName != null
+                        && (deviceId == null || !virtualSystems.devicesWithInventory().contains(deviceId))
+                        && virtualSystems.lookup().locate(targetName).isPresent();
+        if (!virtualSystem) {
+            DevicePolicyInstall direct = deviceId == null ? null : installs.get(deviceId);
+            return new CheckPointRead(direct, deriveCheckPointState(packageName, context, claimed, direct, lastChange));
+        }
+        VirtualSystemRead read = virtualSystemRead(targetName, virtualSystems);
+        if (read.unknownReason() == null) {
+            return new CheckPointRead(read.install(), deriveCheckPointState(packageName, "", claimed, read.install(), lastChange));
+        }
+        String reason = read.neverRead() && Boolean.TRUE.equals(claimed) ? REASON_MANAGEMENT_ONLY : read.unknownReason();
+        return new CheckPointRead(null, new DerivedStatus(STATE_UNKNOWN, null, reason));
+    }
+
+    /**
+     * The stored GI-1 reads of the virtual system of this exact name, over every member that reports it. Every one of them
+     * must have read the same policy; the install time shown is the oldest one, and there is none when any member's time
+     * is missing. Nothing here ever comes from a device's own (VS 0) read.
+     */
+    static VirtualSystemRead virtualSystemRead(String name, VirtualSystems virtualSystems) {
+        Optional<VirtualSystemLookup.Located> located = virtualSystems == null || name == null
+                ? Optional.empty() : virtualSystems.lookup().locate(name);
+        if (located.isEmpty()) {
+            return new VirtualSystemRead(null, REASON_VIRTUAL_SYSTEM_NOT_TIED, false);
+        }
+        List<String> members = located.get().deviceIds();
+        List<VirtualSystemPolicyInstall> reads = new ArrayList<>();
+        for (String member : members) {
+            virtualSystems.reads().getOrDefault(member, List.of()).stream()
+                    .filter(r -> r.context().equals(located.get().vsid()))
+                    .findFirst()
+                    .ifPresent(reads::add);
+        }
+        if (reads.isEmpty()) {
+            return new VirtualSystemRead(null, REASON_VIRTUAL_SYSTEM_NOT_READ, true);
+        }
+        if (reads.size() < members.size()) {
+            return new VirtualSystemRead(null, REASON_VIRTUAL_SYSTEM_NOT_READ + " on " + (members.size() - reads.size())
+                    + " of " + members.size() + " members", false);
+        }
+        for (VirtualSystemPolicyInstall read : reads) {
+            if (read.policyName().isEmpty()) {
+                return new VirtualSystemRead(null,
+                        REASON_VIRTUAL_SYSTEM_READ_FAILED + read.unknownReason().orElse("no policy name"), false);
+            }
+        }
+        if (reads.stream().map(r -> r.policyName().orElseThrow().trim()).distinct().count() != 1) {
+            return new VirtualSystemRead(null, REASON_VIRTUAL_SYSTEM_MEMBERS_DIFFER, false);
+        }
+        VirtualSystemPolicyInstall oldest = reads.stream().allMatch(r -> r.installedAt().isPresent())
+                ? reads.stream().min(Comparator.comparing((VirtualSystemPolicyInstall r) -> r.installedAt().orElseThrow())).orElseThrow()
+                : reads.stream().filter(r -> r.installedAt().isEmpty()).findFirst().orElseThrow();
+        Optional<Instant> observed = reads.stream().flatMap(r -> r.observedAt().stream()).min(Comparator.naturalOrder());
+        return new VirtualSystemRead(new DevicePolicyInstall(members.get(0), oldest.policyName(), oldest.installedAtText(),
+                oldest.installedAt(), "cp_cpstat_policy_vs", observed), null, false);
     }
 
     private static Boolean isManagementClaimedInstalled(String syncStatus) {
@@ -809,6 +917,21 @@ public final class PolicyInstallMonitoringService {
         return load(null);
     }
 
+    /** One read of the devices, their latest run headers and the stored per-virtual-system reads; null when not wired. */
+    private VirtualSystems loadVirtualSystems() {
+        DeviceRepository repository = this.devices;
+        DeviceInventoryRepository runsRepository = this.inventory;
+        if (repository == null || runsRepository == null) {
+            return null;
+        }
+        List<DeviceSummaryRecord> listed = repository.listAll();
+        Map<String, InventoryRun> runs = new HashMap<>();
+        runsRepository.findLatestRunHeaders(listed.stream().map(DeviceSummaryRecord::deviceId).toList())
+                .forEach(run -> runs.putIfAbsent(run.deviceId(), run));
+        return new VirtualSystems(new VirtualSystemLookup(listed, id -> Optional.ofNullable(runs.get(id))), runs.keySet(),
+                installRepository.findAllVirtualSystems());
+    }
+
     /** {@code onlyPackages == null}: everything the P1 screen shows; otherwise the Check Point / Palo Alto packages named only. */
     private StoredEvidence load(Set<String> onlyPackages) {
         List<PolicySnapshot.Metadata> snapshots = new ArrayList<>();
@@ -852,6 +975,8 @@ public final class PolicyInstallMonitoringService {
         }
 
         Map<String, DevicePolicyInstall> installs = installRepository.findAll();
+        VirtualSystems virtualSystems = snapshots.stream().anyMatch(m -> "CP".equalsIgnoreCase(m.vendor()))
+                ? loadVirtualSystems() : null;
 
         return transactions.inTransaction(dsl -> {
             Map<String, Instant> packageLastChanges = new LinkedHashMap<>();
@@ -944,7 +1069,8 @@ public final class PolicyInstallMonitoringService {
                     packageLastChanges,
                     installs,
                     asaGateways,
-                    fortinetDevices
+                    fortinetDevices,
+                    virtualSystems
             );
         });
     }

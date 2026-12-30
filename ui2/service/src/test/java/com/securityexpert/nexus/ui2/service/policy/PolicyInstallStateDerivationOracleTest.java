@@ -68,7 +68,7 @@ class PolicyInstallStateDerivationOracleTest {
     /** Contract 3.1, first matching step wins. */
     private static Exp cpModel(String pkg, String ctx, Boolean claimed, DevicePolicyInstall d, Instant change) {
         if (!contextIsVs0(ctx)) {
-            return new Exp(STATE_UNKNOWN, null, REASON_NEEDS_UNAPPROVED_READ_GI1);
+            return new Exp(STATE_UNKNOWN, null, REASON_VIRTUAL_SYSTEM_NOT_TIED);
         }
         if (d == null) {
             return Boolean.TRUE.equals(claimed)
@@ -307,7 +307,7 @@ class PolicyInstallStateDerivationOracleTest {
         for (String ctx : new String[] {"vs_0", "VS_0", "1", "VS1", "12", "0 ", "VS0​", "vs-0", "00", "VS00"}) {
             DerivedStatus got = deriveCheckPointState(PKG, ctx, Boolean.TRUE, d, BASE);
             assertEquals(STATE_UNKNOWN, got.state(), "context " + ctx);
-            assertEquals(REASON_NEEDS_UNAPPROVED_READ_GI1, got.reason(), "context " + ctx);
+            assertEquals(REASON_VIRTUAL_SYSTEM_NOT_TIED, got.reason(), "context " + ctx);
         }
         for (String ctx : new String[] {null, "", " ", "0", "VS0", "vs0", "physical", "PHYSICAL"}) {
             assertEquals(STATE_INSTALLED, deriveCheckPointState(PKG, ctx, null, d, BASE).state(), "context " + ctx);

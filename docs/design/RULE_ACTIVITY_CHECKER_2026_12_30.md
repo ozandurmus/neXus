@@ -55,5 +55,6 @@ the panel keeps 31, 62 or 93 days.
 
 ## Open
 
-The install time of a virtual system is not read. It needs the device read GI-1, which is not approved. Until then the
-person enters the start where no install time is known.
+A virtual system's own install time comes from the GI-1 read in its member's inventory run
+(`PO_DECISION_RECORD_2026_12_30_CP_VIRTUAL_SYSTEM_POLICY_INSTALL_TIME.md`); no real device has proven it yet. Where
+there is no value (not tied, not read yet, members differ, read failed) the person enters the start.

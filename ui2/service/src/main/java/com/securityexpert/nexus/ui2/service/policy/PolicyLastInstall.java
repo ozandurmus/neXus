@@ -68,8 +68,8 @@ public class PolicyLastInstall implements RuleTrafficStart {
             String state = text(row.get("state")), reason = text(row.get("reason"));
             boolean pan = PolicyInstallMonitoringService.VENDOR_PALO_ALTO.equals(row.get("vendor"));
             paloAlto |= pan;
-            // The time on a virtual system's row is not its own: it is never shown and never used.
-            boolean virtual = PolicyInstallMonitoringService.REASON_NEEDS_UNAPPROVED_READ_GI1.equals(reason);
+            // A virtual system without a value of its own: no time on its row is ever shown or used.
+            boolean virtual = virtualSystemWithoutValue(reason);
             Instant at = virtual ? null : instant(row.get("installed_at"));
             String reported = text(row.get("policy_name")), packageName = text(row.get("package_name"));
             boolean other = !virtual && runsAnotherPackage(reported, packageName);
@@ -96,7 +96,7 @@ public class PolicyLastInstall implements RuleTrafficStart {
         String warning = null;
         if (!crossChecked) {
             if (virtualSystems > 0) {
-                warning = "A virtual system's own install time is not read yet.";
+                warning = "A virtual system's own install time is not known.";
             } else if (last == null) {
                 warning = otherPackage > 0 && otherPackage == rows.size()
                         ? "The firewalls run another package, so no install time is known."
@@ -111,6 +111,14 @@ public class PolicyLastInstall implements RuleTrafficStart {
         }
         String basis = last == null ? null : paloAlto ? BASIS_LAST_COMMIT : BASIS_POLICY_INSTALL;
         return new Install(last, basis, crossChecked, warning, List.copyOf(gateways));
+    }
+
+    /** The monitoring's reasons for a virtual system that has no value: not tied, not read, members differ, read failed. */
+    private static boolean virtualSystemWithoutValue(String reason) {
+        return reason != null && (reason.equals(PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_NOT_TIED)
+                || reason.startsWith(PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_NOT_READ)
+                || reason.equals(PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_MEMBERS_DIFFER)
+                || reason.startsWith(PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_READ_FAILED));
     }
 
     private static boolean runsAnotherPackage(String reported, String packageName) {

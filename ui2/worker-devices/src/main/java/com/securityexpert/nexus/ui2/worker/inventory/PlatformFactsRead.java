@@ -1,9 +1,11 @@
 package com.securityexpert.nexus.ui2.worker.inventory;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import com.securityexpert.nexus.ui2.persistence.device.DevicePlatformFacts;
+import com.securityexpert.nexus.ui2.persistence.device.VirtualSystemPolicyInstall;
 
 /**
  * Platform identity facts one inventory contact read, before the device id is
@@ -17,11 +19,20 @@ public record PlatformFactsRead(
         Map<String, String> contentVersions,
         Optional<String> uptimeText,
         String sourceRead,
-        com.securityexpert.nexus.ui2.worker.inventory.policy.PolicyInstallRead policyInstall) {
+        com.securityexpert.nexus.ui2.worker.inventory.policy.PolicyInstallRead policyInstall,
+        // GI-1: empty when this run read no virtual system list; present replaces the stored per-virtual-system reads.
+        Optional<List<VirtualSystemPolicyInstall>> virtualSystemPolicies) {
 
     public PlatformFactsRead {
         contentVersions = contentVersions == null ? Map.of() : Map.copyOf(contentVersions);
         policyInstall = policyInstall == null ? com.securityexpert.nexus.ui2.worker.inventory.policy.PolicyInstallRead.NONE : policyInstall;
+        virtualSystemPolicies = virtualSystemPolicies == null ? Optional.empty() : virtualSystemPolicies.map(List::copyOf);
+    }
+
+    public PlatformFactsRead(Optional<String> serialNumber, Optional<String> hotfixLevel, Optional<String> platformFamily,
+            Map<String, String> contentVersions, Optional<String> uptimeText, String sourceRead,
+            com.securityexpert.nexus.ui2.worker.inventory.policy.PolicyInstallRead policyInstall) {
+        this(serialNumber, hotfixLevel, platformFamily, contentVersions, uptimeText, sourceRead, policyInstall, Optional.empty());
     }
 
     public PlatformFactsRead(Optional<String> serialNumber, Optional<String> hotfixLevel, Optional<String> platformFamily,
@@ -30,7 +41,13 @@ public record PlatformFactsRead(
     }
 
     public PlatformFactsRead withPolicyInstall(com.securityexpert.nexus.ui2.worker.inventory.policy.PolicyInstallRead read) {
-        return new PlatformFactsRead(serialNumber, hotfixLevel, platformFamily, contentVersions, uptimeText, sourceRead, read);
+        return new PlatformFactsRead(serialNumber, hotfixLevel, platformFamily, contentVersions, uptimeText, sourceRead, read,
+                virtualSystemPolicies);
+    }
+
+    public PlatformFactsRead withVirtualSystemPolicies(Optional<List<VirtualSystemPolicyInstall>> reads) {
+        return new PlatformFactsRead(serialNumber, hotfixLevel, platformFamily, contentVersions, uptimeText, sourceRead,
+                policyInstall, reads);
     }
 
     public DevicePlatformFacts forDevice(String deviceId) {
