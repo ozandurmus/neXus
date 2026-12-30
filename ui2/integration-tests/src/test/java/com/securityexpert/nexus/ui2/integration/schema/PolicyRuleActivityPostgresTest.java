@@ -23,7 +23,9 @@ class PolicyRuleActivityPostgresTest {
     @Test
     void commentsAreSearchedWithTurkishLettersFoldedAndPlainWildcards() throws Exception {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("rule_activity")) {
-            try (var db = fixture.migrateConnection()) {
+            try (var db = fixture.migrateConnection(); var statement = db.createStatement()) {
+                // The history triggers expect well formed documents; the search must not depend on that.
+                statement.execute("alter table policy_snapshot disable trigger user");
                 store(db, "cp-1", "CP", section(
                         rule("uid-1", 1, "\"ISIK Şube erişimi\"", "false", "{\"hits\":0}"),
                         rule("uid-2", 2, "\"ışık şube 100% a_b c\\\\d\"", "true",
