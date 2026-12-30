@@ -108,6 +108,43 @@ public final class Containment {
         return open;
     }
 
+    /** Whether one connection can match both of two rules. */
+    public enum Overlap {
+        NONE, SOME, CANNOT_TELL
+    }
+
+    /**
+     * By source, destination and service only; the other fields are not looked at. {@code NONE} is said only when one cell
+     * certainly has nothing in common, {@code SOME} only when all three certainly do.
+     */
+    public static Overlap overlap(Rule one, Rule other) {
+        List<Overlap> cells = List.of(meet(old(one.source(), false), old(other.source(), false)),
+                meet(old(one.destination(), false), old(other.destination(), false)),
+                meet(old(one.service(), true), old(other.service(), true)));
+        return cells.contains(Overlap.NONE) ? Overlap.NONE
+                : cells.contains(Overlap.CANNOT_TELL) ? Overlap.CANNOT_TELL : Overlap.SOME;
+    }
+
+    private static Overlap meet(Old one, Old other) {
+        if (one.negated()) return other.negated() ? Overlap.CANNOT_TELL : meet(other, one);
+        Held a = one.held(), b = other.held();
+        if (other.negated()) {
+            // The other cell holds everything but b.
+            if (b.any()) return Overlap.CANNOT_TELL;
+            boolean allExcluded = !a.any() && b.addresses().covers(a.addresses()) && b.ports().covers(a.ports());
+            if (allExcluded) return a.unread() ? Overlap.CANNOT_TELL : Overlap.NONE;
+            return b.unread() || b.addresses().isFull() || b.ports().isFull() ? Overlap.CANNOT_TELL : Overlap.SOME;
+        }
+        boolean shared = a.any() && (b.any() || known(b)) || b.any() && known(a)
+                || a.addresses().intersects(b.addresses()) || !a.ports().intersect(b.ports()).equals(PortSet.NONE);
+        return shared ? Overlap.SOME : a.unread() || b.unread() ? Overlap.CANNOT_TELL : Overlap.NONE;
+    }
+
+    /** Whether a cell certainly holds an address or a service. */
+    private static boolean known(Held held) {
+        return !held.addresses().isEmpty() || !held.ports().equals(PortSet.NONE);
+    }
+
     // ---- the three cells ----
 
     private static Old old(Cell cell, boolean services) {

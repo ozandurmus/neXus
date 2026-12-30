@@ -105,6 +105,10 @@ final class PathTopologyCli {
                     NONE, BodyKind.MULTIPART_OFFLINE_CSV,
                     "keep that preview as a rule change job (mapping as policy-offline-rule-tightening-write-preview, plus name and "
                             + "rehearsal, true unless \"false\"); needs approval before it runs, nothing is sent to a manager"),
+            new Command("policy-merge-preview", "POST", "/api/v2/policy/policies/{id}/merge-preview", "policyId",
+                    NONE, BodyKind.JSON,
+                    "the merged rule of one I5 merge insight as it would be written, with its place and both proofs (body: "
+                            + "insightId, requestNumber, optional collectedAt of that insight); nothing is stored or written"),
             new Command("path-query", "POST", "/api/v2/path-analysis/query", null,
                     NONE, BodyKind.JSON,
                     "Trace path query (body: src, dst, protocol, port[, ingress_node_id, ingress_interface_name, edge_mode])"),

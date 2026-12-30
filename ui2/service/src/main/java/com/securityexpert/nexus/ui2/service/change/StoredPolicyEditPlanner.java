@@ -9,12 +9,13 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.platform.policyedit.EditOrder;
 import com.securityexpert.nexus.ui2.platform.policyedit.EditPlanner;
+import com.securityexpert.nexus.ui2.platform.policyedit.MergeOrder;
 import com.securityexpert.nexus.ui2.platform.policyedit.NameFormats;
 import com.securityexpert.nexus.ui2.platform.policyedit.PanoramaObjects;
 import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 
-/** {@link EditCompiler} and {@link PanEditCompiler} behind {@link EditPlanner}. */
+/** {@link EditCompiler}, {@link PanEditCompiler} and {@link MergeCompiler} behind {@link EditPlanner}. */
 @Component
 public final class StoredPolicyEditPlanner implements EditPlanner {
 
@@ -32,7 +33,13 @@ public final class StoredPolicyEditPlanner implements EditPlanner {
         return plain(PanEditCompiler.compile(order, snapshot, objects, formats, labels));
     }
 
-    private static Map<String, Object> plain(EditPlan plan) {
+    @Override
+    public Map<String, Object> planMerge(MergeOrder order, PolicySnapshot snapshot, List<CpObjectInventory> inventories,
+            NameFormats formats) {
+        return plain(MergeCompiler.compile(order, snapshot, inventories, formats));
+    }
+
+    private static Map<String, Object> plain(Record plan) {
         return JSON.convertValue(plan, new TypeReference<Map<String, Object>>() { });
     }
 }

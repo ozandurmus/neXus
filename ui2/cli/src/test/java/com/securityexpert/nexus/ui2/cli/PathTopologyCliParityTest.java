@@ -35,6 +35,7 @@ class PathTopologyCliParityTest {
             "service");
     private static final List<String> CONTROLLERS = List.of(
             "policy/OfflineAnalysisController.java",
+            "policy/PolicyMergePreviewController.java",
             "pathanalysis/PathAnalysisController.java",
             "pathanalysis/PathValidationController.java",
             "accesspath/PathComparisonController.java",
@@ -51,6 +52,8 @@ class PathTopologyCliParityTest {
     private static final String OVERRIDE = "tlo-44444444-5555-4666-8777-888888888888";
 
     private static final String MAPPING_JSON = "{\"src\":\"source_ip\",\"dst\":\"dest_ip\",\"port\":\"dest_port\",\"protocol\":\"proto\"}";
+    private static final String MERGE_JSON =
+            "{\"insightId\":\"33333333-4444-4555-8666-777777777777\",\"requestNumber\":\"OCO123456\"}";
     private static final String PATH_QUERY_JSON = "{\"src\":\"192.0.2.10\",\"dst\":\"198.51.100.20\",\"protocol\":\"tcp\",\"port\":443}";
     private static final String PATH_VALIDATE_JSON =
             "{\"src\":\"192.0.2.10\",\"dst\":\"198.51.100.20\",\"protocol\":\"tcp\",\"port\":443,\"branch_id\":\"b0\"}";
@@ -95,6 +98,8 @@ class PathTopologyCliParityTest {
                 Row.multipartUpload("policy-offline-rule-tightening-write-preview", POLICY, MAPPING_JSON, csvFile.toString()));
         table.put("POST /api/v2/policy/policies/{id}/rule-tightening/write-job",
                 Row.multipartUpload("policy-offline-rule-tightening-write-job", POLICY, MAPPING_JSON, csvFile.toString()));
+        table.put("POST /api/v2/policy/policies/{id}/merge-preview",
+                Row.json(MERGE_JSON, "policy-merge-preview", POLICY, MERGE_JSON));
         table.put("POST /api/v2/path-analysis/query",
                 Row.json(PATH_QUERY_JSON, "path-query", PATH_QUERY_JSON));
         table.put("POST /api/v2/path-analysis/validate",
@@ -218,7 +223,7 @@ class PathTopologyCliParityTest {
         Files.writeString(csv, csvBody, StandardCharsets.UTF_8);
         Map<String, Row> table = commands(csv);
         List<String> routes = controllerRoutes();
-        assertEquals(24, routes.size(),
+        assertEquals(25, routes.size(),
                 "a controller's mapping count changed; extend PathTopologyCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         assertRouteTableParity(routes, table);
@@ -328,6 +333,7 @@ class PathTopologyCliParityTest {
                 new String[] {"policy-offline-rule-tightening", POLICY, MAPPING_JSON, missing.toString()},
                 new String[] {"policy-offline-rule-tightening-cleanup-run", POLICY, MAPPING_JSON},
                 new String[] {"policy-offline-rule-tightening-write-job", POLICY, MAPPING_JSON},
+                new String[] {"policy-merge-preview", POLICY},
                 new String[] {"path-query"},
                 new String[] {"path-query", "@"},
                 new String[] {"path-query", "@" + missing},
