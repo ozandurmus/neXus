@@ -53,3 +53,9 @@ Ten items per entry: 1 why required; 2 class; 3 vendor / platform / shell / cont
 ## What is not proposed
 
 No read on the management server, no policy content, no rule counts, no write of any class.
+
+## Amendment 2026-12-30 — virtual systems (GI-1)
+
+Product Owner, 2026-12-30: the read of entry 1 extends to the virtual systems of a Check Point VSX member. The ten
+items, the exact literal and the gate row `cp_policy_install_cpstat_vsid_inventory` are in
+[PO_DECISION_RECORD_2026_12_30_CP_VIRTUAL_SYSTEM_POLICY_INSTALL_TIME.md](PO_DECISION_RECORD_2026_12_30_CP_VIRTUAL_SYSTEM_POLICY_INSTALL_TIME.md).

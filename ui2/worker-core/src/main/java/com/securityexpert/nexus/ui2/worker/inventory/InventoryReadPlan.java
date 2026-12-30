@@ -120,6 +120,16 @@ public final class InventoryReadPlan {
     public static final String CP_UPTIME = "uptime";
     /** Installed policy name and install time (V60, POLICY_INSTALL_TIME_COMMAND_GATE_ENTRIES.md #1); a login shell like cpinfo. */
     public static final String CP_CPSTAT_POLICY = CheckPointCommand.PREFIX + "cpstat -f policy fw";
+    /**
+     * GI-1 (PO 2026-12-30, gate {@code cp_policy_install_cpstat_vsid_inventory}): the same read inside one virtual system,
+     * in exactly the non-login form the P1 monitoring contract fixes for it. It is deliberately not built with
+     * {@link CheckPointCommand#PREFIX}: the approved literal is sent as it is (see the delivery note).
+     */
+    public static String checkPointVsidPolicyRead(String vsid) {
+        return ". /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv " + requireDigitsOnly(vsid)
+                + " >/dev/null && cpstat -f policy fw";
+    }
+
     /** A management server's own HA role (V194 gate cp_identity_mds_ha_status, PO approval 2026-11-07): the Management
      *  API at Multi-Domain Server level, issued in the interactive Expert shell where mgmt_cli has its environment. */
     public static final String CP_MDS_HA_STATUS = "mgmt_cli -r true -f json show-ha-status";

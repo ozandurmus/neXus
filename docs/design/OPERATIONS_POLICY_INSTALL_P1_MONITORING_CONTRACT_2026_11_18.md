@@ -199,3 +199,20 @@ from read-format noise (for example blocks or defaults shown only by `more syste
   6. Installed at (`installed_at`)
   7. Last change at (`last_change_at`)
   8. Reason (displayed with full text on hover via `title`)
+
+---
+
+## Amendment 2026-12-30 — GI-1 approved (virtual systems)
+
+Product Owner, 2026-12-30, `"Evet, okunsun"`
+([PO_DECISION_RECORD_2026_12_30_CP_VIRTUAL_SYSTEM_POLICY_INSTALL_TIME.md](PO_DECISION_RECORD_2026_12_30_CP_VIRTUAL_SYSTEM_POLICY_INSTALL_TIME.md)).
+It changes only what concerns `GI-1`; `GI-2` and `GI-3` stay excluded and P1 still has no write path.
+
+- §1.2: `GI-1` is read by the inventory collection, in the non-login shell form given there.
+- §3.1 step 1 is replaced. A virtual-system target never takes the physical or VS 0 read. It is tied to a virtual
+  system by the exact name the gateways report
+  ([PO_DECISION_RECORD_2026_12_26_VIRTUAL_SYSTEM_POLICY_BY_NAME.md](PO_DECISION_RECORD_2026_12_26_VIRTUAL_SYSTEM_POLICY_BY_NAME.md)),
+  held by the members of exactly one cluster or gateway; steps 3-5 then apply to that virtual system's stored read.
+  It is `UNKNOWN`, with its reason, when the name is not tied, no member was read, the members report different
+  policy names, or the read gave no name. With several members the oldest install time counts, and there is none
+  when one member gave none.

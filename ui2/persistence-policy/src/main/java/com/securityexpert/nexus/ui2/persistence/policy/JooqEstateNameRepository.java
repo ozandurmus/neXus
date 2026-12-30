@@ -152,6 +152,8 @@ public final class JooqEstateNameRepository {
     /** The name columns that are not principals; read after the interface names. */
     private static final String[][] ESTATE = {
         {"POLICY", "select distinct policy_name as v from device_policy_install where policy_name is not null"},
+        {"POLICY", "select distinct e->>'policy_name' as v from device_policy_install d "
+                + "cross join lateral jsonb_array_elements(d.virtual_system_policies) e where e->>'policy_name' is not null"},
         {"DOMAIN", "select distinct domain_name as v from cp_domain_server_placement where domain_name is not null"},
         {"HOST", "select distinct server_name as v from cp_domain_server_placement where server_name is not null"},
         {"HOST", "select distinct multi_domain_server as v from cp_domain_server_placement where multi_domain_server is not null"},

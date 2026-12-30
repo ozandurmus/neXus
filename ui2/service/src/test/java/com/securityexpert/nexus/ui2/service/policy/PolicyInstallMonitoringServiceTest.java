@@ -1,6 +1,11 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
 import com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstall;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.device.VirtualSystemPolicyInstall;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.VirtualSystemLookup;
+import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.service.policy.PolicyInstallMonitoringService.*;
@@ -11,6 +16,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -194,7 +200,7 @@ class PolicyInstallMonitoringServiceTest {
     }
 
     @Test
-    void candidateReadsGi1Gi2Gi3StayUnknownWithNeedsReadNotApprovedYetReason() {
+    void candidateReadsGi2Gi3StayUnknownAndAVirtualSystemNeverTakesTheDevicesOwnRead() {
         Instant t12 = Instant.parse("2026-11-17T12:00:00Z");
         DevicePolicyInstall vs0Install = new DevicePolicyInstall(
                 "dev-vsx-1",
@@ -205,12 +211,12 @@ class PolicyInstallMonitoringServiceTest {
                 Optional.of(t12)
         );
 
-        // Non-VS0 context requires GI-1 -> UNKNOWN with "needs a read not approved yet"
+        // Non-VS0 context is a virtual system: the device's own (VS 0) read never answers for it.
         DerivedStatus gi1Required = PolicyInstallMonitoringService.deriveCheckPointState(
                 "VS-Policy", "3", Boolean.TRUE, vs0Install, t12
         );
         assertEquals(PolicyInstallMonitoringService.STATE_UNKNOWN, gi1Required.state());
-        assertTrue(gi1Required.reason().contains("needs a read not approved yet"));
+        assertEquals(PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_NOT_TIED, gi1Required.reason());
 
         // Panorama unknown sync / missing job history requires GI-2 -> UNKNOWN with "needs a read not approved yet"
         DerivedStatus gi2Required = PolicyInstallMonitoringService.derivePaloAltoState(
@@ -223,6 +229,100 @@ class PolicyInstallMonitoringServiceTest {
         DerivedStatus gi3Required = PolicyInstallMonitoringService.deriveFortiManagerState();
         assertEquals(PolicyInstallMonitoringService.STATE_UNKNOWN, gi3Required.state());
         assertTrue(gi3Required.reason().contains("needs a read not approved yet"));
+    }
+
+    // -- GI-1 (PO 2026-12-30): the virtual system's own read -----------------------------------------------------
+
+    private static final Instant INSTALLED = Instant.parse("2026-11-17T12:00:00Z");
+
+    private static DeviceSummaryRecord member(String id) {
+        return new DeviceSummaryRecord(id, "gateway", "check_point", DeviceEnrollmentState.ENROLLED, Optional.of("FW-TANGO-" + id),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.of("CLS-ROMEO-01"), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty());
+    }
+
+    private static VirtualSystemPolicyInstall read(String vsid, String policy, Instant at) {
+        return new VirtualSystemPolicyInstall(vsid, Optional.ofNullable(policy), Optional.ofNullable(at).map(Instant::toString),
+                Optional.ofNullable(at), policy == null ? Optional.of("the read timed out") : Optional.empty(), Optional.of(INSTALLED));
+    }
+
+    /** Two members that both report {@code VS-ECHO (VSID 2)}; {@code reads} is what each stored for its virtual systems. */
+    private static VirtualSystems twoMembers(Map<String, List<VirtualSystemPolicyInstall>> reads) {
+        List<DeviceSummaryRecord> members = List.of(member("m1"), member("m2"));
+        VirtualSystemLookup lookup = new VirtualSystemLookup(members, id -> Optional.of(new InventoryRun("run-" + id, id,
+                "job-" + id, INSTALLED, 0, List.of(), List.of(), Optional.of("VS-ECHO (VSID 2)"))));
+        return new VirtualSystems(lookup, Set.of("m1", "m2"), reads);
+    }
+
+    /** One policy package whose one target is the virtual system by name; VS 0 of the members runs another policy. */
+    private Map<String, Object> virtualSystemRow(PolicySnapshot.Target target, VirtualSystems virtualSystems, Instant lastChange) {
+        PolicySnapshot.Metadata pkg = new PolicySnapshot.Metadata("pkg-vs", "mds-1", "MDS-1", "CP", "dom-1", "Domain-One",
+                "Package-Echo", INSTALLED.toString(), "art-vs", List.of(target));
+        Map<String, DevicePolicyInstall> vsZero = Map.of("m1", new DevicePolicyInstall("m1", Optional.of("Package-VsZero"),
+                Optional.of("text"), Optional.of(INSTALLED), "cp_cpstat_policy", Optional.of(INSTALLED)));
+        StoredEvidence evidence = new StoredEvidence(List.of(pkg), Map.of(), Map.of("pkg-vs", lastChange), vsZero, List.of(),
+                List.of(), virtualSystems);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) new PolicyInstallMonitoringService(() -> evidence, names)
+                .status(new Request("", "", "", 0), false).get("rows");
+        assertEquals(1, rows.size());
+        return rows.get(0);
+    }
+
+    private static final PolicySnapshot.Target VS_TARGET =
+            new PolicySnapshot.Target("cp-install-target-x", "VS-ECHO", "", "UNKNOWN");
+
+    @Test
+    void aVirtualSystemTargetShowsTheReadOfItsMembersWithTheOldestInstallTime() {
+        Instant later = INSTALLED.plusSeconds(90);
+        Map<String, Object> row = virtualSystemRow(VS_TARGET, twoMembers(Map.of(
+                "m1", List.of(read("2", "Package-Echo", later), read("3", "Other", INSTALLED)),
+                "m2", List.of(read("2", "Package-Echo", INSTALLED)))), INSTALLED);
+        assertEquals(PolicyInstallMonitoringService.STATE_INSTALLED, row.get("state"));
+        assertEquals("Package-Echo", row.get("policy_name"));
+        assertEquals(INSTALLED.toString(), row.get("installed_at"));
+
+        Map<String, Object> changed = virtualSystemRow(VS_TARGET, twoMembers(Map.of(
+                "m1", List.of(read("2", "Package-Echo", later)),
+                "m2", List.of(read("2", "Package-Echo", INSTALLED)))), INSTALLED.plusSeconds(30));
+        assertEquals(PolicyInstallMonitoringService.STATE_OUT_OF_DATE, changed.get("state"),
+                "the member with the older install has not got the change");
+    }
+
+    @Test
+    void aVirtualSystemWithoutAUsableReadOnEveryMemberIsUnknownWithItsReasonAndNeverTakesVsZero() {
+        List<Map<String, List<VirtualSystemPolicyInstall>>> cases = List.of(
+                Map.of(),
+                Map.of("m1", List.of(read("2", "Package-Echo", INSTALLED))),
+                Map.of("m1", List.of(read("2", "Package-Echo", INSTALLED)), "m2", List.of(read("2", null, null))),
+                Map.of("m1", List.of(read("2", "Package-Echo", INSTALLED)), "m2", List.of(read("2", "Package-Other", INSTALLED))),
+                Map.of("m1", List.of(read("2", "Package-Echo", INSTALLED)), "m2", List.of(read("2", "Package-Echo", null))));
+        List<String> reasons = List.of(
+                PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_NOT_READ,
+                "Policy of this virtual system not read yet on 1 of 2 members",
+                PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_READ_FAILED + "the read timed out",
+                PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_MEMBERS_DIFFER,
+                "Gateway cpstat policy read has no parseable install timestamp");
+        for (int i = 0; i < cases.size(); i++) {
+            Map<String, Object> row = virtualSystemRow(VS_TARGET, twoMembers(cases.get(i)), INSTALLED);
+            assertEquals(PolicyInstallMonitoringService.STATE_UNKNOWN, row.get("state"), "case " + i);
+            assertEquals(reasons.get(i), row.get("reason"), "case " + i);
+            assertNull(row.get("installed_at"), "case " + i);
+        }
+    }
+
+    @Test
+    void aTargetInAVirtualSystemContextIsTiedByNameAndAnUnreportedNameStaysUnknown() {
+        VirtualSystems read = twoMembers(Map.of("m1", List.of(read("2", "Package-Echo", INSTALLED)),
+                "m2", List.of(read("2", "Package-Echo", INSTALLED))));
+        Map<String, Object> enrolled = virtualSystemRow(
+                new PolicySnapshot.Target("dev-vs", "VS-ECHO", "uid-vs", "UNKNOWN"), read, INSTALLED);
+        assertEquals(PolicyInstallMonitoringService.STATE_INSTALLED, enrolled.get("state"));
+
+        Map<String, Object> other = virtualSystemRow(
+                new PolicySnapshot.Target("dev-vs", "vs-echo", "uid-vs", "UNKNOWN"), read, INSTALLED);
+        assertEquals(PolicyInstallMonitoringService.STATE_UNKNOWN, other.get("state"), "the name must match exactly");
+        assertEquals(PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_NOT_TIED, other.get("reason"));
     }
 
     @Test

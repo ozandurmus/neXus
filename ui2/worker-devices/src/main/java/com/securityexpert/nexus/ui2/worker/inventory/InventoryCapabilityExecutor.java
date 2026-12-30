@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -93,6 +94,9 @@ import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialResolve
  * per-vsys HA role).</p>
  */
 public final class InventoryCapabilityExecutor {
+
+    /** {@code vsx stat -v} type letters of a virtual system (not a virtual router or switch). */
+    private static final Set<String> VIRTUAL_SYSTEM_TYPES = Set.of("S", "B", "VS", "VB");
 
     private static final System.Logger LOG = System.getLogger(InventoryCapabilityExecutor.class.getName());
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(30);
@@ -414,6 +418,12 @@ public final class InventoryCapabilityExecutor {
                     haState.clusterMode(), InventoryHaFact.SOURCE_CP_CPHAPROB_STAT));
 
             boolean clusterMember = !"STANDALONE".equals(haState.role());
+            // GI-1 (PO 2026-12-30): virtual systems only (types S/B, also printed VS/VB); a virtual router or switch holds no policy.
+            Set<String> virtualSystemIds = vsxStat.devices().stream()
+                    .filter(dev -> !"0".equals(dev.vsid()) && VIRTUAL_SYSTEM_TYPES.contains(dev.type().toUpperCase(java.util.Locale.ROOT)))
+                    .map(CheckPointVsxStatParser.VsxDevice::vsid)
+                    .collect(java.util.stream.Collectors.toSet());
+            VirtualSystemPolicyReader virtualSystemPolicies = new VirtualSystemPolicyReader(transport, session);
             for (String vsid : vsids) {
                 // Deploy-freeze Phase 1: one virtual system is one unit; a drain stops the read here, nothing is written.
                 com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.yieldAtUnitBoundary();
@@ -477,6 +487,9 @@ public final class InventoryCapabilityExecutor {
                     haFacts.add(new InventoryHaFact(UUID.randomUUID().toString(), vsid, vsidRole, Optional.empty(),
                             InventoryHaFact.SOURCE_CP_VSLS_TABLE));
                 }
+                if (virtualSystemIds.contains(vsid)) {
+                    virtualSystemPolicies.read(vsid);
+                }
             }
             if (contexts.stream().allMatch(c -> c.interfaces().isEmpty() && c.routes().isEmpty())) {
                 long totalElapsed = System.currentTimeMillis() - overallStart;
@@ -523,7 +536,9 @@ public final class InventoryCapabilityExecutor {
                     // A management server installs policy, it holds none: cpstat policy hangs there both ways (60 s measured).
                     .withPolicyInstall(managementServer ? com.securityexpert.nexus.ui2.worker.inventory.policy.PolicyInstallRead.NONE
                             : com.securityexpert.nexus.ui2.worker.inventory.policy.CheckPointPolicyParser.parse(
-                                    identityReadOutput(session, InventoryReadPlan.CP_CPSTAT_POLICY, preferInteractiveShell)));
+                                    identityReadOutput(session, InventoryReadPlan.CP_CPSTAT_POLICY, preferInteractiveShell)))
+                    // Replaced only when this run read a VSX list; otherwise the stored reads stay as they are.
+                    .withVirtualSystemPolicies(vsxHost ? Optional.of(virtualSystemPolicies.reads()) : Optional.empty());
             long totalElapsed = System.currentTimeMillis() - overallStart;
             LOG.log(System.Logger.Level.INFO,
                     "[INVENTORY_COLLECT_COMPLETE] target={0}:{1} completed in {2}ms, totalContexts={3}, totalInterfaces={4}",
@@ -549,7 +564,8 @@ public final class InventoryCapabilityExecutor {
                         platformFacts = new PlatformFactsRead(platformFacts.serialNumber(), platformFacts.hotfixLevel()
                                 .or(() -> com.securityexpert.nexus.ui2.worker.confirm.SparkIdentityParser.firmwareLevel(software)),
                                 Optional.of("gaia_embedded"), platformFacts.contentVersions(), platformFacts.uptimeText(),
-                                "cp_spark_show_diag_software_version", platformFacts.policyInstall());
+                                "cp_spark_show_diag_software_version", platformFacts.policyInstall(),
+                                platformFacts.virtualSystemPolicies());
                     }
                 } else {
                     gaiaVersion = com.securityexpert.nexus.ui2.worker.backup.BackupReadPlan.parseGaiaVersion(

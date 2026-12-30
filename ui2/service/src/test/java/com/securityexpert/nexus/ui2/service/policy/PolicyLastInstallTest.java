@@ -16,6 +16,11 @@ import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstall;
 import com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstallRepository;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.device.VirtualSystemPolicyInstall;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
+import com.securityexpert.nexus.ui2.persistence.device.inventory.VirtualSystemLookup;
+import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
@@ -120,12 +125,43 @@ class PolicyLastInstallTest {
     }
 
     @Test
-    void aVirtualSystemTimeIsNeitherShownNorUsed() {
-        var install = PolicyLastInstall.derive(List.of(row("check_point", "UNKNOWN", INSTALLED, "Policy-B",
-                PolicyInstallMonitoringService.REASON_NEEDS_UNAPPROVED_READ_GI1)));
-        assertNull(install.lastInstall());
-        assertNull(install.gateways().get(0).installedAt());
-        assertEquals("A virtual system's own install time is not read yet.", install.warning());
+    void aVirtualSystemWithoutAValueNeitherShowsNorUsesATime() {
+        for (String reason : new String[] {
+                PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_NOT_TIED,
+                PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_NOT_READ,
+                PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_NOT_READ + " on 1 of 2 members",
+                PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_MEMBERS_DIFFER,
+                PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_READ_FAILED + "the read timed out"}) {
+            var install = PolicyLastInstall.derive(List.of(row("check_point", "UNKNOWN", INSTALLED, "Policy-B", reason)));
+            assertNull(install.lastInstall(), reason);
+            assertNull(install.gateways().get(0).installedAt(), reason);
+            assertEquals("A virtual system's own install time is not known.", install.warning(), reason);
+        }
+    }
+
+    @Test
+    void aVirtualSystemGivesTheInstallTimeOfItsOwnRead() {
+        var member = new DeviceSummaryRecord("m1", "gateway", "check_point", DeviceEnrollmentState.ENROLLED,
+                Optional.of("FW-TANGO-04"), Optional.empty(), Optional.empty(), Optional.empty(), Optional.of("CLS-ROMEO-01"),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+        var lookup = new VirtualSystemLookup(List.of(member), id -> Optional.of(new InventoryRun("run-m1", id, "job-m1",
+                INSTALLED, 0, List.of(), List.of(), Optional.of("VS-ECHO (VSID 2)"))));
+        var read = new VirtualSystemPolicyInstall("2", Optional.of("Policy-A"), Optional.of("synthetic"),
+                Optional.of(INSTALLED), Optional.empty(), Optional.of(INSTALLED));
+        var snapshot = new PolicySnapshot.Metadata("pkg-a", "mgr", "Manager-A", "CP", "dom", "Domain-A", "Policy-A",
+                INSTALLED.toString(), "artefact-a",
+                List.of(new PolicySnapshot.Target("target-a", "VS-ECHO", "", "INSTALLED")));
+        var monitoring = new PolicyInstallMonitoringService(
+                () -> new PolicyInstallMonitoringService.StoredEvidence(List.of(snapshot), Map.of(),
+                        Map.of("pkg-a", CHANGED), Map.of(), List.of(), List.of(),
+                        new PolicyInstallMonitoringService.VirtualSystems(lookup, Set.of("m1"), Map.of("m1", List.of(read)))),
+                new TopologyNamePseudonymizer(new byte[32]));
+        monitoring.setPolicyInstallRepository(DevicePolicyInstallRepository.NONE);
+
+        var install = new PolicyLastInstall(monitoring).of(Set.of("pkg-a")).get("pkg-a");
+        assertEquals(INSTALLED, install.lastInstall());
+        assertTrue(install.crossChecked());
+        assertNull(install.warning());
     }
 
     @Test

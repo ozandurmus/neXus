@@ -78,7 +78,12 @@ class InventoryJobExecutorEndToEndTest {
                 // vsid 2's), proving state still comes through via ip -4 addr show alone.
                 Map.entry(CheckPointCommand.PREFIX + "vsenv 5 && ip -4 addr show",
                         "1: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n    inet 198.51.100.99/24 scope global eth0\n"),
-                Map.entry(CheckPointCommand.PREFIX + "vsenv 5 && cphaprob stat", "1 (local) 198.51.100.2 100% ACTIVE gw-a\n"));
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 5 && cphaprob stat", "1 (local) 198.51.100.2 100% ACTIVE gw-a\n"),
+                // GI-1: each virtual system's own policy read; VSID 5 answers without any policy line.
+                Map.entry(InventoryReadPlan.checkPointVsidPolicyRead("2"),
+                        "Policy name: PKG-TANGO\nInstall time: Tue Sep 22 23:05:11 2026\n"),
+                Map.entry(InventoryReadPlan.checkPointVsidPolicyRead("5"), "Num. connections: 3\n"),
+                Map.entry(InventoryReadPlan.CP_CPSTAT_POLICY, "Policy name: PKG-VSZERO\nInstall time: Mon Sep 21 10:00:00 2026\n"));
 
         ScriptedCheckPointInventoryTransport transport = new ScriptedCheckPointInventoryTransport(outputByCommand);
         // cp_cluster_vip_never_observed_in_fleet: the cluster-VIP read ("cphaprob -a if", physical and
@@ -95,8 +100,9 @@ class InventoryJobExecutorEndToEndTest {
 
         InventoryCapabilityExecutor capabilityExecutor =
                 new InventoryCapabilityExecutor(transport, ref -> { throw new IllegalStateException("not used"); });
+        CapturingPolicyInstalls policyInstalls = new CapturingPolicyInstalls();
         InventoryJobExecutor executor = new InventoryJobExecutor(leaseRepo, attemptRepo, devicePort, deviceRepository,
-                inventoryRepository, capabilityExecutor);
+                inventoryRepository, capabilityExecutor).withPolicyInstallRepository(policyInstalls);
 
         InventoryRequest request =
                 InventoryRequest.checkPoint(new ConnectionTarget("ep-1", "gw-a-host", 22), "cred-1", "trust-1");
@@ -104,6 +110,19 @@ class InventoryJobExecutorEndToEndTest {
         JobOutcome outcome = executor.execute(JOB_ID, LEASE_EPOCH, DEVICE_ID, request, false);
 
         assertTrue(outcome instanceof JobOutcome.Completed, "expected Completed, got " + outcome);
+        // GI-1: one read per virtual system, in the same session, in order, with its gated 30 s; VS 0's value is never used.
+        List<String> policyReads = transport.commands.stream().filter(c -> c.contains("cpstat -f policy fw") && c.contains("vsenv ")).toList();
+        assertEquals(List.of(InventoryReadPlan.checkPointVsidPolicyRead("2"), InventoryReadPlan.checkPointVsidPolicyRead("5")),
+                policyReads);
+        assertEquals(java.time.Duration.ofSeconds(30), transport.timeoutByCommand.get(InventoryReadPlan.checkPointVsidPolicyRead("2")));
+        assertEquals(List.of("2", "5"), policyInstalls.virtualSystems.get(DEVICE_ID).stream().map(v -> v.context()).toList());
+        var vs2 = policyInstalls.virtualSystems.get(DEVICE_ID).get(0);
+        assertEquals(Optional.of("PKG-TANGO"), vs2.policyName());
+        assertTrue(vs2.installedAt().isPresent() && vs2.unknownReason().isEmpty());
+        var vs5 = policyInstalls.virtualSystems.get(DEVICE_ID).get(1);
+        assertEquals(Optional.empty(), vs5.policyName());
+        assertEquals(Optional.empty(), vs5.installedAt());
+        assertEquals(Optional.of(VirtualSystemPolicyReader.REASON_NO_NAME), vs5.unknownReason());
         // 2026-11-06: cpinfo is sent with its gated 60 s (V47); every other identity read keeps 30 s.
         assertEquals(java.time.Duration.ofSeconds(60), transport.timeoutByCommand.get(InventoryReadPlan.CP_CPINFO_HOTFIXES));
         assertTrue(transport.commands.stream().noneMatch(c -> c.contains("show-ha-status")), "a gateway is never sent the MDS HA read");
@@ -170,6 +189,32 @@ class InventoryJobExecutorEndToEndTest {
         for (InventoryContext context : run.contexts()) {
             assertTrue(context.interfaces().stream().allMatch(i -> i.evidenceGrade().equals(Optional.of(InventoryInterface.GRADE_RUNTIME))
                     && i.routingContext().isEmpty()), context.context());
+        }
+    }
+
+    private static final class CapturingPolicyInstalls
+            implements com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstallRepository {
+        final Map<String, List<com.securityexpert.nexus.ui2.persistence.device.VirtualSystemPolicyInstall>> virtualSystems =
+                new java.util.HashMap<>();
+
+        @Override
+        public void record(com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstall install) {
+        }
+
+        @Override
+        public Optional<com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstall> find(String deviceId) {
+            return Optional.empty();
+        }
+
+        @Override
+        public Map<String, com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstall> findAll() {
+            return Map.of();
+        }
+
+        @Override
+        public void recordVirtualSystems(String deviceId,
+                List<com.securityexpert.nexus.ui2.persistence.device.VirtualSystemPolicyInstall> reads) {
+            virtualSystems.put(deviceId, reads);
         }
     }
 

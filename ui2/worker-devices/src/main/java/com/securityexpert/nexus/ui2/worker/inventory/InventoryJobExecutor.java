@@ -236,6 +236,12 @@ public final class InventoryJobExecutor {
                 LOG.log(System.Logger.Level.INFO, "[POLICY_INSTALL_READ] job {0}: source={1} name={2} time_text={3} time_parsed={4}",
                         jobId, read.policyInstall().sourceRead(), read.policyInstall().policyName().isPresent(),
                         read.policyInstall().installedAtText().isPresent(), read.policyInstall().installedAt().isPresent());
+                if (read.virtualSystemPolicies().isPresent()) {
+                    var virtualSystems = read.virtualSystemPolicies().get();
+                    policyInstallRepository.recordVirtualSystems(targetDeviceId, virtualSystems);
+                    LOG.log(System.Logger.Level.INFO, "[POLICY_INSTALL_VS_READ] job {0}: virtual_systems={1} unknown={2}", jobId,
+                            virtualSystems.size(), virtualSystems.stream().filter(v -> v.unknownReason().isPresent()).count());
+                }
             } catch (RuntimeException policyFailed) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(policyFailed);
                 LOG.log(System.Logger.Level.WARNING, "[POLICY_INSTALL_WRITE_FAILED] Inventory job {0}: {1}", jobId, policyFailed.getMessage());

@@ -3485,6 +3485,25 @@ gates:
     safe_telemetry_fields: []
     source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_11_19_CP_VS_CPSTAT_POLICY_GATE.md (RATIFIED)"
 
+  # PO 2026-12-30 "Evet, okunsun" (docs/design/PO_DECISION_RECORD_2026_12_30_CP_VIRTUAL_SYSTEM_POLICY_INSTALL_TIME.md,
+  # RATIFIED; seeded by V503): GI-1, the installed policy of each virtual system, in the inventory run.
+  - gate_id: cp_policy_install_cpstat_vsid_inventory
+    vendor: check_point
+    platform_role_scope: cp_gaia_gateway
+    shell_context: expert
+    transport_kind: SSH_EXEC
+    canonical_command_key: ". /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> >/dev/null && cpstat -f policy fw"
+    action_class: read
+    sign_off_state: SIGNED_OFF
+    timeout_s: 30
+    retry_rule: none
+    max_frequency: "once per virtual system per inventory run; no further virtual system of a device after 3 failed reads in a row"
+    session_reuse_rule: "the inventory SSH session; serial, one virtual system after the other"
+    unsupported_behavior_ref: "non-zero exit, timeout or missing line -> UNKNOWN with its reason for that virtual system; the inventory run continues"
+    secret_output_risk: "policy name and install time only; raw output parsed in memory and discarded"
+    safe_telemetry_fields: []
+    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_30_CP_VIRTUAL_SYSTEM_POLICY_INSTALL_TIME.md (RATIFIED)"
+
   - gate_id: "cp_policy_packages"
     vendor: "check_point"
     platform_role_scope: "cp_multi_domain_server"
