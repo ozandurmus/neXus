@@ -912,6 +912,11 @@ public final class PolicyInsights {
         counter.put("overlapDimensions", List.copyOf(rows));
     }
 
+    /** The insight id of one I5 pair. */
+    static String mergeId(Metadata meta, PolicyMerge.Pair pair) {
+        return PolicySnapshot.ref("insight", meta.id(), "I5", pair.surviving().id(), pair.merged().id());
+    }
+
     /**
      * I5: merge two adjacent enabled rules {@code (a, b)} of the same layer and section that match the same packets in
      * every dimension except one (design 4 row I5, 6.3), proven per pair by {@link PolicyMerge}. Rules: the surviving rule
@@ -922,7 +927,7 @@ public final class PolicyInsights {
     private static void merge(Metadata meta, PolicyMerge.Pair pair, List<Insight> out) {
         if (pair == null) return;
         Rule a = pair.surviving(), b = pair.merged();
-        String id = PolicySnapshot.ref("insight", meta.id(), "I5", a.id(), b.id());
+        String id = mergeId(meta, pair);
         var refs = List.of(new RuleRef(a.id(), a.number(), a.name(), "subject"), new RuleRef(b.id(), b.number(), b.name(), "merged"));
         if (pair.result().equals(PolicyMerge.NOT_PROVEN)) {
             out.add(new Insight(id, "I5", NOT_EVALUABLE, "package", refs, List.of(), PROVEN, NOT_RESOLVABLE_NEEDS, List.of(),

@@ -2333,6 +2333,12 @@ public final class PolicyQueryService {
         }
         return result;
     }
+    /** The pair behind one I5 insight of this snapshot, as the merge analysis found it; empty when it is no longer one. */
+    Optional<PolicyMerge.Pair> mergeFinding(PolicySnapshot snapshot, String insightId) {
+        return merge(snapshot).pairs().values().stream()
+            .filter(pair -> PolicyMerge.OFFERED.contains(pair.result()) || PolicyMerge.NOT_PROVEN.equals(pair.result()))
+            .filter(pair -> PolicyInsights.mergeId(snapshot.metadata(), pair).equals(insightId)).findFirst();
+    }
     private record CachedReorder(PolicySnapshot snapshot, PolicyReorder.Result result) {}
     private final Map<String, CachedReorder> reorderCache = new LinkedHashMap<>(8, 0.75f, true);
     /**

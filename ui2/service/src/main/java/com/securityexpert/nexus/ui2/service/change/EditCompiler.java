@@ -198,51 +198,69 @@ final class EditCompiler {
         if (!RuleComparison.digest(content).equals(digest)) {
             return refuseAnchor("ANCHOR_CHANGED", uid, "The rule changed since the order was made.");
         }
-        if (!Boolean.TRUE.equals(rule.enabled())) {
-            return refuseAnchor("ANCHOR_DISABLED", uid, "The rule is disabled.");
-        }
-        if (rule.extras().containsKey("inline-layer")) {
-            return refuseAnchor("ANCHOR_OPENS_INLINE_LAYER", uid, "The rule opens an inline layer.");
-        }
-        if (!"accept".equalsIgnoreCase(rule.action())) {
-            return refuseAnchor("ANCHOR_NOT_ACCEPT", uid, "The rule does not accept traffic.");
-        }
-        if (!ACCESS_LAYER.equals(section.source()) || section.parentRuleId() != null) {
-            return refuseAnchor("ANCHOR_NOT_IN_ACCESS_LAYER", uid,
-                    "The rule is not in an ordinary access layer (it is in an inline layer or another rulebase).");
-        }
-        if (rule.service().negated()) {
-            return refuseAnchor("ANCHOR_NEGATED", uid, "The rule has a negated service.");
-        }
-        if (conditional(rule, "content")) {
-            return refuseAnchor("ANCHOR_HAS_CONTENT", uid, "The rule has a content condition.");
-        }
-        if (conditional(rule, "vpn")) {
-            return refuseAnchor("ANCHOR_HAS_VPN", uid, "The rule has a VPN condition.");
-        }
-        if (conditional(rule, "time")) {
-            return refuseAnchor("ANCHOR_HAS_TIME", uid, "The rule has a time condition.");
-        }
-        String layer = layerKey(section);
-        List<PolicySnapshot.Rule> layerRules = new ArrayList<>();
-        for (PolicySnapshot.Section each : snapshot.sections()) {
-            if (ACCESS_LAYER.equals(each.source()) && each.parentRuleId() == null && layer.equals(layerKey(each))) {
-                layerRules.addAll(each.rules());
-            }
-        }
+        Unfit unfit = unfit(snapshot, section, rule);
+        if (unfit != null) return refuseAnchor(unfit.code(), uid, unfit.text());
+        List<PolicySnapshot.Rule> layerRules = layerRules(snapshot, section);
         int at = 0;
         while (layerRules.get(at) != rule) at++;
         return new Anchor(section, rule, content, PolicySnapshot.layerName(List.of(section)), layerRules, at);
     }
 
-    private String layerKey(PolicySnapshot.Section section) {
+    /** Why a rule cannot be written next to, as a code and a sentence. */
+    record Unfit(String code, String text) {
+    }
+
+    /** What keeps a stored rule from being the old rule of a new one, or null; a merge asks the same of its rules. */
+    static Unfit unfit(PolicySnapshot snapshot, PolicySnapshot.Section section, PolicySnapshot.Rule rule) {
+        if (!Boolean.TRUE.equals(rule.enabled())) {
+            return new Unfit("ANCHOR_DISABLED", "The rule is disabled.");
+        }
+        if (rule.extras().containsKey("inline-layer")) {
+            return new Unfit("ANCHOR_OPENS_INLINE_LAYER", "The rule opens an inline layer.");
+        }
+        if (!"accept".equalsIgnoreCase(rule.action())) {
+            return new Unfit("ANCHOR_NOT_ACCEPT", "The rule does not accept traffic.");
+        }
+        if (!ACCESS_LAYER.equals(section.source()) || section.parentRuleId() != null) {
+            return new Unfit("ANCHOR_NOT_IN_ACCESS_LAYER",
+                    "The rule is not in an ordinary access layer (it is in an inline layer or another rulebase).");
+        }
+        if (rule.service().negated()) {
+            return new Unfit("ANCHOR_NEGATED", "The rule has a negated service.");
+        }
+        if (conditional(snapshot, rule, "content")) {
+            return new Unfit("ANCHOR_HAS_CONTENT", "The rule has a content condition.");
+        }
+        if (conditional(snapshot, rule, "vpn")) {
+            return new Unfit("ANCHOR_HAS_VPN", "The rule has a VPN condition.");
+        }
+        if (conditional(snapshot, rule, "time")) {
+            return new Unfit("ANCHOR_HAS_TIME", "The rule has a time condition.");
+        }
+        return null;
+    }
+
+    /** The rules of the ordered layer this section belongs to, in their order. */
+    static List<PolicySnapshot.Rule> layerRules(PolicySnapshot snapshot, PolicySnapshot.Section section) {
+        String layer = layerKey(snapshot, section);
+        List<PolicySnapshot.Rule> rules = new ArrayList<>();
+        for (PolicySnapshot.Section each : snapshot.sections()) {
+            if (ACCESS_LAYER.equals(each.source()) && each.parentRuleId() == null
+                    && layer.equals(layerKey(snapshot, each))) {
+                rules.addAll(each.rules());
+            }
+        }
+        return rules;
+    }
+
+    static String layerKey(PolicySnapshot snapshot, PolicySnapshot.Section section) {
         return snapshot.metadata().layerEnds().stream().filter(end -> end.sectionIds().contains(section.id()))
                 .map(end -> "uid:" + end.layerUid()).findFirst()
                 .orElseGet(() -> "name:" + PolicySnapshot.layerName(List.of(section)));
     }
 
     /** A condition column that holds anything but the Any object; an object the policy does not name counts as one. */
-    private boolean conditional(PolicySnapshot.Rule rule, String column) {
+    private static boolean conditional(PolicySnapshot snapshot, PolicySnapshot.Rule rule, String column) {
         return rule.extras().getOrDefault(column, List.of()).stream().anyMatch(reference -> {
             var object = snapshot.objects().get(reference);
             return object == null || !"any".equals(object.type());
@@ -392,7 +410,8 @@ final class EditCompiler {
                     || !Objects.equals(rule.action(), anchor.rule().action())
                     || !StoredRuleContent.of(snapshot, rule).map(RuleComparison.Content::appliesTo)
                             .equals(java.util.Optional.of(anchor.content().appliesTo()))
-                    || conditional(rule, "content") || conditional(rule, "vpn") || conditional(rule, "time")
+                    || conditional(snapshot, rule, "content") || conditional(snapshot, rule, "vpn")
+                    || conditional(snapshot, rule, "time")
                     || !sameCell(rule.source(), cells.get(0), anchor.rule().source())
                     || !sameCell(rule.destination(), cells.get(1), anchor.rule().destination())
                     || !sameCell(rule.service(), cells.get(2), anchor.rule().service())) {
@@ -466,7 +485,7 @@ final class EditCompiler {
         return number;
     }
 
-    private static Integer number(PolicySnapshot.Rule rule) {
+    static Integer number(PolicySnapshot.Rule rule) {
         return rule.number() > 0 ? rule.number() : null;
     }
 
