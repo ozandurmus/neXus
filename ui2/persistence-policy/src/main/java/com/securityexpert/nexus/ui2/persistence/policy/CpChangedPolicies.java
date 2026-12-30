@@ -25,6 +25,11 @@ import java.util.function.Supplier;
  * <p>The answer is either a non-empty list of policy ids or one closed reason why it is not determined; it is never
  * "nothing to read". One undetermined change makes the whole answer undetermined. Uids are compared exactly as stored.
  *
+ * <p><b>Unlisted operation words</b> (only "Modify Rule" is measured; every other word is {@link Operation#OTHER}). A session
+ * with such a change is narrowed only when every change is an access rule, at least one uid is stored and all stored uids lie
+ * in one and the same policy; an access rule uid that no policy stores is then taken to be a new rule of that policy. The
+ * messages name no layer and no package, so this is an inference: a new rule of another policy is left to the scheduled read.
+ *
  * <p>Documents are asked for one at a time and walked token by token, one rule or object at a time; after a document only
  * the matched changed uids are kept, so the memory of a calculation is that of its largest single policy.
  */
@@ -49,7 +54,7 @@ public final class CpChangedPolicies {
         TOO_MANY,
         /** No change was seen for the session. */
         NO_CHANGES_SEEN,
-        /** A change with an operation or object type this calculation does not handle. */
+        /** A change with an object type this calculation does not handle, or an unlisted operation that cannot be narrowed. */
         OTHER_CHANGE,
         /** No policy of the domain is stored. */
         NO_STORED_POLICY,
@@ -91,9 +96,11 @@ public final class CpChangedPolicies {
         if (session.tooMany()) return not(Reason.TOO_MANY);
         if (session.changes().isEmpty()) return not(Reason.NO_CHANGES_SEEN);
         Set<String> ruleUids = new HashSet<>(), objectUids = new HashSet<>();
+        boolean rulesOnly = session.changes().stream().allMatch(c -> c.kind() == ObjectKind.RULE);
+        boolean unlisted = session.changes().stream().anyMatch(c -> c.operation() == null || c.operation() == Operation.OTHER);
+        if (unlisted && !rulesOnly) return not(Reason.OTHER_CHANGE);
         for (Change change : session.changes()) {
-            if (change.operation() == null || change.operation() == Operation.OTHER
-                    || change.kind() == null || change.kind() == ObjectKind.OTHER) return not(Reason.OTHER_CHANGE);
+            if (change.kind() == null || change.kind() == ObjectKind.OTHER) return not(Reason.OTHER_CHANGE);
             if (change.uid() == null || change.uid().isBlank()) return not(Reason.UID_NOT_STORED);
             (change.kind() == ObjectKind.RULE ? ruleUids : objectUids).add(change.uid());
         }
@@ -119,7 +126,7 @@ public final class CpChangedPolicies {
                 }
             }
             if (change.kind() == ObjectKind.RULE) {
-                if (touched.isEmpty()) return not(Reason.UID_NOT_STORED);
+                if (touched.isEmpty() && !unlisted) return not(Reason.UID_NOT_STORED);
             } else {
                 if (!stored) return not(Reason.UID_NOT_STORED);
                 if (touched.isEmpty()) return not(Reason.USED_BY_NO_RULE);
@@ -127,6 +134,8 @@ public final class CpChangedPolicies {
             }
             read.addAll(touched);
         }
+        // With an unlisted operation the stored uids must name exactly one policy; none or several leaves it open.
+        if (unlisted && read.size() != 1) return not(Reason.OTHER_CHANGE);
         return new Read(List.copyOf(read));
     }
 

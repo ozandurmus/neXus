@@ -1,6 +1,8 @@
 package com.securityexpert.nexus.ui2.integration.eventtrigger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -9,8 +11,10 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
@@ -28,19 +32,30 @@ import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventSto
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore.EventRecord;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventIntakeEventRepository;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventIntakeReceiverRepository;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventTriggerSettingsRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyEventTriggerRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository;
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerScopeStateMachine.KillSwitchState;
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerTiming;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.EventIntakeRetention;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerDecisionLog;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerSettingsService;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerSubmitDecisionService.WindowSettings;
+import com.securityexpert.nexus.ui2.service.eventtrigger.PolicyPublishReadStarter;
 import com.securityexpert.nexus.ui2.service.eventtrigger.PolicyPublishTrialRunner;
 
 /**
- * The silent publish trial on PostgreSQL: a quiet published session is judged once, the next completed read of the domain is
- * compared with the content stored before the publish, and no job and no trigger scope is ever written. Synthetic values only;
- * every instant is injected.
+ * The publish trial and the read at publish on PostgreSQL: a quiet published session is judged once; with every switch on it
+ * starts one read of the listed policy alone, with any switch off nothing; a completed read of that policy is compared by the
+ * rules' own last-modified times. Synthetic values only; every instant is injected.
  */
 class PolicyPublishTrialPostgresTest {
     private static final Instant T0 = Instant.parse("2026-12-28T07:30:00Z");
     private static final String ACTOR = "synthetic-actor";
+    private static final String REASON = "synthetic fixture reason";
+    /** A rule time long before every publish. */
+    private static final Instant OLD = T0.minusSeconds(864_000);
 
     private static Ui2PostgresFixture fixture;
     private static TransactionBoundary tx;
@@ -63,19 +78,35 @@ class PolicyPublishTrialPostgresTest {
     /** A manager with two policies of one domain, last read an hour before T0, and a source bound to that domain. */
     @BeforeEach
     void anEstateWithOneBoundSource() throws SQLException {
-        try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement()) {
-            st.execute("delete from policy_publish_trial");
-            st.execute("delete from policy_publish_session");
+        try (Connection db = fixture.migrateConnection()) {
+            db.setAutoCommit(false);
+            try (Statement st = db.createStatement()) {
+                st.execute("SET LOCAL app.actor_fingerprint = 'synthetic-actor'");
+                st.execute("SET LOCAL app.action_id = 'policy_publish_trial_fixture'");
+                st.execute("delete from policy_publish_trial");
+                st.execute("delete from policy_publish_session");
+                st.execute("delete from cp_policy_domain_run");
+                st.execute("delete from policy_collection_request");
+                st.execute("delete from jobs");
+                st.execute("update event_trigger_settings set enabled = false");
+                db.commit();
+            }
         }
         manager = "mds-" + (++counter);
+        String address = "198.51.100." + counter;
         write("insert into devices(device_id, vendor_hint, registration_source, is_test_target, enrollment_state, disabled, "
                 + "credential_reference_id, role, identity_mismatch_state, peer_follow_outcome) "
                 + "values ({0}, 'check_point', 'manual', true, 'ENROLLED', false, {1}, 'management_server', 'NONE', 'NONE')",
                 manager, credential);
+        write("insert into endpoints(endpoint_id, device_id, transport_kind, address_ref) values ({0}, {1}, 'ssh_exec', {2})",
+                "ep-" + manager, manager, address);
+        write("insert into discovery_run(run_id, vendor, management_address, credential_reference_id, requested_by_actor_fingerprint, "
+                + "state, started_at, finished_at) values ({0}, 'check_point', {1}, {2}, {3}, 'FINISHED', now(), now())",
+                "run-" + manager, address, credential, ACTOR);
         source = source(manager, "dom-1");
         read(T0.minusSeconds(3600), "COLLECTED", true);
-        store("a", "Accept", 1, T0.minusSeconds(3500));
-        store("b", "Accept", 1, T0.minusSeconds(3500));
+        store("a", T0.minusSeconds(3500), OLD);
+        store("b", T0.minusSeconds(3500), OLD);
     }
 
     private static void write(String sql, Object... bindings) {
@@ -95,14 +126,20 @@ class PolicyPublishTrialPostgresTest {
 
     private String policyId(String letter) { return manager + "-pol-" + letter; }
 
-    /** Stores (or replaces) one policy of the domain with one rule {@code uid-<letter>} and one hit count. */
-    private void store(String letter, String action, int hits, Instant collectedAt) {
+    /** Stores (or replaces) one policy of the domain with the one rule {@code uid-<letter>}, last modified at {@code modified}. */
+    private void store(String letter, Instant collectedAt, Instant modified) {
+        store(letter, collectedAt, Collections.singletonMap("uid-" + letter, modified));
+    }
+
+    /** The same with the given rules; a null time is a rule that carries none. */
+    private void store(String letter, Instant collectedAt, Map<String, Instant> modifiedByUid) {
         String id = policyId(letter);
+        String rules = modifiedByUid.entrySet().stream().map(rule -> "{\"id\":\"r\",\"uuid\":\"" + rule.getKey() + "\",\"extras\":{"
+                + (rule.getValue() == null ? "" : "\"last-modified\":[\"" + rule.getValue() + "\"]") + "}}")
+                .collect(Collectors.joining(","));
         String document = "{\"metadata\":{\"id\":\"" + id + "\",\"vendor\":\"CP\",\"collectedAt\":\"" + collectedAt + "\"},"
                 + "\"objects\":{},\"failures\":[],\"sections\":[{\"id\":\"s\",\"name\":\"Section\",\"source\":\"CP access layer\","
-                + "\"parentRuleId\":null,\"rules\":[{\"id\":\"r-" + letter + "\",\"uuid\":\"uid-" + letter + "\",\"number\":1,"
-                + "\"action\":\"" + action + "\",\"source\":{\"refs\":[],\"negated\":false},\"extras\":{},"
-                + "\"hitCounts\":{\"total\":" + hits + "}}]}]}";
+                + "\"parentRuleId\":null,\"rules\":[" + rules + "]}]}";
         write("insert into policy_snapshot(policy_id, collected_at, metadata, snapshot) values ({0}, {1}::timestamptz, "
                 + "jsonb_build_object('id', {0}::text, 'sourceId', {2}::text, 'containerId', 'dom-1', 'vendor', 'CP'), {3}::jsonb) "
                 + "on conflict (policy_id) do update set collected_at = excluded.collected_at, snapshot = excluded.snapshot",
@@ -129,6 +166,12 @@ class PolicyPublishTrialPostgresTest {
                 "ACCESS_CONTROL_RULE", null, null, at));
     }
 
+    /** A change whose operation word is not the measured one, on an access rule: for example a new rule. */
+    private static void unlisted(String sourceId, String session, String uid, Instant at) {
+        new JooqEventIntakeEventRepository(tx).recordChange(new ChangeRecord(sourceId, session, uid, "OTHER",
+                "ACCESS_CONTROL_RULE", null, null, at));
+    }
+
     private static void publish(String sourceId, String session, Instant at) {
         new JooqEventIntakeEventRepository(tx).record(
                 new EventRecord(sourceId, "CHECK_POINT", "POLICY_PUBLISHED", "UNKNOWN", null, at, session),
@@ -138,6 +181,30 @@ class PolicyPublishTrialPostgresTest {
     /** A new runner every time, as after a restart. */
     private static void run(Instant at) {
         new PolicyPublishTrialRunner(new PolicyPublishTrialRepository(tx)).runOnce(at);
+    }
+
+    private static EventTriggerSettingsService settings() {
+        return new EventTriggerSettingsService(new JooqEventTriggerSettingsRepository(tx), actor -> true);
+    }
+
+    private void allSwitchesOn() {
+        for (String[] key : new String[][] {{"GLOBAL", "GLOBAL"}, {"VENDOR", "CHECK_POINT"}, {"EVENT_SOURCE", source}}) {
+            assertTrue(settings().set(ACTOR, key[0], key[1], true, REASON).isChanged(), key[0]);
+        }
+    }
+
+    /** A new starter every time, as after a restart. */
+    private static void start(Instant at) {
+        new PolicyPublishReadStarter(new PolicyEventTriggerRepository(tx), () -> settings().load(),
+                () -> EventTriggerTiming.DEFAULTS, () -> WindowSettings.DEFAULTS, new EventTriggerDecisionLog(T0), () -> true)
+                .runOnce(at);
+    }
+
+    private static long eventJobs() { return count("select count(*) from jobs where trigger_window_exemption is not null"); }
+
+    private static void finishEventJobs(Instant at) {
+        write("update jobs set state = 'COMPLETED', finished_at = {0}::timestamptz where trigger_window_exemption is not null "
+                + "and state = 'REQUESTED'", at.toString());
     }
 
     private static PolicyPublishTrialRepository.Summary summary() {
@@ -155,44 +222,159 @@ class PolicyPublishTrialPostgresTest {
     }
 
     @Test
-    void aQuietPublishIsJudgedOnceAndNoJobOrScopeAppearsWithTheSwitchesOffOrOn() {
-        for (boolean on : new boolean[] {false, true}) {
-            write("update event_trigger_settings set enabled = {0}", on);
-            long jobs = count("select count(*) from jobs");
-            String session = "s-" + on;
-            Instant at = T0.plusSeconds(on ? 1000 : 0);
-            change(source, session, "uid-a", at);
-            publish(source, session, at);
-            run(at.plusSeconds(60));
-            assertEquals(on ? 1 : 0, count("select count(*) from policy_publish_trial"), "not before the quiet time");
-            run(at.plusSeconds(100));
-            run(at.plusSeconds(130));
-            assertEquals(on ? 2 : 1, count("select count(*) from policy_publish_trial"), "once, also after a restart");
-            assertEquals(jobs, count("select count(*) from jobs"), "no job");
-            assertEquals(0, count("select count(*) from event_trigger_scope"), "no scope");
-        }
-        write("update event_trigger_settings set enabled = false");
-        assertEquals(List.of("{" + policyId("a") + "}", "{" + policyId("a") + "}"), column("would_read"));
-        assertEquals(2, summary().wouldRead());
-        // The second publish followed the first with no read in between, so its stored copy proves nothing.
+    void aQuietPublishIsJudgedOnceAndTheJudgementItselfStartsNothing() {
+        allSwitchesOn();
+        long jobs = count("select count(*) from jobs");
+        publishOfA();
+        assertEquals("JUDGING", summary().lastPublish().state());
+        run(T0.plusSeconds(60));
+        assertEquals(0, count("select count(*) from policy_publish_trial"), "not before the quiet time");
+        run(T0.plusSeconds(100));
+        run(T0.plusSeconds(130));
+        assertEquals(1, count("select count(*) from policy_publish_trial"), "once, also after a restart");
+        assertEquals(jobs, count("select count(*) from jobs"), "no job");
+        assertEquals(0, count("select count(*) from event_trigger_scope"), "no scope");
+        assertEquals(List.of("{" + policyId("a") + "}"), column("would_read"));
+        assertEquals(List.of("PENDING"), column("read_state"));
         assertEquals(1, summary().waitingForRead());
-        assertEquals(Map.of("ANOTHER_PUBLISH", 1L), summary().notEvaluable());
-        assertEquals(2, summary().uidFound());
+        assertEquals(1, summary().uidFound());
     }
 
     @Test
-    void theNextCompletedReadGivesMatchWhenOnlyTheListedPolicyChanged() {
+    void withASwitchOffNothingStartsAndNothingIsHeldForLater() {
+        publishOfA();
+        run(T0.plusSeconds(100));
+        start(T0.plusSeconds(100));
+        assertEquals(0, eventJobs());
+        assertEquals(List.of("NOT_STARTED/KILL_SWITCH_GLOBAL_OFF"), column("read_state || '/' || read_reason"));
+        var last = summary().lastPublish();
+        assertEquals("NOT_STARTED", last.state());
+        assertEquals("KILL_SWITCH_GLOBAL_OFF", last.reason());
+        allSwitchesOn();
+        start(T0.plusSeconds(200));
+        assertEquals(0, eventJobs(), "an old publish is not read when the switch is turned on");
+    }
+
+    @Test
+    void withEverySwitchOnAPublishStartsOneReadOfTheListedPolicyAlone() {
+        allSwitchesOn();
+        publishOfA();
+        run(T0.plusSeconds(100));
+        start(T0.plusSeconds(100));
+        start(T0.plusSeconds(130));
+
+        assertEquals(1, eventJobs());
+        assertEquals(1, count("select count(*) from jobs where trigger_window_exemption = 'EVENT_TRIGGERED_POLICY' "
+                + "and trigger_event_source_id = {0} and capability_id = 'cp_policy_collect' and window_bypass_role is null "
+                + "and target_ref = {1}", source, "run-" + manager));
+        String jobId = tx.inTransaction(db -> db.fetchOne("select job_id from jobs where trigger_window_exemption is not null")
+                .get(0, String.class));
+        var request = new PolicyCollectionRepository(tx).request(jobId).orElseThrow();
+        assertEquals(manager, request.sourceId());
+        assertEquals("dom-1", request.domainRef());
+        assertEquals(policyId("a"), request.policyId());
+        assertEquals(PolicyCollectionRepository.Mode.CHANGED_ONLY, request.mode(), "no hit counts");
+        assertTrue(request.eventTriggered());
+        assertFalse(request.scheduled());
+        assertEquals(List.of("STARTED"), column("read_state"));
+        var last = summary().lastPublish();
+        assertEquals("STARTED", last.state());
+        assertEquals(1, last.policies());
+        assertEquals(1, last.started());
+    }
+
+    @Test
+    void publishesDuringARunningReadLeadToOneMoreReadAfterIt() {
+        allSwitchesOn();
+        publishOfA();
+        run(T0.plusSeconds(100));
+        start(T0.plusSeconds(100));
+        for (int at : new int[] {200, 400}) {
+            change(source, "s-" + at, "uid-a", T0.plusSeconds(at));
+            publish(source, "s-" + at, T0.plusSeconds(at));
+            run(T0.plusSeconds(at + 100));
+            start(T0.plusSeconds(at + 100));
+        }
+        assertEquals(1, eventJobs(), "the read is running: no queue");
+        assertEquals("DEFERRED_SOURCE_BUSY", summary().lastPublish().reason());
+
+        finishEventJobs(T0.plusSeconds(550));
+        start(T0.plusSeconds(600));
+        assertEquals(1, eventJobs(), "the unit cooldown still holds");
+        assertEquals("UNIT_COOLDOWN", summary().lastPublish().reason());
+        start(T0.plusSeconds(800));
+        start(T0.plusSeconds(830));
+        assertEquals(2, eventJobs(), "one more read for both publishes");
+        assertEquals(List.of("STARTED", "STARTED", "STARTED"), column("read_state"));
+    }
+
+    @Test
+    void aReadCompletedAfterThePublishAnswersIt() {
+        allSwitchesOn();
+        publishOfA();
+        run(T0.plusSeconds(100));
+        read(T0.plusSeconds(120), "COLLECTED", true);
+        store("a", T0.plusSeconds(300), T0);
+        start(T0.plusSeconds(400));
+        assertEquals(0, eventJobs());
+        assertEquals(List.of("NOT_STARTED/ALREADY_READ"), column("read_state || '/' || read_reason"));
+    }
+
+    @Test
+    void aReadOfTheListedPolicyAloneIsEnoughToCompare() {
+        allSwitchesOn();
+        // A new rule beside a changed one: both stored uids name policy a.
+        unlisted(source, "s-1", "uid-new", T0);
+        change(source, "s-1", "uid-a", T0);
+        publish(source, "s-1", T0.plusSeconds(2));
+        run(T0.plusSeconds(100));
+        assertEquals(List.of("{" + policyId("a") + "}"), column("would_read"));
+        start(T0.plusSeconds(100));
+        assertEquals(1, eventJobs());
+        run(T0.plusSeconds(150));
+        assertEquals(1, summary().waitingForRead(), "the read is not completed");
+        store("a", T0.plusSeconds(200), Map.of("uid-a", T0, "uid-new", T0));
+        finishEventJobs(T0.plusSeconds(210));
+        run(T0.plusSeconds(300));
+        assertEquals(1, summary().match());
+    }
+
+    @Test
+    void aNewRuleThatIsNotInTheListedPolicyIsMissedAndAnUnchangedPolicyIsExtra() {
+        allSwitchesOn();
+        unlisted(source, "s-1", "uid-new", T0);
+        change(source, "s-1", "uid-a", T0);
+        publish(source, "s-1", T0.plusSeconds(2));
+        run(T0.plusSeconds(100));
+        start(T0.plusSeconds(100));
+        store("a", T0.plusSeconds(200), T0);
+        finishEventJobs(T0.plusSeconds(210));
+        run(T0.plusSeconds(300));
+        assertEquals(List.of("MISSED"), column("check_outcome"));
+
+        publish(source, "s-2", T0.plusSeconds(2000));
+        change(source, "s-2", "uid-a", T0.plusSeconds(2000));
+        run(T0.plusSeconds(2100));
+        start(T0.plusSeconds(2100));
+        store("a", T0.plusSeconds(2200), OLD);
+        finishEventJobs(T0.plusSeconds(2210));
+        run(T0.plusSeconds(2300));
+        assertEquals(List.of("MISSED", "EXTRA"), column("check_outcome"));
+    }
+
+    @Test
+    void theNextCompletedDomainReadGivesMatchWhenOnlyTheListedPolicyChanged() {
         publishOfA();
         run(T0.plusSeconds(100));
         run(T0.plusSeconds(150));
         assertEquals(1, summary().waitingForRead(), "the read before the publish is not the next one");
         read(T0.plusSeconds(200), "COLLECTED", true);
-        store("a", "Drop", 1, T0.plusSeconds(300));
-        store("b", "Accept", 999, T0.plusSeconds(300)); // hit counts and times only
+        store("a", T0.plusSeconds(300), T0);
+        store("b", T0.plusSeconds(300), OLD);
         run(T0.plusSeconds(900));
         assertEquals(1, summary().match());
         assertEquals(0, summary().waitingForRead());
-        assertEquals(1, count("select count(*) from policy_publish_trial where earlier_digests is null and missed_count = 0"));
+        assertEquals(1, count("select count(*) from policy_publish_trial where missed_count = 0 and extra_count = 0"));
     }
 
     @Test
@@ -200,18 +382,19 @@ class PolicyPublishTrialPostgresTest {
         publishOfA();
         run(T0.plusSeconds(100));
         read(T0.plusSeconds(200), "COLLECTED", true);
-        store("a", "Accept", 2, T0.plusSeconds(300));
-        store("b", "Drop", 1, T0.plusSeconds(300));
+        store("a", T0.plusSeconds(300), OLD);
+        store("b", T0.plusSeconds(300), T0.minusSeconds(60));
         run(T0.plusSeconds(900));
         assertEquals(List.of("MISSED"), column("check_outcome"));
         assertEquals(List.of("1/1"), column("missed_count || '/' || extra_count"));
 
+        // The rule of b was changed before the publish before this one, so it is not counted again.
         change(source, "s-2", "uid-a", T0.plusSeconds(2000));
         publish(source, "s-2", T0.plusSeconds(2000));
         run(T0.plusSeconds(2100));
         read(T0.plusSeconds(2200), "COLLECTED", true);
-        store("a", "Accept", 3, T0.plusSeconds(2300));
-        store("b", "Drop", 4, T0.plusSeconds(2300));
+        store("a", T0.plusSeconds(2300), OLD);
+        store("b", T0.plusSeconds(2300), T0.minusSeconds(60));
         run(T0.plusSeconds(2900));
         assertEquals(List.of("MISSED", "EXTRA"), column("check_outcome"));
         assertEquals(1, summary().extra());
@@ -220,37 +403,28 @@ class PolicyPublishTrialPostgresTest {
 
     @Test
     void aCheckThatCannotBeMadeSaysWhy() {
-        // The stored copy already holds the publish: a read of the domain ran between it and the judgement.
+        // The next read of the domain is incomplete and renews nothing.
         publishOfA();
-        read(T0.plusSeconds(10), "COLLECTED", true);
-        store("a", "Drop", 1, T0.plusSeconds(20));
-        store("b", "Accept", 1, T0.plusSeconds(20));
-        run(T0.plusSeconds(700));
-        assertEquals(Map.of("NO_EARLIER_COPY", 1L), summary().notEvaluable());
+        run(T0.plusSeconds(100));
+        read(T0.plusSeconds(200), "COLLECTED", false);
+        run(T0.plusSeconds(900));
+        assertEquals(1L, summary().notEvaluable().get("READ_INCOMPLETE"));
 
-        // The next read is incomplete.
         change(source, "s-2", "uid-a", T0.plusSeconds(2000));
         publish(source, "s-2", T0.plusSeconds(2000));
         run(T0.plusSeconds(2100));
-        read(T0.plusSeconds(2200), "COLLECTED", false);
+        read(T0.plusSeconds(2200), "REUSED", true);
         run(T0.plusSeconds(2900));
-        assertEquals(1L, summary().notEvaluable().get("READ_INCOMPLETE"));
+        assertEquals(1L, summary().notEvaluable().get("NOT_READ_AGAIN"));
 
-        // A second publish arrives before the domain is read again.
-        read(T0.plusSeconds(3000), "COLLECTED", true);
-        store("a", "Drop", 2, T0.plusSeconds(3100));
-        store("b", "Accept", 2, T0.plusSeconds(3100));
+        // The changed rule carries no time.
         change(source, "s-3", "uid-a", T0.plusSeconds(4000));
         publish(source, "s-3", T0.plusSeconds(4000));
         run(T0.plusSeconds(4100));
-        change(source, "s-4", "uid-a", T0.plusSeconds(4500));
-        publish(source, "s-4", T0.plusSeconds(4500));
-        run(T0.plusSeconds(4600));
-        read(T0.plusSeconds(5000), "COLLECTED", true);
-        store("a", "Accept", 2, T0.plusSeconds(5100));
-        store("b", "Accept", 2, T0.plusSeconds(5100));
-        run(T0.plusSeconds(5700));
-        assertEquals(2L, summary().notEvaluable().get("ANOTHER_PUBLISH"), "the first of the two and the one that missed it");
+        read(T0.plusSeconds(4200), "COLLECTED", true);
+        store("a", T0.plusSeconds(4300), Collections.singletonMap("uid-a", null));
+        run(T0.plusSeconds(4900));
+        assertEquals(1L, summary().notEvaluable().get("NO_RULE_TIMES"));
         assertEquals(0, summary().waitingForRead());
     }
 

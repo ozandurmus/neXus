@@ -1703,6 +1703,20 @@ export interface EventTriggerSilentTrial {
   readonly notEvaluable: Readonly<Record<string, number>>;
   readonly uidFound: number;
   readonly uidNotFound: number;
+  /** What the newest publish did; null: none received. Absent: not reported. */
+  readonly lastPublish?: EventTriggerLastPublish | null;
+}
+
+export interface EventTriggerLastPublish {
+  readonly publishedAt: string;
+  /** JUDGING, PENDING, STARTED, NOT_STARTED or NOT_RECORDED. */
+  readonly state: string;
+  /** Closed word why a read waits or was not started. */
+  readonly reason: string | null;
+  /** Policies listed for a read. */
+  readonly policies: number;
+  /** Reads started. */
+  readonly started: number;
 }
 
 export interface EventTriggerStatus {

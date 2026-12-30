@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
@@ -36,6 +36,29 @@ describe("Silent trial card", () => {
     expect(line("not-evaluable")).toHaveTextContent(/^1/);
     expect(line("unevaluated-ANOTHER_PUBLISH")).toHaveTextContent("another publish in between");
     expect(line("uid-not-found")).toHaveTextContent(/^3changed uids not found/);
+  });
+
+  const published = { publishedAt: "2026-12-30T07:30:00Z", reason: null, policies: 1, started: 0 };
+
+  it.each([
+    [{ ...published, state: "STARTED", started: 1 }, "started the read of 1 policy."],
+    [{ ...published, state: "NOT_STARTED", reason: "KILL_SWITCH_GLOBAL_OFF", policies: 0 },
+      "no read started: the global switch is off (KILL_SWITCH_GLOBAL_OFF)."],
+    [{ ...published, state: "PENDING", reason: "DEFERRED_SOURCE_BUSY", policies: 2 },
+      "the read of 2 policies is waiting: the management server is busy (DEFERRED_SOURCE_BUSY)."],
+    [{ ...published, state: "JUDGING", policies: 0 }, "not judged yet; no read started so far."],
+    [{ ...published, state: "SYNTHETIC_STATE" }, "UNKNOWN (SYNTHETIC_STATE)."],
+  ])("says what the last publish did: %o", (lastPublish, text) => {
+    show({ ...EMPTY, lastPublish });
+    expect(line("last-publish")).toHaveTextContent(text);
+  });
+
+  it("says when no publish was received, and UNKNOWN when it is not reported", () => {
+    show({ ...EMPTY, lastPublish: null });
+    expect(line("last-publish")).toHaveTextContent("Last publish: none received.");
+    cleanup();
+    show(EMPTY);
+    expect(line("last-publish")).toHaveTextContent("Last publish: UNKNOWN.");
   });
 
   it("is unknown, never zero, when the server reports no block", () => {
