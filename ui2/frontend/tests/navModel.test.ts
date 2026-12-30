@@ -26,8 +26,8 @@ import { SCREEN_IDS, isScreenId, type ScreenId } from "../src/contracts/screens"
 const leafIds = NAV_LEAVES.map((l) => l.id);
 
 describe("the modular navigation model (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md ยงยง1-3 & UI_DESIGN_LANGUAGE_V2.md ยง3)", () => {
-  it("keeps all 33 unique leaf destinations, flat 3-6 item module rails, Home, Reports, and two-section Administration", () => {
-    expect(NAV_LEAVES).toHaveLength(33);
+  it("keeps all 34 unique leaf destinations, flat 3-6 item module rails, Home, Reports, and two-section Administration", () => {
+    expect(NAV_LEAVES).toHaveLength(34);
     expect(new Set(leafIds).size).toBe(leafIds.length);
     expect(new Set(NAV_LEAVES.map((l) => l.href)).size).toBe(NAV_LEAVES.length);
     expect([...new Set(NAV_LEAVES.map((l) => l.screen))].sort()).toEqual(
@@ -54,6 +54,7 @@ describe("the modular navigation model (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md ย
       "Trace",
       "Changes and install",
       "Rule object usage",
+      "Rule activity",
       "Zone matrix",
       "Cutover impact",
     ]);
@@ -75,8 +76,8 @@ describe("the modular navigation model (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md ย
 
     for (const mod of ACTIVE_BUSINESS_MODULE_IDS) {
       expect(MODULE_RAILS[mod].length).toBeGreaterThanOrEqual(3);
-      // Operations holds a seventh entry, Rule changes (the Product Owner's request of 2026-12-26).
-      expect(MODULE_RAILS[mod].length).toBeLessThanOrEqual(mod === "operations" ? 7 : 6);
+      // Operations holds a seventh entry, Rule changes (the Product Owner's request of 2026-12-26); Policy a seventh, Rule activity (2026-12-30).
+      expect(MODULE_RAILS[mod].length).toBeLessThanOrEqual(mod === "operations" || mod === "policy" ? 7 : 6);
     }
 
     expect(ADMIN_SECTIONS.map((s) => [s.label, s.items.map((i) => i.label)])).toEqual([

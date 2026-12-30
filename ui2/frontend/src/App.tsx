@@ -46,6 +46,7 @@ const TraceScreen = lazyNamed(() => import("./product-modules/policy/manifest"),
 const ChangesScreen = lazyNamed(() => import("./product-modules/policy/manifest"), "ChangesScreen");
 const DiagnosticsScreen = lazyNamed(() => import("./product-modules/operations/manifest"), "DiagnosticsScreen");
 const RuleUsageScreen = lazyNamed(() => import("./product-modules/policy/manifest"), "RuleUsageScreen");
+const RuleActivityScreen = lazyNamed(() => import("./product-modules/policy/manifest"), "RuleActivityScreen");
 const ZoneMatrixScreen = lazyNamed(() => import("./product-modules/policy/manifest"), "ZoneMatrixScreen");
 const CutoverScreen = lazyNamed(() => import("./product-modules/policy/manifest"), "CutoverScreen");
 const ConfigurationScreen = lazyNamed(() => import("./product-modules/inventory/manifest"), "ConfigurationScreen");
@@ -112,6 +113,7 @@ const PRODUCT_SCREENS: Record<ScreenId, ComponentType> = {
   administration: AdministrationScreen,
   diagnostics: DiagnosticsScreen,
   rule_usage: RuleUsageScreen,
+  rule_activity: RuleActivityScreen,
   zone_matrix: ZoneMatrixScreen,
   cutover: CutoverScreen,
   packet_analysis: PacketAnalysisScreen,
@@ -134,6 +136,7 @@ const PREVIEW_SCREENS: Record<ScreenId, ComponentType> = {
   administration: AdministrationPreview,
   diagnostics: OperationsPreview,
   rule_usage: PolicyPreview,
+  rule_activity: PolicyPreview,
   zone_matrix: PolicyPreview,
   cutover: PolicyPreview,
   packet_analysis: PacketAnalysisPreview,

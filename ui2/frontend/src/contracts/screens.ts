@@ -13,6 +13,7 @@ export type ScreenId =
   | "administration"
   | "diagnostics"
   | "rule_usage"
+  | "rule_activity"
   | "zone_matrix"
   | "cutover"
   | "packet_analysis"
@@ -34,6 +35,7 @@ export const SCREEN_IDS: readonly ScreenId[] = [
   "administration",
   "diagnostics",
   "rule_usage",
+  "rule_activity",
   "zone_matrix",
   "cutover",
   "packet_analysis",

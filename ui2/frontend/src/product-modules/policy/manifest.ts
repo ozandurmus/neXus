@@ -4,13 +4,14 @@ export { PolicyScreen, PolicyPreview } from "./PolicyScreen";
 export { TraceScreen } from "./TraceScreen";
 export { ChangesScreen } from "./ChangesScreen";
 export { RuleUsageScreen } from "./RuleUsageScreen";
+export { RuleActivityScreen } from "./RuleActivityScreen";
 export { ZoneMatrixScreen } from "./zonematrix/ZoneMatrixScreen";
 export { CutoverScreen } from "./CutoverScreen";
 
 export const POLICY_MANIFEST: ModuleManifest = {
   id: "policy",
   displayName: "Overwatch Policy Manager",
-  screens: ["policy", "trace", "changes", "rule_usage", "zone_matrix", "cutover"],
+  screens: ["policy", "trace", "changes", "rule_usage", "rule_activity", "zone_matrix", "cutover"],
   codeModules: ["policy"],
   railEntries: [
     {
@@ -40,6 +41,13 @@ export const POLICY_MANIFEST: ModuleManifest = {
       canonicalPath: "/m/policy/rule-usage",
       legacyHref: "?screen=rule_usage",
       screen: "rule_usage",
+    },
+    {
+      id: "rule-activity",
+      label: "Rule activity",
+      canonicalPath: "/m/policy/rule-activity",
+      legacyHref: "?screen=rule_activity",
+      screen: "rule_activity",
     },
     {
       id: "zone-matrix",

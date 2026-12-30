@@ -78,6 +78,7 @@ const SCREEN_PARAM_OWNER: Readonly<Record<string, ProductModuleId>> = {
   path_analysis: "policy",
   changes: "policy",
   rule_usage: "policy",
+  rule_activity: "policy",
   offline_analysis: "policy",
   zone_matrix: "policy",
   cutover: "policy",
