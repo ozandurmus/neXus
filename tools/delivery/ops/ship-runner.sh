@@ -197,6 +197,14 @@ finish_batch() {
   # 2026-12-02): "DEPLOY batch/<id>: <n>/<all> <targets> | <why>", counted by daily-metrics.py whether or not it shipped.
   dl=$(grep -E '^DEPLOY_TARGETS [0-9]+/[0-9]+ ' "$L/ship-$ID.log" 2>/dev/null | tail -1 | cut -c16-260)
   [ -n "$dl" ] && log "DEPLOY batch/$ID: $dl"
+  # The deploy's hold for a running rule change job (G3062): counts and seconds only.
+  while IFS= read -r i; do
+    case "$i" in
+      "ALERT rule-change: "*) log "ALERT rule-change batch/$ID: ${i#ALERT rule-change: }";;
+      "WAIT rule-change: "*) log "WAIT rule-change batch/$ID: ${i#WAIT rule-change: }";;
+      "Module waiting for rule change: "*) log "WAIT rule-change batch/$ID: ${i#Module waiting for rule change: }";;
+    esac
+  done < <(grep -E '^(Module waiting for rule change|WAIT rule-change|ALERT rule-change): ' "$L/ship-$ID.log" 2>/dev/null)
   if grep -q '^SHIPPED' "$OUT"; then
     infra=0; log "SHIPPED batch/$ID: ${names[*]}"
     for i in "${!ok[@]}"; do stamp_entry "${ok[$i]}" live_at; mv "${ok[$i]}" "$SQ/done/"; ok[$i]="$SQ/done/$(basename "${ok[$i]}")"; rm_lane_wt "${names[$i]}"; done

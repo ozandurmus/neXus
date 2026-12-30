@@ -67,6 +67,13 @@ YIELDABLE_JOB_TYPES = {
                "fmg_discovery_enumerate", "bcmc_discovery_enumerate"),
 }
 YIELD_WAIT_LIMIT_S = 900
+# A rollout that includes `change` first waits for rule change jobs that are in a run (G3062): RUNNING, or waiting for a
+# person INSIDE the run (RuleChangeTransitions.WAITING_FOR_VALIDATION_ANSWER, the only such wait; a test compares). Every
+# other WAITING_FOR_PERSON has no run alive. Counts only: no job, device or account leaves the database.
+RULE_JOB_IN_RUN_SQL = ("select count(*) from rule_change_job where state='RUNNING' or "
+                       "(state='WAITING_FOR_PERSON' and state_reason='WAITING_FOR_VALIDATION_ANSWER')")
+RULE_JOB_WAIT_LIMIT_S = 45 * 60
+RULE_JOB_POLL_S = 30
 _print_lock = threading.Lock()
 
 
@@ -118,6 +125,38 @@ def query(sql):
 
 def literal(value):
     return "'" + value.replace("'", "''") + "'"
+
+
+def rule_jobs_in_run():
+    """How many rule change jobs are in a run, or None when the answer is unreadable."""
+    try:
+        value = query(RULE_JOB_IN_RUN_SQL)
+    except Blocked:
+        return None
+    return int(value) if value.isdigit() else None
+
+
+def wait_for_rule_jobs(sleep=time.sleep, clock=time.monotonic):
+    """Hold the rollout while a rule change job is in a run, at most RULE_JOB_WAIT_LIMIT_S; never refuses the release.
+
+    The first line starts with "Module waiting" so hosta_deploy.sh does not count the wait against its time limit; it
+    forwards the "rule change" lines to the ship log at the end. The `change` drain barrier still follows."""
+    started = clock()
+    count = rule_jobs_in_run()
+    if count:
+        print("Module waiting for rule change: %d job(s) in a run; rollout held, at most %d min"
+              % (count, RULE_JOB_WAIT_LIMIT_S // 60), flush=True)
+    while count:
+        if clock() - started >= RULE_JOB_WAIT_LIMIT_S:
+            print("ALERT rule-change: %d job(s) still in a run after %d min; rollout goes on"
+                  % (count, RULE_JOB_WAIT_LIMIT_S // 60), flush=True)
+            return
+        sleep(RULE_JOB_POLL_S)
+        count = rule_jobs_in_run()
+        if count == 0:
+            print("WAIT rule-change: ended after %d s; rollout goes on" % round(clock() - started), flush=True)
+    if count is None:
+        print("ALERT rule-change: job state unreadable; rollout goes on without waiting", flush=True)
 
 
 def audit(snapshot):
@@ -1358,6 +1397,9 @@ def main():
         if not targets:
             print("Nothing to roll out: every selected target is still on the general fallback.", flush=True)
             return
+        # Before anything is applied or drained. A rollback is the recovery path and is not held here.
+        if "change" in targets and not args.rollback:
+            wait_for_rule_jobs()
         if "policy" in targets or "backup" in targets:
             prepare_policy_public_trust()
         if args.database_policy and not args.rollback:

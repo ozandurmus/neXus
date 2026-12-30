@@ -599,6 +599,10 @@ def _deploy(skip_security: str | None = None, targets: tuple[str, ...] | None = 
     for line in log.read_text(errors="replace").splitlines():
         if re.fullmatch(r"TIMING [a-z_0-9]+ [0-9]+", line):
             print(line, flush=True)
+    # The hold for a running rule change job (G3062); hosta_deploy.sh may have echoed a line more than once.
+    for line in dict.fromkeys(log.read_text(errors="replace").splitlines()):
+        if line.startswith(("Module waiting for rule change", "WAIT rule-change", "ALERT rule-change")):
+            print(line, flush=True)
     from tools.security.security_host import safe_summary
     security_passed = False
     snapshot_ids = set()
