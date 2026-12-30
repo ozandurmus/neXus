@@ -27,6 +27,8 @@
 # the rotating refill and the P1 planner stop while the ship queue holds more than N items (wip_limit). N is the setting
 # wip_limit when set, else ship-queue/WIP_LIMIT (written once a day by daily-metrics.py --write-wip-limit from the stage
 # timestamps: measured ship capacity x wip_capacity_hours, never below wip_floor), else wip_floor (default 3).
+# Stopped lanes (METHOD section 2: saved and continued, never restarted from zero): a lane that is put back into the queue keeps
+# its own commits and uncommitted changes (one WIP commit) on lane/kept-<name>-<k> and starts again from it (keep_lane_work).
 # The file only defines functions when sourced (tests); it runs the loop when executed.
 . "$(dirname "${BASH_SOURCE[0]}")/ops_lib.sh"
 Q=$OPS_STATE/lane-queue; L=$OPS_STATE/logs; SQ=$OPS_STATE/ship-queue; REPO=$OPS_REPO
@@ -64,8 +66,8 @@ usage_limit_line() {
     | grep -vE '^[[:space:]]*(RESOURCE_EXHAUSTED|AGY_ERROR|error:)' | awk 'length($0) <= 300' | tail -1
 }
 # usage_reset_epoch <line>: the epoch of the reset the line names ("|<epoch>", "resets 3am (Zone/City)", "resets at 3:30pm",
-# "resets Dec 4, 9am"); a line without a readable reset time gives now + NEXUS_USAGE_LIMIT_PAUSE_S (default 3600), so the
-# runner looks again within the hour. NEXUS_NOW_EPOCH pins "now" (tests).
+# "resets Dec 4, 9am", "resets Jan 1, 2027 at 7pm"); a line without a readable reset time gives now +
+# NEXUS_USAGE_LIMIT_PAUSE_S (default 3600), so the runner looks again within the hour. NEXUS_NOW_EPOCH pins "now" (tests).
 usage_reset_epoch() {
   python3 - "$1" "${NEXUS_NOW_EPOCH:-}" "${NEXUS_USAGE_LIMIT_PAUSE_S:-3600}" <<'PY' 2>/dev/null || echo $(( $(date +%s) + ${NEXUS_USAGE_LIMIT_PAUSE_S:-3600} ))
 import datetime as dt, re, sys, time
@@ -77,11 +79,11 @@ m = re.search(r"\|(\d{10})\b", line)
 if m:
     out(int(m.group(1)))
 months = "jan feb mar apr may jun jul aug sep oct nov dec".split()
-m = re.search(r"resets?\s+(?:at\s+)?(?:(" + "|".join(months) + r")[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?"
+m = re.search(r"resets?\s+(?:at\s+)?(?:(" + "|".join(months) + r")[a-z]*\.?\s+(\d{1,2}),?\s+(?:(\d{4}),?\s+)?(?:at\s+)?)?"
               r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([A-Za-z_]+(?:/[A-Za-z_+-]+)*)\))?", line, re.I)
-if not m or (m.group(5) is None and m.group(4) is None):
+if not m or (m.group(6) is None and m.group(5) is None):
     out(0)
-mon, day, hour, minute, ampm, zone = m.groups()
+mon, day, year, hour, minute, ampm, zone = m.groups()
 hour, minute = int(hour), int(minute or 0)
 if ampm:
     hour = hour % 12 + (12 if ampm.lower() == "pm" else 0)
@@ -95,7 +97,9 @@ if zone:
 base = dt.datetime.fromtimestamp(now, tz) if tz else dt.datetime.fromtimestamp(now).astimezone()
 if mon:
     when = base.replace(month=months.index(mon[:3].lower()) + 1, day=int(day), hour=hour, minute=minute, second=0, microsecond=0)
-    if when.timestamp() < now - 86400:
+    if year:
+        when = when.replace(year=int(year))
+    elif when.timestamp() < now - 86400:
         when = when.replace(year=when.year + 1)
 else:
     when = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
@@ -148,25 +152,120 @@ lane_outcome() {
   echo FAILED
 }
 
+# Never part of a WIP commit, also where a .gitignore does not name them: secrets files, .nexus/, build output.
+WIP_NEVER_RE='(^|/)(\.nexus|node_modules|build|dist|\.gradle|__pycache__)/|(^|/)(\.env(\..*)?|credentials\..*|secrets\..*|known_hosts(\..*)?|id_rsa.*|id_ed25519.*)$|\.(key|pem|p12|pfx|jks)$'
+# wip_commit <worktree> <message>: commit what is uncommitted as one commit, without the files above and without what
+# .gitignore names (.env.example and known_hosts.example stay in). Sets WIP_SAVED=1 when a commit was made; 1 = not saved.
+wip_commit() {
+  local wt=$1 msg=$2 dirty f
+  WIP_SAVED=0
+  dirty=$(git -C "$wt" status --porcelain 2>>"$L/lane-runner.err") || return 1
+  [ -n "$dirty" ] || return 0
+  git -C "$wt" add -A 2>>"$L/lane-runner.err" || return 1
+  while IFS= read -r -d '' f; do
+    case "$f" in *.example) continue;; esac
+    printf '%s\n' "$f" | grep -qE "$WIP_NEVER_RE" || continue
+    git -C "$wt" reset -q -- ":(literal)$f" 2>>"$L/lane-runner.err" || return 1
+  done < <(git -C "$wt" diff --cached --name-only --no-renames --diff-filter=A -z)
+  git -C "$wt" diff --cached --quiet && ! git -C "$wt" rev-parse -q --verify MERGE_HEAD >/dev/null && return 0
+  git -C "$wt" commit -q --no-verify -m "$msg" 2>>"$L/lane-runner.err" || return 1
+  WIP_SAVED=1
+}
+
+# wt_on_lane <worktree> <lane-branch> <base>: 0 when the worktree is on the lane branch, or is off it with a clean tree and no
+# commit of its own. Anything else would be lost with the worktree: 1, KEEP_WHY says why.
+wt_on_lane() {
+  local wt=$1 br=$2 base=$3 head dirty
+  head=$(git -C "$wt" rev-parse -q --verify HEAD 2>>"$L/lane-runner.err") || { KEEP_WHY="cannot read $wt"; return 1; }
+  [ "$(git -C "$wt" symbolic-ref -q HEAD)" = "refs/heads/$br" ] && return 0
+  git -C "$wt" merge-base --is-ancestor "$head" "$br" 2>/dev/null || git -C "$wt" merge-base --is-ancestor "$head" "$base" 2>/dev/null \
+    || { KEEP_WHY="$wt is not on $br and holds commits of its own"; return 1; }
+  dirty=$(git -C "$wt" status --porcelain 2>>"$L/lane-runner.err") || { KEEP_WHY="cannot read $wt"; return 1; }
+  [ -z "$dirty" ] || { KEEP_WHY="uncommitted changes in $wt, which is not on $br"; return 1; }
+}
+
 # signal_save_wip <lane> <exit-code>: commit any uncommitted changes in the lane's worktree on its branch.
 # Sets WIP_SAVED=1 if a WIP commit was created, 0 if clean or no worktree; returns 1 if git commit failed.
 signal_save_wip() {
-  local n=$1 rc=$2 wt="$OPS_CODO/nexus-q-$1"
+  local n=$1 rc=$2 wt="$OPS_CODO/nexus-q-$1" base
   WIP_SAVED=0
-  [ -d "$wt" ] && git -C "$wt" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
-  [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || return 0
-  git -C "$wt" add -A 2>>"$L/lane-runner.err" \
-    && git -C "$wt" commit -q --no-verify -m "WIP $n: saved after signal exit $rc" 2>>"$L/lane-runner.err" \
-    && { WIP_SAVED=1; return 0; }
-  return 1
+  [ -d "$wt" ] && [ -e "$wt/.git" ] || return 0
+  base=$(field base "$Q/started/$n.meta" 2>/dev/null)
+  wt_on_lane "$wt" "lane/q-$n" "${base:-origin/main}" || { log "NOTE $n: $KEEP_WHY"; return 1; }
+  [ "$(git -C "$wt" symbolic-ref -q HEAD)" = "refs/heads/lane/q-$n" ] || return 0
+  wip_commit "$wt" "WIP $n: saved after signal exit $rc"
+}
+
+# keep_lane_work <name> <meta>: before a lane is put back. Uncommitted changes become one WIP commit; a lane branch with
+# commits of its own above the base it started from is copied to lane/kept-<name>-<k>, a name no cleanup deletes and no
+# later start of the same lane takes. Sets KEPT_BRANCH (empty = the lane has no work of its own). 1 = the work could not
+# be saved (KEEP_WHY); the caller then deletes nothing.
+keep_lane_work() {
+  local n=$1 meta=$2 wt="$OPS_CODO/nexus-q-$1" br="lane/q-$1" base own k=1 kept
+  KEPT_BRANCH=""; KEPT_COMMITS=""; KEPT_WIP=0; KEEP_WHY=""
+  base=$(field base "$meta" 2>/dev/null); base=${base:-origin/main}
+  if [ -d "$wt" ] && [ -e "$wt/.git" ]; then
+    wt_on_lane "$wt" "$br" "$base" || return 1
+    if [ "$(git -C "$wt" symbolic-ref -q HEAD)" = "refs/heads/$br" ]; then
+      wip_commit "$wt" "WIP $n: saved when the lane was stopped" || { KEEP_WHY="WIP commit failed in $wt"; return 1; }
+      KEPT_WIP=$WIP_SAVED
+    fi
+  fi
+  git -C "$REPO" rev-parse -q --verify "refs/heads/$br" >/dev/null 2>&1 || return 0
+  # A base that no longer resolves cannot prove there is no work: keep the branch.
+  own=$(git -C "$REPO" rev-list --count "$base..$br" 2>/dev/null) || own=""
+  [ "$own" = 0 ] && return 0
+  while git -C "$REPO" rev-parse -q --verify "refs/heads/lane/kept-$n-$k" >/dev/null 2>&1; do k=$((k + 1)); done
+  kept="lane/kept-$n-$k"
+  # A copy, not a rename: the old branch goes only after the worktree that has it checked out.
+  git -C "$REPO" branch --no-track "$kept" "$br" 2>>"$L/lane-runner.err" || { KEEP_WHY="cannot create $kept from $br"; return 1; }
+  KEPT_BRANCH=$kept
+  if [ -n "$own" ]; then
+    KEPT_COMMITS=$(git -C "$REPO" log -n 10 --format=%h "$base..$kept" | tr '\n' ' ')
+    [ "$own" -gt 10 ] && KEPT_COMMITS="${KEPT_COMMITS}+$((own - 10)) more"
+  else
+    KEPT_COMMITS=$(git -C "$REPO" log -n 1 --format=%h "$kept")
+  fi
+  KEPT_COMMITS=${KEPT_COMMITS% }
+}
+
+# drop_lane_tree <name>: remove the lane's worktree and branch (after keep_lane_work, or when there is nothing to keep).
+drop_lane_tree() {
+  git -C "$REPO" worktree remove --force "$OPS_CODO/nexus-q-$1" 2>/dev/null; git -C "$REPO" branch -D "lane/q-$1" >/dev/null 2>&1
+}
+
+# park_lane_tree <name>: work that could not be saved. The worktree moves out of the nexus-q-* names, so neither the
+# ship runner's worktree sweep nor a later lane of the same name touches it; the branch stays.
+park_lane_tree() {
+  local wt="$OPS_CODO/nexus-q-$1" to="$OPS_CODO/nexus-kept-$1" k=1
+  [ -d "$wt" ] || return 0
+  while [ -e "$to" ]; do k=$((k + 1)); to="$OPS_CODO/nexus-kept-$1-$k"; done
+  if git -C "$REPO" worktree move "$wt" "$to" 2>>"$L/lane-runner.err"; then log "ALERT KEPT $1: worktree moved to $to"
+  else log "ALERT KEPT $1: worktree stays at $wt (move failed; the sweep may remove it, save it now)"; fi
 }
 
 lane_exit_line() { grep '^\[argon\] exit=' "$L/q-$1.nohup" 2>/dev/null | tail -1; }
-# requeue_lane <name> <started-brief>: put the brief (and meta) back in the queue and drop its worktree and branch.
+# requeue_lane <name> <started-brief>: put the brief (and meta) back in the queue and drop its worktree and branch. A lane
+# with work of its own starts again from the branch that keeps it, and its brief says so. 1 = the work could not be
+# saved: nothing is deleted or queued, the brief is held (ALERT).
 requeue_lane() {
-  local n=$1 s=$2
-  cp "$s" "$Q/$n.brief"; [ -e "$Q/started/$n.meta" ] && cp "$Q/started/$n.meta" "$Q/$n.meta"
-  git -C "$REPO" worktree remove --force "$OPS_CODO/nexus-q-$n" 2>/dev/null; git -C "$REPO" branch -D "lane/q-$n" >/dev/null 2>&1
+  local n=$1 s=$2 meta="$Q/started/$1.meta" wip=""
+  if ! keep_lane_work "$n" "$meta"; then
+    park_lane_tree "$n"; hold_lane "$n" "$s" "stopped lane's work could not be saved: $KEEP_WHY; nothing deleted"
+    return 1
+  fi
+  cp "$s" "$Q/$n.brief.tmp"; [ -e "$meta" ] && cp "$meta" "$Q/$n.meta"
+  if [ -n "$KEPT_BRANCH" ]; then
+    { grep -v '^base=' "$meta" 2>/dev/null; echo "base=$KEPT_BRANCH"; } > "$Q/$n.meta"
+    [ "$KEPT_WIP" = 1 ] && wip=" The newest one is a WIP commit saved by the runner and may be unfinished."
+    { printf 'EARLIER WORK: this lane was stopped before it finished. Its work is on branch %s (your start point), commits: %s.%s\n' \
+        "$KEPT_BRANCH" "$KEPT_COMMITS" "$wip"
+      printf 'Check it and go on from there; do not start again from zero.\n\n'
+      awk 'NR == 1 && /^EARLIER WORK: / { skip = 3 } skip > 0 { skip--; next } { print }' "$s"; } > "$Q/$n.brief.tmp"
+    log "KEPT $n: $KEPT_BRANCH ($KEPT_COMMITS)$([ "$KEPT_WIP" = 1 ] && echo ' with a WIP commit') -> the queued lane starts from it"
+  fi
+  drop_lane_tree "$n"
+  mv "$Q/$n.brief.tmp" "$Q/$n.brief"
 }
 # archive_lane <name> <started-brief> <outcome>: brief and meta to done/ with the outcome written beside them.
 archive_lane() {
@@ -182,6 +281,16 @@ hold_lane() {
   mkdir -p "$Q/hold"
   mv "$s" "$Q/hold/"; mv "$Q/started/$n.meta" "$Q/hold/" 2>/dev/null
   log "ALERT HELD $n: $why"
+}
+
+# kept_work_waits <name>: 0 when the lane started from the work of a stopped one and its branch is above origin/main. Such a
+# lane that adds no commit of its own (the earlier run had finished; the wrapper then says exit 3) still has work to ship.
+kept_work_waits() {
+  local n=$1 meta="$Q/started/$1.meta" base cont own
+  base=$(field base "$meta" 2>/dev/null); cont=$(field continuation_of "$meta" 2>/dev/null)
+  case "$base" in lane/kept-*) ;; *) [ -n "$cont" ] && [ "$base" = "lane/q-$cont" ] || return 1;; esac
+  own=$(git -C "$REPO" rev-list --count "origin/main..lane/q-$n" 2>/dev/null) || return 1
+  [ "$own" -gt 0 ]
 }
 
 # finish_lane <started-brief>: handle one lane in started/ whose engine wrapper has ended.
@@ -202,19 +311,23 @@ finish_lane() {
   fi
   [ "$out" = RUNNING ] && return 0
   rm -f "$L/q-$n.pid"
+  if [ "$out" = NO_CHANGE ] && kept_work_waits "$n"; then
+    log "NO_CHANGE $n: no new commit, but it holds the earlier work of the stopped lane -> goes on as finished"
+    out=OK
+  fi
   # AGY_ONLY planner: its briefs are in the worktree (planner-out/), not in the ops state; an agent that wrote them and made
   # no commit ends NO_CHANGE, which is as good as OK here.
   case "$out" in OK|NO_CHANGE) grep -q '^planner_out=1' "$Q/started/$n.meta" 2>/dev/null && collect_planner_out "$n";; esac
   case "$out" in
     USAGE_LIMIT)
-      # Class 15 (review 2026-12-02): the brief goes back unchanged (its meta without the start-time lines), every time --
+      # Class 15 (review 2026-12-02): the brief goes back (its meta without the start-time lines; work of its own is kept), every time --
       # a usage limit is not the lane's fault -- and no lane starts until the reset time the line names.
       local uline reset_at
       uline=$(usage_limit_line "$L/q-$n.nohup"); reset_at=$(usage_reset_epoch "$uline")
-      requeue_lane "$n" "$s"
-      [ -e "$Q/$n.meta" ] && sed_inplace '/^label=/d;/^all_time=/d;/^queued_as=/d;/^agy_model=/d' "$Q/$n.meta"
       usage_pause "$reset_at" "$n"
-      log "USAGE LIMIT in $n after ${age}s -> brief re-queued unchanged; lane starts paused until $(date -r "$reset_at" '+%F %T' 2>/dev/null || date -d "@$reset_at" '+%F %T' 2>/dev/null): $(printf '%s' "$uline" | cut -c1-160)"
+      requeue_lane "$n" "$s" || return 0
+      [ -e "$Q/$n.meta" ] && sed_inplace '/^label=/d;/^all_time=/d;/^queued_as=/d;/^agy_model=/d' "$Q/$n.meta"
+      log "USAGE LIMIT in $n after ${age}s -> brief re-queued; lane starts paused until $(date -r "$reset_at" '+%F %T' 2>/dev/null || date -d "@$reset_at" '+%F %T' 2>/dev/null): $(printf '%s' "$uline" | cut -c1-160)"
       archive_lane "$n" "$s" "USAGE_LIMIT_REQUEUED"; return 0;;
     QUOTA)
       # Every lane that hit the quota goes back to the queue once (2026-11-25: the second lane of the same agy quota window
@@ -232,7 +345,8 @@ finish_lane() {
           [ -e "$Q/ENGINE_CLAUDE" ] || { touch "$Q/ENGINE_CLAUDE"; log "agy quota hit in $n -> switching new lanes to Claude"; }
         fi
         touch "$Q/.quota-$n"; log "quota hit in $n -> re-queueing it once"
-        requeue_lane "$n" "$s"; archive_lane "$n" "$s" "QUOTA_REQUEUED"; return 0
+        requeue_lane "$n" "$s" || return 0
+        archive_lane "$n" "$s" "QUOTA_REQUEUED"; return 0
       fi
       out=FAILED;;
     PERMISSION_DENIED)
@@ -246,7 +360,7 @@ finish_lane() {
       # 40 min) re-queues the lane once without pausing; a second one in a row holds it with an ALERT (and pauses the
       # runner when the lane died within 120 s, as a broken engine would).
       if [ ! -e "$Q/.transient-$n" ]; then
-        touch "$Q/.transient-$n"; requeue_lane "$n" "$s"
+        touch "$Q/.transient-$n"; requeue_lane "$n" "$s" || return 0
         log "INFRA error in $n after ${age}s -> re-queued once: $(tail -2 "$L/q-$n.nohup" | head -1 | cut -c1-160)"
         archive_lane "$n" "$s" "INFRA_REQUEUED"; return 0
       fi
@@ -260,7 +374,8 @@ finish_lane() {
       local rc meta="$Q/started/$n.meta" wt="$OPS_CODO/nexus-q-$n" orig_base cont_base cont_of nn ahead=0
       rc=$(lane_exit_code "$L/q-$n.nohup" || echo 143)
       if ! signal_save_wip "$n" "$rc"; then
-        hold_lane "$n" "$s" "signal exit $rc: failed to save WIP commit in $wt"; return 0
+        park_lane_tree "$n"
+        hold_lane "$n" "$s" "signal exit $rc: failed to save WIP commit in $wt; nothing deleted"; return 0
       fi
       cont_of=$(field continuation_of "$meta")
       if [ -n "$cont_of" ]; then
@@ -270,7 +385,7 @@ finish_lane() {
       if [ "$WIP_SAVED" = 1 ]; then
         cont_base="lane/q-$n"
       elif git -C "$REPO" rev-parse --verify "lane/q-$n" >/dev/null 2>&1; then
-        ahead=$(git -C "$REPO" rev-list --count "$orig_base..lane/q-$n" 2>/dev/null || echo 0)
+        ahead=$(git -C "$REPO" rev-list --count "$orig_base..lane/q-$n" 2>/dev/null || echo 1)
         if [ "${ahead:-0}" -gt 0 ]; then cont_base="lane/q-$n"; else cont_base="$orig_base"; fi
       else
         cont_base="$orig_base"
@@ -288,6 +403,8 @@ finish_lane() {
         else
           printf 'CONTINUATION: the previous run was killed by a signal (clean tree; no WIP commit); do not start over\n\n'
         fi
+        [ "$cont_base" = "lane/q-$n" ] && printf 'EARLIER WORK: it is on branch %s (your start point), newest commits: %s. A WIP commit may be unfinished.\n\n' \
+          "$cont_base" "$(git -C "$REPO" log -n 5 --format=%h "$orig_base..$cont_base" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
         cat "$s"
       } > "$Q/$nn.brief.tmp"
       mv "$Q/$nn.brief.tmp" "$Q/$nn.brief"
@@ -311,7 +428,7 @@ finish_lane() {
     # Fast-fail guard (2026-11-20 incident): a lane that ended non-zero within 120 s pauses the runner and goes back to the
     # queue, so a broken engine never drains the queue.
     if [ "$age" -lt 120 ]; then
-      pause_pipeline "$Q/PAUSED" "lane $n fast fail: $s"; requeue_lane "$n" "$s"
+      pause_pipeline "$Q/PAUSED" "lane $n fast fail: $s"; requeue_lane "$n" "$s" || return 0
       log "FAST FAIL $n after ${age}s -> runner PAUSED, brief re-queued: $(tail -2 "$L/q-$n.nohup" | head -1 | cut -c1-160)"
       archive_lane "$n" "$s" "FAST_FAIL_REQUEUED"; return 0
     fi

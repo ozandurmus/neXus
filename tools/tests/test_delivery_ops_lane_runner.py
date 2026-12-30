@@ -239,6 +239,9 @@ def test_the_pause_ends_at_the_reset_time(ops):
     ("Claude usage limit reached. Your limit will reset at 11pm (Europe/Istanbul).", "2026-12-01 23:00"),
     ("Claude AI usage limit reached|1796184000", "2026-12-02 07:00"),
     ("usage limit reached", "2026-12-01 08:40"),          # no readable reset: now + NEXUS_USAGE_LIMIT_PAUSE_S
+    ("You've hit your weekly limit · resets Jan 1, 2027 at 7pm (Europe/Istanbul)", "2027-01-01 19:00"),
+    ("You've hit your weekly limit · resets Jan 1 at 7pm (Europe/Istanbul)", "2027-01-01 19:00"),
+    ("You've hit your weekly limit · resets Dec 4, 2026, 9am (Europe/Istanbul)", "2026-12-04 09:00"),
 ])
 def test_the_reset_time_is_read_from_the_line(ops, line, expected):
     r = ops.source("lane-runner.sh", f'usage_reset_epoch "{line}"', extra_env={"NEXUS_NOW_EPOCH": "1796100000"})
@@ -898,7 +901,8 @@ def test_signal_killed_with_usage_limit_text_takes_class_15_path(ops):
 
     out = finish(ops)
     assert "USAGE LIMIT in" in out and "SIGNAL-KILLED" not in out
-    assert (ops.lq / f"{LANE}.brief").read_text() == "original usage limit brief\n"
+    assert (ops.lq / f"{LANE}.brief").read_text().endswith("\n\noriginal usage limit brief\n")
+    assert f"base=lane/kept-{LANE}-1\n" in (ops.lq / f"{LANE}.meta").read_text()   # class 57: the uncommitted work is kept
     assert (ops.lq / "done" / f"{LANE}.outcome").read_text().strip() == "USAGE_LIMIT_REQUEUED"
     assert (ops.lq / "PAUSED_UNTIL").read_text().split()[0] == str(reset)
     assert len(list(ops.lq.glob("*.brief"))) == 1
@@ -1007,3 +1011,171 @@ def test_after_repoint_is_idempotent_and_exact(ops):
     assert second == ""
     assert (ops.lq / f"{DEP_A}.meta").read_text() == f"after={new}\n"
     assert (ops.lq / f"{OTHER}.meta").read_text() == f"after={LANE}-2\nafter=x{LANE}\n"
+
+
+# ---- failure class 57: a lane put back into the queue keeps its work and goes on from it ------------------------------
+
+LIMIT = "You've hit your weekly limit · resets Jan 1, 2027 at 7pm (Europe/Istanbul)"
+KEPT = f"lane/kept-{LANE}"
+
+
+def _commit(ops, wt, rel, subject):
+    (wt / rel).parent.mkdir(parents=True, exist_ok=True)
+    (wt / rel).write_text(f"{subject}\n")
+    ops.git(wt, "add", rel)
+    ops.git(wt, "commit", "-q", "-m", subject)
+    return ops.git(wt, "rev-parse", "--short", "HEAD")
+
+
+def _stopped(ops, meta="base=main\nengine=claude\n", report=LIMIT, age_s=2160, exit_line="[argon] exit=1 head=abc x"):
+    brief = ops.write_lane(LANE, exit_line, report=report, meta=meta, age_s=age_s)
+    brief.write_text("the original brief\n")
+    past = time.time() - age_s
+    os.utime(brief, (past, past))
+    return finish(ops)
+
+
+def _branches(ops):
+    return ops.git(ops.repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/lane/").split()
+
+
+def _restart(ops):
+    agy_env(ops, 0)
+    r = ops.source("lane-runner.sh", "MAX=3; start_next_lane")
+    assert r.returncode == 0, r.stderr
+    assert (ops.lq / "started" / f"{LANE}.brief").exists(), r.stdout
+    return ops.codo / f"nexus-q-{LANE}"
+
+
+def test_a_finished_commit_is_kept_and_the_queued_lane_starts_from_it(ops):
+    wt = _make_lane_wt(ops)
+    sha = _commit(ops, wt, "work.txt", "finished work")
+    out = _stopped(ops)
+    assert f"KEPT {LANE}: {KEPT}-1 ({sha})" in out and "WIP" not in out
+    assert not wt.exists() and _branches(ops) == [f"{KEPT}-1"]
+    assert (ops.lq / f"{LANE}.meta").read_text() == f"engine=claude\nbase={KEPT}-1\n"
+    brief = (ops.lq / f"{LANE}.brief").read_text()
+    assert brief.startswith("EARLIER WORK: ") and f"{KEPT}-1" in brief and sha in brief and "WIP commit" not in brief
+    assert brief.endswith("\n\nthe original brief\n") and len(brief.splitlines()) == 4
+    # The same name starts again, from the kept commit.
+    wt = _restart(ops)
+    assert (wt / "work.txt").read_text() == "finished work\n"
+
+
+def test_uncommitted_work_becomes_one_wip_commit_without_secrets_and_build_output(ops):
+    wt = _make_lane_wt(ops)
+    (wt / "README.md").write_text("edited\n")
+    never = [".env", "conf/secrets.yaml", "conf/server.pem", ".nexus/approved_task.json", "ui2/x/build/Out.class"]
+    for rel in ["new.txt", "conf/.env.example", *never]:
+        (wt / rel).parent.mkdir(parents=True, exist_ok=True)
+        (wt / rel).write_text("x\n")
+    (wt / ".gitignore").write_text("*.ignored\n")          # the repository's list does not name the files above
+    (wt / "a.ignored").write_text("x\n")
+    ops.git(wt, "add", "-f", ".env")                       # even a staged secrets file stays out
+    out = _stopped(ops)
+    assert "with a WIP commit" in out
+    assert ops.git(ops.repo, "log", "-1", "--pretty=%s", f"{KEPT}-1") == f"WIP {LANE}: saved when the lane was stopped"
+    files = set(ops.git(ops.repo, "ls-tree", "-r", "--name-only", f"{KEPT}-1").split())
+    assert files == {"README.md", "new.txt", "conf/.env.example", ".gitignore"}
+    assert "may be unfinished" in (ops.lq / f"{LANE}.brief").read_text()
+
+
+@pytest.mark.parametrize("report,exit_line,age_s", [
+    (LIMIT, "[argon] exit=1 head=abc x", 900),
+    ("RESOURCE_EXHAUSTED: quota", "[argon] exit=1 head=abc x", 900),
+    ("backend returned an empty conversation id", "[argon] exit=3 head=abc x", 900),
+    ("boom", "[argon] exit=1 head=abc x", 30),             # fast fail: still pauses
+])
+def test_every_way_back_into_the_queue_keeps_the_commit(ops, report, exit_line, age_s):
+    wt = _make_lane_wt(ops)
+    _commit(ops, wt, "work.txt", "work")
+    _stopped(ops, report=report, exit_line=exit_line, age_s=age_s)
+    assert _branches(ops) == [f"{KEPT}-1"]
+    assert f"base={KEPT}-1\n" in (ops.lq / f"{LANE}.meta").read_text()
+    assert (ops.lq / "PAUSED").exists() == (age_s == 30)
+
+
+@pytest.mark.parametrize("report,exit_line,age_s", [(LIMIT, "[argon] exit=1 head=abc x", 900),
+                                                     ("boom", "[argon] exit=1 head=abc x", 30)])
+def test_a_lane_without_work_of_its_own_is_put_back_as_before(ops, report, exit_line, age_s):
+    wt = _make_lane_wt(ops)
+    _stopped(ops, report=report, exit_line=exit_line, age_s=age_s)
+    assert not wt.exists() and _branches(ops) == []
+    assert (ops.lq / f"{LANE}.brief").read_text() == "the original brief\n"
+    assert (ops.lq / f"{LANE}.meta").read_text() == "base=main\nengine=claude\n"
+
+
+def _stop_again(ops):
+    """The restarted lane hits the limit too. The stub engine writes its log in the background: wait for it first."""
+    log = ops.logs / f"q-{LANE}.nohup"
+    for _ in range(100):
+        if log.exists() and "CLAUDE " in log.read_text():
+            break
+        time.sleep(0.05)
+    brief = ops.lq / "started" / f"{LANE}.brief"
+    text, meta = brief.read_text(), (ops.lq / "started" / f"{LANE}.meta").read_text()
+    ops.write_lane(LANE, "[argon] exit=1 head=abc x", report=LIMIT, age_s=900, meta=meta).write_text(text)
+    return finish(ops)
+
+
+def test_a_lane_stopped_twice_keeps_both_runs_without_a_name_collision(ops):
+    wt = _make_lane_wt(ops)
+    first = _commit(ops, wt, "one.txt", "first run")
+    _stopped(ops)
+    wt = _restart(ops)
+    second = _commit(ops, wt, "two.txt", "second run")
+    out = _stop_again(ops)
+    assert f"KEPT {LANE}: {KEPT}-2" in out and sorted(_branches(ops)) == [f"{KEPT}-1", f"{KEPT}-2"]
+    text = (ops.lq / f"{LANE}.brief").read_text()
+    assert text.count("EARLIER WORK:") == 1 and f"{KEPT}-2" in text and second in text and first not in text
+    wt = _restart(ops)
+    assert (wt / "one.txt").exists() and (wt / "two.txt").exists()
+    # Stopped a third time with nothing new: the start point stays the newest kept branch.
+    _stop_again(ops)
+    assert f"base={KEPT}-2\n" in (ops.lq / f"{LANE}.meta").read_text()
+    assert sorted(_branches(ops)) == [f"{KEPT}-1", f"{KEPT}-2"]
+
+
+def test_work_that_cannot_be_saved_is_never_deleted(ops):
+    wt = _make_lane_wt(ops)
+    _commit(ops, wt, "work.txt", "work")
+    (wt / "dirty.txt").write_text("uncommitted\n")
+    lock = Path(ops.git(wt, "rev-parse", "--absolute-git-dir")) / "index.lock"
+    lock.write_text("")
+    out = _stopped(ops)
+    kept_dir = ops.codo / f"nexus-kept-{LANE}"
+    assert "ALERT HELD" in out and "could not be saved" in out and f"worktree moved to {kept_dir}" in out
+    assert (kept_dir / "dirty.txt").read_text() == "uncommitted\n" and not wt.exists()
+    assert _branches(ops) == [f"lane/q-{LANE}"]
+    assert (ops.lq / "hold" / f"{LANE}.brief").read_text() == "the original brief\n"
+    assert not list(ops.lq.glob("*.brief")) and (ops.lq / "PAUSED_UNTIL").exists()
+
+
+def test_commits_off_the_lane_branch_are_not_deleted(ops):
+    wt = _make_lane_wt(ops)
+    ops.git(wt, "checkout", "-q", "--detach")
+    _commit(ops, wt, "work.txt", "detached work")
+    out = _stopped(ops)
+    assert "ALERT HELD" in out and (ops.codo / f"nexus-kept-{LANE}" / "work.txt").exists()
+
+
+@pytest.mark.parametrize("resumed_commit", [False, True])
+def test_a_resumed_lane_with_nothing_to_add_still_goes_to_the_harness_gate(ops, resumed_commit):
+    ops.git(ops.repo, "update-ref", "refs/remotes/origin/main", "main")
+    wt = _make_lane_wt(ops)
+    if resumed_commit:
+        _commit(ops, wt, "work.txt", "finished work")
+    ops.write_lane(LANE, "[argon] exit=3 head=abc x", report="[lane] no commit made",
+                   meta=f"base={KEPT}-1\nengine=claude\n")
+    out = finish(ops)
+    expected = "OK" if resumed_commit else "NO_CHANGE"
+    assert (ops.lq / "done" / f"{LANE}.outcome").read_text().strip() == expected
+    assert gate_calls(ops) == ([f"GATE {LANE}"] if resumed_commit else []), out
+
+
+def test_a_signal_continuation_names_branch_and_commits(ops):
+    wt = _make_lane_wt(ops)
+    sha = _commit(ops, wt, "work.txt", "partial work")
+    _stopped(ops, report="", exit_line="[argon] exit=137 head=abc x", age_s=900)
+    brief = next(ops.lq.glob("*.brief")).read_text()
+    assert f"EARLIER WORK: it is on branch lane/q-{LANE} " in brief and sha in brief
