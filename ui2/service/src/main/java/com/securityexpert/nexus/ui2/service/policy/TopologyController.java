@@ -28,9 +28,18 @@ import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
  * topology_override_write} and {@code topology_rebuild} security_admin only). On top of that gate, a replay viewer
  * (aiview) is refused every write here even when the same account also holds an admin role (D-8), and its read is the
  * masked projection without the override note.
+ *
+ * <p>Read-only API account (contract 2026-12-30, sections 3.2 and 10, lane 4): a request that carries
+ * {@link #MACHINE_ACCOUNT_ATTRIBUTE} is answered by the three map reads from what is held and starts no rebuild.
  */
 @RestController
 public final class TopologyController {
+
+    /**
+     * Request attribute of an API account request. Only the server's API gate sets it; a header, parameter, cookie or
+     * body of a client never becomes a request attribute. Its presence counts, for a masked and a real account alike.
+     */
+    public static final String MACHINE_ACCOUNT_ATTRIBUTE = "ui2.gate.apiAccount";
 
     private static final Set<String> OVERRIDE_FIELDS = Set.of("action", "link_kind", "a_device_id", "a_context",
             "a_interface_name", "b_device_id", "b_context", "b_interface_name", "assumed_subnet", "reason_code", "note");
@@ -48,17 +57,13 @@ public final class TopologyController {
 
     @GetMapping("/api/v2/topology")
     public ResponseEntity<?> read(HttpServletRequest request) {
-        if (!PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)) {
-            topology.requestRefreshCheck(); // debounced background system rebuild; this read is answered as held
-        }
+        refreshCheckFor(request);
         return ok(TopologyView.topology(topology.current(), topology.latestSnapshot()));
     }
 
     @GetMapping("/api/v2/topology/exits")
     public ResponseEntity<?> exits(HttpServletRequest request) {
-        if (!PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)) {
-            topology.requestRefreshCheck();
-        }
+        refreshCheckFor(request);
         return ok(TopologyView.exits(topology.current()));
     }
 
@@ -66,9 +71,7 @@ public final class TopologyController {
     @GetMapping("/api/v2/topology/map")
     public ResponseEntity<?> map(HttpServletRequest request) {
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
-        if (!masked) {
-            topology.requestRefreshCheck();
-        }
+        refreshCheckFor(request);
         return ok(TopologyView.map(topology.current(), middle, masked));
     }
 
@@ -149,6 +152,14 @@ public final class TopologyController {
             return ok(body);
         } catch (TopologyService.Refusal refused) {
             return refusal(refused);
+        }
+    }
+
+    /** A person's read may start the debounced background system rebuild; aiview's and an API account's never does. */
+    private void refreshCheckFor(HttpServletRequest request) {
+        if (!PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)
+                && request.getAttribute(MACHINE_ACCOUNT_ATTRIBUTE) == null) {
+            topology.requestRefreshCheck(); // this read is answered as held
         }
     }
 

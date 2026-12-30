@@ -277,6 +277,29 @@ class TopologySecurityRouteTest {
     }
 
     @Test
+    void anApiAccountReadOfTheMapRoutesRaisesNoRebuildCheck() throws Exception {
+        var estate = new Estate();
+        java.util.concurrent.atomic.AtomicInteger signals = new java.util.concurrent.atomic.AtomicInteger();
+        estate.service.attachRefreshTrigger(signals::incrementAndGet);
+        var viewer = estate.as(Set.of(RoleToken.VIEWER));
+        List<String> paths = List.of("/api/v2/topology", "/api/v2/topology/map", "/api/v2/topology/exits");
+
+        for (String path : paths) {
+            viewer.perform(read(path).requestAttr(TopologyController.MACHINE_ACCOUNT_ATTRIBUTE, "real"))
+                    .andExpect(status().isOk());
+        }
+        assertEquals(0, signals.get(), "an API account read starts no rebuild");
+
+        // The same name sent by a client is no request attribute: the read stays a person's read.
+        String name = TopologyController.MACHINE_ACCOUNT_ATTRIBUTE;
+        for (String path : paths) {
+            viewer.perform(read(path).header(name, "real").queryParam(name, "real").cookie(new Cookie(name, "real")))
+                    .andExpect(status().isOk());
+        }
+        assertEquals(paths.size(), signals.get(), "every person's read raises the check, as before");
+    }
+
+    @Test
     void aiviewReadsTheMaskedProjectionWithStableIdsAndNoNote() throws Exception {
         var estate = new Estate();
         var admin = estate.as(Set.of(RoleToken.SECURITY_ADMIN));
