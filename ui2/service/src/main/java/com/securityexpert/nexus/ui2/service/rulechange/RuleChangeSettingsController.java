@@ -239,9 +239,8 @@ public final class RuleChangeSettingsController {
             @RequestBody DailyLimitRequest body, HttpServletRequest request) {
         Integer day = body.newRulesPerDay();
         Integer job = body.newRulesPerJob();
-        if (day == null && job == null
-                || day != null && (day < 1 || day > RuleChangeSettingsRepository.MAX_NEW_RULES_PER_DAY)
-                || job != null && (job < 1 || job > RuleChangeSettingsRepository.MAX_NEW_RULES_PER_JOB)) {
+        // The numbers only warn, so they have no ceiling beyond what the integer column holds.
+        if (day == null && job == null || day != null && day < 1 || job != null && job < 1) {
             return invalid("LIMIT_OUT_OF_RANGE");
         }
         if (settings.manager(managerId).isEmpty()) {

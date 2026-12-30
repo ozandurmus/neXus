@@ -26,10 +26,8 @@ public final class RuleChangeSettingsRepository {
 
     /** New rules a day per manager while nothing is stored (PO decision 2026-12-27). */
     public static final int DEFAULT_NEW_RULES_PER_DAY = 200;
-    public static final int MAX_NEW_RULES_PER_DAY = 10_000;
-    /** New rules one real run may write while nothing is stored; never above the changes one publish may hold. */
+    /** New rules one real run may write while nothing is stored. Both numbers only warn, so only 1 and above is asked. */
     public static final int DEFAULT_NEW_RULES_PER_JOB = 3;
-    public static final int MAX_NEW_RULES_PER_JOB = 100;
 
     public record VendorSwitch(RuleChangeVendor vendor, boolean enabled, String reason, String changedBy,
             Instant changedAt) {

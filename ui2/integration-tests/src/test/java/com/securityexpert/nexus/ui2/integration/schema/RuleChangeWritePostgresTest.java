@@ -110,7 +110,13 @@ class RuleChangeWritePostgresTest {
             assertEquals(10, settings.jobRuleLimit("mgr-1"));
             assertEquals(7, settings.dailyRuleLimit("mgr-1"));
             assertEquals(RuleChangeSettingsRepository.DEFAULT_NEW_RULES_PER_DAY, settings.dailyRuleLimit("mgr-2"));
-            denied(fixture, "update rule_change_daily_limit set new_rules_per_job = 101");
+            // The numbers only warn: no ceiling but the integer column itself; zero is still no number.
+            settings.setJobRuleLimit("mgr-2", 101, ACTOR);
+            settings.setDailyRuleLimit("mgr-2", 10_001, ACTOR);
+            assertEquals(101, settings.jobRuleLimit("mgr-2"));
+            assertEquals(10_001, settings.dailyRuleLimit("mgr-2"));
+            denied(fixture, "update rule_change_daily_limit set new_rules_per_job = 0");
+            denied(fixture, "update rule_change_daily_limit set new_rules_per_day = 0");
 
             // Only a rehearsal of the same order that ended DONE, on this manager, in the last 7 days.
             assertTrue(records.rehearsal("mgr-1", "layer-net", lines, plan(false, 1)).isEmpty());

@@ -31,6 +31,8 @@ const switchLabel = (vendor: string, to: "on" | "off") => `Turn ${vendorName(ven
 const notListed = (count: number) => count === 1
   ? "1 manager without a stored policy is not listed."
   : `${count} managers without a stored policy are not listed.`;
+// The numbers only warn; the one ceiling is what the database integer holds.
+const MAX_STORED_NUMBER = 2_147_483_647;
 const row = { display: "flex", gap: 1.5, alignItems: "center", flexWrap: "wrap" } as const;
 
 type Save = (work: () => Promise<unknown>) => void;
@@ -76,10 +78,10 @@ function Manager({ manager, admin, busy, save, version }: {
   const [failure, setFailure] = useState<string | null>(null);
   const [limit, setLimit] = useState<string | null>(null);
   const typedLimit = Number(limit ?? manager.daily_rule_limit);
-  const limitUsable = Number.isInteger(typedLimit) && typedLimit >= 1 && typedLimit <= 10000;
+  const limitUsable = Number.isInteger(typedLimit) && typedLimit >= 1 && typedLimit <= MAX_STORED_NUMBER;
   const [jobLimit, setJobLimit] = useState<string | null>(null);
   const typedJobLimit = Number(jobLimit ?? manager.job_rule_limit);
-  const jobLimitUsable = Number.isInteger(typedJobLimit) && typedJobLimit >= 1 && typedJobLimit <= 100;
+  const jobLimitUsable = Number.isInteger(typedJobLimit) && typedJobLimit >= 1 && typedJobLimit <= MAX_STORED_NUMBER;
   useEffect(() => {
     if (open) listRuleAccounts(manager.device_id).then((l) => setAccounts(l.accounts ?? []), (e) => setFailure(errorText(e)));
   }, [open, manager.device_id, version]);
@@ -125,26 +127,26 @@ function Manager({ manager, admin, busy, save, version }: {
         </Box>
       ) : null}
 
-      {manager.daily_rule_limit !== undefined && vendorName(manager.vendor) === "Check Point" ? (
+      {manager.daily_rule_limit !== undefined ? (
         <Box sx={row}>
           <Typography sx={{ ...TYPE.body, minWidth: 260 }}>New rules a day: {manager.daily_rule_limit}</Typography>
           {admin ? (
             <>
               <TextField size="small" type="number" label="New rules a day" value={limit ?? String(manager.daily_rule_limit)}
-                inputProps={{ min: 1, max: 10000 }} onChange={(e) => setLimit(e.target.value)} />
+                inputProps={{ min: 1, max: MAX_STORED_NUMBER }} onChange={(e) => setLimit(e.target.value)} />
               <M3Button emphasis="outlined" disabled={busy || !limitUsable || typedLimit === manager.daily_rule_limit}
                 onClick={() => save(() => setRuleDailyLimit(manager.device_id, typedLimit))}>Save the limit</M3Button>
             </>
           ) : null}
         </Box>
       ) : null}
-      {manager.job_rule_limit !== undefined && vendorName(manager.vendor) === "Check Point" ? (
+      {manager.job_rule_limit !== undefined ? (
         <Box sx={row}>
           <Typography sx={{ ...TYPE.body, minWidth: 260 }}>Most new rules in one job: {manager.job_rule_limit}</Typography>
           {admin ? (
             <>
               <TextField size="small" type="number" label="Most new rules in one job" value={jobLimit ?? String(manager.job_rule_limit)}
-                inputProps={{ min: 1, max: 100 }} onChange={(e) => setJobLimit(e.target.value)} />
+                inputProps={{ min: 1, max: MAX_STORED_NUMBER }} onChange={(e) => setJobLimit(e.target.value)} />
               <M3Button emphasis="outlined" disabled={busy || !jobLimitUsable || typedJobLimit === manager.job_rule_limit}
                 onClick={() => save(() => setRuleJobLimit(manager.device_id, typedJobLimit))}>Save the job limit</M3Button>
             </>
