@@ -15,7 +15,7 @@ import { M3Button } from "../../ui-kit/M3Widgets";
 import { StatePanel } from "../../ui-kit/States";
 import { formatStamp } from "../../ui-kit/time";
 import { cardSx } from "./RuleJobParts";
-import { RuleStates } from "./RunDone";
+import { ManagerWords, RuleStates } from "./RunDone";
 import { errorText, plural } from "./ruleChangeModel";
 import { counted, explain, isRule, noteWords, rowName, useSecurityAdmin } from "./runWords";
 
@@ -134,7 +134,7 @@ export function RunDecisions({ jobId, run, onRun }: { readonly jobId: string; re
           {" "}{run.pendingRuleChanges === 1 ? "was" : "were"} not committed before the job. Changes elsewhere on the manager (other device groups, objects, templates) are not counted and go along too.
         </Typography>
       ) : null}
-      {settled ? null : <RuleStates run={run} />}
+      {settled ? null : <><RuleStates run={run} /><ManagerWords run={run} /></>}
       {unclear || settled ? <Comparison run={run} /> : null}
 
       {!admin ? <Typography sx={{ ...TYPE.body }}>Only a security administrator can decide.</Typography> : null}

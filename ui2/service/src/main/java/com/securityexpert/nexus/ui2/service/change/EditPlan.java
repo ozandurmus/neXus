@@ -2,6 +2,8 @@ package com.securityexpert.nexus.ui2.service.change;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 /**
  * What an edit order would write, as {@link EditCompiler} computed it from stored data. Nothing in it was read from a manager
  * now and nothing in it is stored or sent. It holds object names and addresses as the policy has them: a caller that shows
@@ -75,13 +77,19 @@ record EditPlan(String policyCollectedAt, String objectsCollectedAt, List<RulePl
     /**
      * One entry of a cell. FOUND: an existing object ({@code name}, {@code uid}); {@code others} are further objects with the
      * same value. NEW: {@code name} by format. SAME: the anchor's own cell, {@code anchorObjects} are its names.
-     * CANNOT_TELL: {@code name} is the wanted name and {@code why} says what is missing.
+     * CANNOT_TELL: {@code name} is the wanted name and {@code why} says what is missing. {@code handler}: only of a FOUND
+     * service that was chosen although it has a protocol handler; it is left out of the stored plan when there is none.
      */
     record Entry(EntryState state, String type, String value, String name, String uid, List<Other> others,
-            List<String> anchorObjects, String why) {
+            List<String> anchorObjects, String why, @JsonInclude(JsonInclude.Include.NON_NULL) String handler) {
         Entry {
             others = List.copyOf(others);
             anchorObjects = List.copyOf(anchorObjects);
+        }
+
+        Entry(EntryState state, String type, String value, String name, String uid, List<Other> others,
+                List<String> anchorObjects, String why) {
+            this(state, type, value, name, uid, others, anchorObjects, why, null);
         }
     }
 

@@ -24,7 +24,7 @@ import { formatStamp } from "../../ui-kit/time";
 import { cardSx } from "./RuleJobParts";
 import { errorText, plural, ruleJobPath } from "./ruleChangeModel";
 import { TakeBackButton } from "./TakeBackParts";
-import { RULE_STATE_WORDS, counted, explain, isRule, noteWords } from "./runWords";
+import { RULE_STATE_WORDS, counted, explain, isRule, managerSaid, noteWords } from "./runWords";
 
 /** How many entries of a cell are shown before it is opened. */
 const FIRST_ENTRIES = 5;
@@ -34,6 +34,13 @@ function stateWords(state: string, note: string | null, usedName?: string | null
   if (state === "SKIPPED" && note?.startsWith("REUSED_")) return `Existing object used: ${usedName ?? "UNKNOWN"}`;
   return `${RULE_STATE_WORDS[state] ?? state}${note ? `: ${noteWords(note)}` : ""}`;
 }
+
+interface ItemState { readonly state: string; readonly note: string | null; readonly usedName?: string | null; readonly managerWords?: string | null }
+/** The state of an item, and under a refused one what the manager said. */
+const itemState = (item: ItemState) => <>
+  {stateWords(item.state, item.note, item.usedName)}
+  {item.managerWords ? <Box>{managerSaid(item.managerWords)}</Box> : null}
+</>;
 
 /** A Panorama change is committed and pushed where a Check Point change is published and installed. */
 export const isPaloAlto = (view: RuleJobView) => view.parts.some((part) => part.vendor === "PAN");
@@ -144,7 +151,7 @@ export function WriteOrder({ order, paloAlto }: { readonly order: RuleJobWrite; 
                 {([["sources", rule.source], ["destinations", rule.destination], ["services", rule.service]] as const).map(([what, cell]) =>
                   <TableCell key={what} sx={{ ...cellSx, minWidth: 130 }}><EntryCell cell={cell} label={`${what} of ${rule.name}`} /></TableCell>)}
                 <TableCell sx={cellSx}>{rule.comment}</TableCell>
-                <TableCell sx={cellSx}>{stateWords(rule.state, rule.note)}</TableCell>
+                <TableCell sx={cellSx}>{itemState(rule)}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -158,7 +165,7 @@ export function WriteOrder({ order, paloAlto }: { readonly order: RuleJobWrite; 
             <TableBody>
               {order.objects.map((object, i) => (
                 <TableRow key={i}>
-                  {[object.name, object.type, object.value, stateWords(object.state, object.note, object.usedName)].map((value, n) => <TableCell key={n} sx={cellSx}>{value}</TableCell>)}
+                  {[object.name, object.type, object.value, itemState(object)].map((value, n) => <TableCell key={n} sx={cellSx}>{value}</TableCell>)}
                 </TableRow>
               ))}
             </TableBody>
@@ -168,7 +175,7 @@ export function WriteOrder({ order, paloAlto }: { readonly order: RuleJobWrite; 
       <Typography component="h4" variant="subtitle2">Label</Typography>
       {!order.label ? <Typography sx={{ ...TYPE.body }}>No label is written.</Typography> : (
         <Typography sx={{ ...TYPE.body, overflowWrap: "anywhere" }}>
-          {order.label.changed ? `The comment of ${old} becomes: ${order.label.comment} (${stateWords(order.label.state, order.label.note)})`
+          {order.label.changed ? `The comment of ${old} becomes: ${order.label.comment} (${stateWords(order.label.state, order.label.note)})${order.label.managerWords ? `. ${managerSaid(order.label.managerWords)}` : ""}`
             : `The label already stands in the comment of ${old}.`}
         </Typography>
       )}

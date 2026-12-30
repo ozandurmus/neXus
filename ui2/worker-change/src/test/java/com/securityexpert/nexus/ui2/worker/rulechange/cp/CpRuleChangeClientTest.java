@@ -550,6 +550,20 @@ class CpRuleChangeClientTest {
     }
 
     @Test
+    void theTextOfARefusedChangeIsCleanedAndCut() {
+        CpRuleChangeClient client = client();
+        CpSession session = signedIn(client);
+        manager.refusalsAlsoSay("blocking-errors", "x".repeat(600));
+        manager.fault(CP_DISABLE, 1, SimFault.errorCode("err_validation_failed",
+                "first\r\n\tsecond\u2028third session " + session.sid()));
+
+        String text = refused(client.disableRule(session, layer, first, "job")).message();
+
+        assertTrue(text.startsWith("first second third session [session]; blocking-errors: xxx"), text);
+        assertEquals(500, text.length());
+    }
+
+    @Test
     void aCopyWithAFieldThatIsNotInTheClosedListIsReportedAndNothingIsSent() {
         CpRuleChangeClient client = client();
         CpSession session = signedIn(client);

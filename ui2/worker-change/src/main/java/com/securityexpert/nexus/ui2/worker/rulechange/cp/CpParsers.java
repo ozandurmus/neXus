@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -49,9 +50,25 @@ final class CpParsers {
      * name of the usual form comes out, never a value.
      */
     static Optional<String> notPlain(JsonNode service) {
+        return notPlain(service, SERVICE_FIELDS);
+    }
+
+    /** As {@link #notPlain}, of a service the plan chose with its protocol handler: the handler itself is no such field. */
+    static Optional<String> notPlainBesideHandler(JsonNode service) {
+        Set<String> known = new HashSet<>(SERVICE_FIELDS);
+        known.add("protocol");
+        return notPlain(service, known);
+    }
+
+    /** Whether a service holds for some source ports only. */
+    static boolean hasSourcePort(JsonNode service) {
+        return service.has("source-port") && !unset("source-port", service.get("source-port"));
+    }
+
+    private static Optional<String> notPlain(JsonNode service, Set<String> known) {
         List<String> names = new ArrayList<>();
         service.fieldNames().forEachRemaining(names::add);
-        return names.stream().sorted().filter(name -> !SERVICE_FIELDS.contains(name) && !unset(name, service.get(name)))
+        return names.stream().sorted().filter(name -> !known.contains(name) && !unset(name, service.get(name)))
                 .findFirst().map(name -> name.matches("[a-z][a-z0-9-]{0,49}") ? name : "a field with an unusual name");
     }
 

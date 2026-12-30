@@ -23,6 +23,7 @@ import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.ProtectedSiteSettingsRepository;
 import com.securityexpert.nexus.ui2.platform.rulechange.PanRuleWriting;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.policy.PanRehearsalFacts;
 import com.securityexpert.nexus.ui2.policy.RehearsalProof;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
@@ -444,7 +445,10 @@ public final class RuleChangeJobService {
         var answer = "PAN".equals(part.vendor()) ? jobs.validationAnswer(stored.job().jobId()).orElse(null) : null;
         return view.write(order, plan(order), open, "PAN".equals(part.vendor())
                 ? rehearsalFacts(stored.job().jobId(), part.managerId(), order, view, answer) : List.of(),
-                "PAN".equals(part.vendor()) ? jobs.liveNotes(stored.job().jobId()) : List.of(), answer);
+                "PAN".equals(part.vendor()) ? jobs.liveNotes(stored.job().jobId())
+                        : order.items().stream().anyMatch(item -> "REFUSED".equals(item.state()))
+                                ? jobs.liveNotes(stored.job().jobId(), RuleChangeLiveLines.MANAGER_REFUSAL) : List.of(),
+                answer);
     }
 
     /**

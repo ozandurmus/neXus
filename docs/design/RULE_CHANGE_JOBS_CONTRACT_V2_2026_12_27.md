@@ -4,7 +4,7 @@
 
 `FROZEN -- PO APPROVED 2026-12-27`. It supersedes `RULE_CHANGE_JOBS_CONTRACT_V2_DRAFT_2026_12_27.md`.
 Amended 2026-12-28 (how many rules a job holds), 2026-12-29 (numbers warn in rule writing too) and 2026-12-30 (a negated source or
-destination); the sections at the end.
+destination; an existing service on the wanted port and the manager's own text); the sections at the end.
 
 Authority: `AGENTS.md`, amendment of 2026-12-27; `PO_DECISION_RECORD_2026_12_27_POLICY_EDITING_ENGINE.md`, amendment "rule
 writing" (decisions a-g). `RULE_CHANGE_JOBS_CONTRACT_2026_12_26.md` (FROZEN, "the first contract") stays in force for disable,
@@ -394,3 +394,35 @@ It replaces "has a negated cell" in section 2:
 2. The new rules are not negated and the narrowed rule keeps its negation. No request, field or gate row is added.
 3. The proof, on the stored policy and again live, is that no new address is among the excluded ones; an excluded object that
    cannot be read is not proven.
+
+## Amendment 2026-12-30: an existing service on the wanted port is used
+
+A rehearsal of 33 new rules stopped at its first new service: the manager refused `add-service-udp` for udp 514 with
+`err_validation_failed`, and the domain already has a predefined service with a protocol handler on that port. The Product Owner
+was asked "Port doluysa yeni servis açmak yerine mevcut servis kullanılsın mı?" and decided "Evet, mevcut kullanılsın".
+
+1. **Which service is chosen** for a wanted tcp or udp port or range. (a) A plain service with exactly this port, as before.
+   (b) Else a service of the same protocol with exactly this port, a protocol handler and **no source port**. (c) Else a new one.
+   Of several under (b) the manager's usual service of that port comes first (a closed list in code, names compared exactly), then
+   the first by name; the others are listed. A service with a source port, or whose range only contains the port, is never
+   chosen. When only a service with a source port stands on the port, a new one is planned with the warning that the manager may
+   refuse it.
+2. **What the person sees.** The preview names the port, the chosen service and its handler, and says that a handler can also let
+   through the extra connections that belong to its protocol. It is a warning: no refusal and no extra tick.
+3. **Not wider.** In a new rule a service chosen under (b) counts as its port only when it has no source port, no protocol
+   signature match and no unknown field. The stored lists do not keep the last two, so only the live proof sees them. In the old
+   rule such a service is read as before, with one addition: the same service UID on both sides, also inside a group, is inside.
+   No other unknown object becomes known.
+4. **The run.** The approved order holds the type, port and UID of a service chosen under (b). W2 reads it at step 6 and in every
+   proof, as every reused object: no new request, field or frequency. Another type or port, or a source port, stops the job with
+   `PLAN_CHANGED`, in a later proof with `PROOF_OBJECT_DIFFERS`. Another handler does not stop it. The service is never changed or
+   deleted. A job stored before this amendment is run as it was approved: it still creates its new service.
+5. **The manager's text.** Of a refused changing request the manager's `message` and the `message` texts of `warnings`, `errors`
+   and `blocking-errors` are kept: one line, control characters and the session id removed, at most 500 characters together. The
+   text is a live line of the job, so it passes that line's redaction and is deleted with it after 30 days; the code stays. The job page
+   shows it beside the refused item as the manager's words. aiview sees only that a text exists. A refused sign-in keeps its code
+   only. "No raw reply is kept" (section 3) stays true: no answer, header or session id is stored. `ignore-warnings`,
+   `ignore-errors` and `set-if-exists` stay out, and an accepted answer with a warning still stops the job.
+
+Not proven yet: **the cause of the refusal** (a second service on the same port is likely; the manager's text of the next refusal
+would show it), and **a new rule that uses a predefined service** on a real manager. The next rehearsal has to show both.

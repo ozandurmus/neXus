@@ -29,6 +29,7 @@ import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRefusal;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeTransitions;
 import com.securityexpert.nexus.ui2.platform.rulechange.PanRuleWriting;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 import com.securityexpert.nexus.ui2.service.change.RuleChangeJobService.Refusal;
@@ -407,7 +408,21 @@ public final class RuleChangeRunService {
         return new RuleChangeJobApi.RuleStateView(1, item.seq(), item.managerUid(),
                 masked ? names.maskPolicyName(namespace, item.name()) : item.name(), item.state(), item.note(),
                 item.kind(), masked && item.usedName() != null ? names.maskPolicyName("object", item.usedName())
-                        : item.usedName(), null);
+                        : item.usedName(), null, null);
+    }
+
+    /** The same views, each refused one with what the manager said; the notes are read only when one is refused. */
+    private List<RuleChangeJobApi.RuleStateView> withWords(String jobId, boolean ordered,
+            List<RuleChangeJobApi.RuleStateView> views, boolean masked) {
+        if (views.stream().noneMatch(view -> "REFUSED".equals(view.state()))) return views;
+        Map<String, String> words = RuleChangeJobView.managerWords(
+                records.liveNotes(jobId, RuleChangeLiveLines.MANAGER_REFUSAL));
+        return views.stream().map(view -> {
+            String said = "REFUSED".equals(view.state()) ? words.get(ordered ? "item-" + view.line() : view.uid()) : null;
+            return said == null ? view : new RuleChangeJobApi.RuleStateView(view.batch(), view.line(), view.uid(),
+                    view.name(), view.state(), view.note(), view.kind(), view.usedName(), view.createdUid(),
+                    masked ? RuleChangeJobView.WITHHELD : said);
+        }).toList();
     }
 
     /**
@@ -440,11 +455,11 @@ public final class RuleChangeRunService {
         Map<String, String> created = "CREATE".equals(job.action()) ? createdUids(runs.requests(jobId)) : new HashMap<>();
         // A write job and its take back have no rule list: their label, objects and rules are the items of the order,
         // with their live state.
-        var ruleViews = ordered
+        var ruleViews = withWords(jobId, ordered, ordered
                 ? runs.writeItems(jobId).stream().map(item -> itemView(item, masked)).toList()
                 : rules.stream().map(rule -> new RuleChangeJobApi.RuleStateView(rule.batch(), rule.lineNo(), rule.uid(),
                         masked ? names.maskPolicyName("rule", rule.name()) : rule.name(), rule.state(), rule.note(),
-                        "RULE", null, created.get(rule.uid()))).toList();
+                        "RULE", null, created.get(rule.uid()), null)).toList(), masked);
         Map<String, Integer> states = new LinkedHashMap<>();
         ruleViews.stream().filter(view -> "RULE".equals(view.kind()))
                 .forEach(view -> states.merge(view.state(), 1, Integer::sum));

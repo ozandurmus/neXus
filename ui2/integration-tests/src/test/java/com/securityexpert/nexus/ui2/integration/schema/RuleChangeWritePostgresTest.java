@@ -265,6 +265,7 @@ class RuleChangeWritePostgresTest {
             live.append(approved.engineJobId(), "note", null, null, null, null, null, "second note");
             assertEquals(java.util.List.of("first note", "second note"), records.liveNotes(id),
                     "the notes of the stored job are those of its engine job");
+            assertEquals(java.util.List.of("second note"), records.liveNotes(id, "second "));
             var change = new RuleChangeRunRepository(changeLogin(fixture));
             assertTrue(change.approvalOfEngineJob(approved.engineJobId()).orElseThrow().open());
             var read = change.writeOrder(id).orElseThrow();

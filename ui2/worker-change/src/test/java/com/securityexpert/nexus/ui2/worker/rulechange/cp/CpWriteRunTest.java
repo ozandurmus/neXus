@@ -29,6 +29,7 @@ import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.lease.ClaimedJob;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository.Acceptance;
 import com.securityexpert.nexus.ui2.policy.RehearsalProof;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
@@ -533,6 +534,180 @@ class CpWriteRunTest extends CpWriteFixture {
 
         assertEquals("CANNOT_BE_PROVEN_SERVICE", lastReason());
         assertTrue(changing().isEmpty(), changing().toString());
+    }
+
+    // ---- an existing service with a protocol handler that the plan chose (Product Owner 2026-12-30) ---------------
+
+    /** The narrowed rule holds these services; the chosen one stands on tcp 443 with a handler, as a predefined one does. */
+    private String handled(String... oldServices) {
+        String handled = manager.service("https", "service-tcp", "443");
+        manager.edit(handled, "protocol", "HTTPS");
+        manager.edit(handled, "match-by-protocol-signature", false);
+        manager.references(layer, anchor, "service",
+                oldServices.length == 0 ? new String[] {manager.service("svc-wide", "service-tcp", "1-9000")}
+                        : oldServices);
+        return handled;
+    }
+
+    private static RuleChangeDigest.WriteObject chosen(String uid) {
+        return new RuleChangeDigest.WriteObject("service-tcp", "https", "443", uid);
+    }
+
+    /** One rule with the chosen service and a new one. */
+    private Plan chosenPlan(String handled) {
+        Plan plan = new Plan();
+        plan.objects.add(object("host", "host-tango-10", "192.0.2.10"));
+        plan.objects.add(object("service-tcp", "tcp-8443-new", "8443"));
+        plan.objects.add(chosen(handled));
+        plan.rules.add(rule(FIRST, List.of("new:host-tango-10"), List.of("same:net-juliet"),
+                List.of("uid:" + handled, "new:tcp-8443-new")));
+        return plan;
+    }
+
+    private RehearsalProof.Rehearsal seen(String jobId) {
+        return new RehearsalProof.Rehearsal(records.facts.entrySet().stream()
+                .filter(fact -> fact.getKey().startsWith(jobId + " ")).collect(Collectors.toMap(
+                        fact -> fact.getKey().substring(jobId.length() + 1), Map.Entry::getValue)), Set.of());
+    }
+
+    @Test
+    void aRehearsalWithAChosenServiceCreatesOnlyTheNewOneAndOpensTheRealRun() {
+        String handled = handled();
+        ApprovedJob job = job("job-1", true, chosenPlan(handled));
+
+        assertEquals(JobStatus.DONE, run(job), records.reasons::toString);
+
+        assertEquals(1, count(RuleChangeRequestKind.CP_ADD_TCP));
+        assertEquals(List.of(), RehearsalProof.open(job.write().orElseThrow().order(), seen("job-1")));
+        assertEquals(handled, uid("https"));
+        untouched();
+    }
+
+    @Test
+    void aPublishedJobUsesTheChosenServiceAndTheSameOrderIsThenAlreadyThere() {
+        records.rehearsed.add(MANAGER);
+        String handled = handled();
+        ApprovedJob first = job("job-1", false, chosenPlan(handled));
+        ApprovedJob second = job("job-2", false, chosenPlan(handled));
+
+        assertEquals(JobStatus.DONE, run(first), records.reasons::toString);
+
+        assertEquals(ApprovedJobs.PUBLISHED, lastReason());
+        assertEquals(List.of(handled, uid("tcp-8443-new")), running(FIRST).service());
+        states(first, RuleStatus.PROVEN);
+        assertEquals(1, count(RuleChangeRequestKind.CP_ADD_TCP));
+        int changed = changing().size();
+
+        assertEquals(JobStatus.DONE, run(second));
+
+        assertEquals(ApprovedJobs.ALREADY_THERE, lastReason());
+        assertEquals(changed, changing().size());
+    }
+
+    /** Also under an old rule with service Any, where the proof of the ports alone would not see it. */
+    @ParameterizedTest
+    @CsvSource({"source-port,1024,false", "source-port,1024,true", "port,444,false", "port,444,true"})
+    void aChosenServiceThatIsNoLongerAsPlannedStopsTheJob(String field, String value, boolean any) {
+        records.rehearsed.add(MANAGER);
+        String handled = any ? handled(uid("Any")) : handled();
+        ApprovedJob job = job("job-1", false, chosenPlan(handled));
+        manager.edit(handled, field, value);
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals("PLAN_CHANGED", lastReason());
+        assertTrue(changing().isEmpty(), changing().toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"match-by-protocol-signature", "synthetic-matching-field"})
+    void aChosenServiceThatMatchesByMoreThanItsPortIsNotProven(String field) {
+        records.rehearsed.add(MANAGER);
+        String handled = handled();
+        ApprovedJob job = job("job-1", false, chosenPlan(handled));
+        manager.edit(handled, field, true);
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals("CANNOT_BE_PROVEN_SERVICE", lastReason());
+        assertTrue(changing().isEmpty(), changing().toString());
+    }
+
+    @Test
+    void aChosenServiceOutsideTheOldRuleIsWider() {
+        records.rehearsed.add(MANAGER);
+        ApprovedJob job = job("job-1", false, chosenPlan(handled(alternative)));
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals("WOULD_BE_WIDER_SERVICE", lastReason());
+        assertTrue(changing().isEmpty(), changing().toString());
+    }
+
+    /** The old rule's other service cannot be read as a port, and need not be: the chosen one is in the old rule itself. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aChosenServiceTheOldRuleHoldsItselfIsInside(boolean inGroup) {
+        String other = manager.service("syslog", "service-udp", "514");
+        manager.edit(other, "protocol", "SYSLOG");
+        String handled = handled();
+        manager.references(layer, anchor, "service", other,
+                inGroup ? manager.group("grp-web", "service-group", handled) : handled);
+        Plan plan = chosenPlan(handled);
+        plan.objects.remove(1);
+        plan.rules.set(0, rule(FIRST, List.of("new:host-tango-10"), List.of("same:net-juliet"),
+                List.of("uid:" + handled)));
+        ApprovedJob job = job("job-1", true, plan);
+
+        assertEquals(JobStatus.DONE, run(job), records.reasons::toString);
+
+        assertEquals(List.of(), RehearsalProof.open(job.write().orElseThrow().order(), seen("job-1")));
+        untouched();
+    }
+
+    @Test
+    void aChosenServiceThatChangesDuringTheRunFailsTheProof() {
+        records.rehearsed.add(MANAGER);
+        String handled = handled();
+        ApprovedJob job = job("job-1", false, chosenPlan(handled));
+        manager.beforeRequest(RuleChangeRequestKind.CP_ADD, 1, () -> manager.edit(handled, "source-port", "1024"));
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals("PROOF_OBJECT_DIFFERS", lastReason());
+        assertEquals(0, count(RuleChangeRequestKind.CP_PUBLISH));
+        untouched();
+    }
+
+    // ---- the manager's own text -----------------------------------------------------------------------------------
+
+    @Test
+    void whatTheManagerSaidToARefusedObjectIsKeptWithItsItem() {
+        manager.refusalsAlsoSay("warnings", "a synthetic service uses the port");
+        manager.fault(RuleChangeRequestKind.CP_ADD_TCP, 1,
+                SimFault.errorCode("err_validation_failed", "Validation failed\nwith 1 warning"));
+        ApprovedJob job = job("job-1", true, plan());
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertEquals("REFUSED_err_validation_failed", lastReason());
+        assertEquals("REFUSED_err_validation_failed", records.item("job-1", 4).note());
+        List<String> words = said.stream().filter(line -> line.contains(RuleChangeLiveLines.MANAGER_REFUSAL)).toList();
+        assertEquals(1, words.size(), said::toString);
+        assertTrue(words.get(0).contains(RuleChangeLiveLines.refusal("item-4",
+                "Validation failed with 1 warning; warnings: a synthetic service uses the port")), words::toString);
+        untouched();
+    }
+
+    @Test
+    void aRefusedSignInKeepsItsCodeOnly() {
+        // The approval signed in once before the run.
+        ApprovedJob job = job("job-1", true, plan());
+        manager.fault(RuleChangeRequestKind.CP_LOGIN, 2, SimFault.errorCode("err_login_failed", "synthetic sign-in text"));
+
+        assertEquals(JobStatus.STOPPED, run(job));
+
+        assertFalse(String.join("\n", said).contains("synthetic sign-in text"), said::toString);
     }
 
     @Test

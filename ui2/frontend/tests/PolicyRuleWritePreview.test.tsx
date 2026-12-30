@@ -103,6 +103,18 @@ describe("Write these rules", { timeout: 20_000 }, () => {
     expect(sent[1].mapping).toMatchObject({ level: "EXACT", positions: "1,2" });
   });
 
+  it("names the existing service that is used and its protocol handler, as a warning that stops nothing", async () => {
+    const sentence = "For udp 514 the existing service syslog is used. It has the protocol handler SYSLOG, which can also let through the extra connections that belong to its protocol.";
+    mount("CP", preview([planned("RULE-A", { notWider: "INSIDE", service: [entry("FOUND", "syslog")] }), planned("RULE-B", { notWider: "INSIDE" })],
+      { warnings: [{ code: "SERVICE_WITH_HANDLER", text: sentence }] }));
+    await analyse();
+    const dialog = await open();
+    await show(dialog);
+    expect(await table(dialog)).toHaveTextContent("syslog");
+    expect(within(dialog).getByText(sentence)).toBeInTheDocument();
+    expect(writeButton(dialog)).toBeEnabled();
+  });
+
   it("shows every entry, the old rule and the new objects, and never says proven", async () => {
     mount("CP");
     await analyse();

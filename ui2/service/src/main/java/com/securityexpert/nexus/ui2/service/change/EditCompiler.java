@@ -308,7 +308,7 @@ final class EditCompiler {
         if (snapshot.sections().stream().flatMap(section -> section.rules().stream()).anyMatch(r -> name.equals(r.name()))) {
             warn("RULE_NAME_IN_USE", name, "A rule with this name already stands in the policy.");
         }
-        var notWider = EditContainment.answer(proof.prove(containment.planned(entries, content)));
+        var notWider = EditContainment.answer(proof.prove(containment.planned(entries, content, anchor.rule().service())));
         if (!wider(notWider)) {
             plannedNames.putAll(namesOfRule);
             objectsOfRule.forEach(created::putIfAbsent);
@@ -329,34 +329,53 @@ final class EditCompiler {
         var key = EditObjectIndex.keyOf(term);
         String type = key.kind().type;
         String wanted = renderer.objectName(VENDOR, term).text();
-        if (key.kind().service()) {
-            var different = objects.differentServices(key);
-            if (!different.isEmpty()) {
-                warn("SERVICE_NOT_USED", key.value(), "Not used, as they carry a source port or a protocol handler: "
-                        + String.join(", ", different.stream().map(EditObjectIndex.Known::name).toList()) + ".");
-            }
+        var plain = objects.withValue(key, wanted);
+        // One service on the port is enough: one with a protocol handler is used before a second one is made.
+        var withHandler = objects.withHandler(key);
+        var withSourcePort = objects.withSourcePort(key);
+        var found = plain.isEmpty() ? withHandler : plain;
+        if (!plain.isEmpty() && !(withHandler.isEmpty() && withSourcePort.isEmpty())) {
+            warn("SERVICE_NOT_USED", key.value(), "Not used, as they carry a source port or a protocol handler: "
+                    + names(java.util.stream.Stream.concat(withHandler.stream(), withSourcePort.stream())
+                            .sorted(Comparator.comparing(EditObjectIndex.Known::name, EditObjectIndex.ALPHABETICAL))
+                            .toList()) + ".");
+        } else if (!withSourcePort.isEmpty()) {
+            warn("SERVICE_NOT_USED", key.value(), "Not used, as they carry a source port: " + names(withSourcePort) + "."
+                    + (found.isEmpty() ? " The manager may refuse a second service on " + port(key) + "." : ""));
         }
-        var found = objects.withValue(key, wanted);
         if (!found.isEmpty()) {
             if (key.kind().service()) {
                 warn("SERVICE_SETTINGS_NOT_COMPARED", "services",
                         "An existing service is chosen by protocol and port; its other settings are not stored.");
             }
             var chosen = found.get(0);
+            if (chosen.handler() != null) {
+                warn("SERVICE_WITH_HANDLER", key.value(), "For " + port(key) + " the existing service " + chosen.name()
+                        + " is used. It has the protocol handler " + chosen.handler()
+                        + ", which can also let through the extra connections that belong to its protocol.");
+            }
             return new EditPlan.Entry(EditPlan.EntryState.FOUND, type, key.value(), chosen.name(), chosen.uid(),
-                    found.stream().skip(1).map(o -> new EditPlan.Other(o.name(), o.uid())).toList(), List.of(), null);
+                    found.stream().skip(1).map(o -> new EditPlan.Other(o.name(), o.uid())).toList(), List.of(), null,
+                    chosen.handler());
         }
         var used = objects.onlyInPolicy(key);
         String why = null;
         if (!used.isEmpty()) {
-            why = "The policy uses " + String.join(", ", used.stream().map(EditObjectIndex.Known::name).toList())
-                    + " with this value, but no stored object list holds it.";
+            why = "The policy uses " + names(used) + " with this value, but no stored object list holds it.";
         } else if (!objects.complete(key.kind())) {
             why = "The stored list of " + type + " objects is missing, incomplete or too old.";
             warn("OBJECT_LIST_INCOMPLETE", type, why);
         }
         return new EditPlan.Entry(why == null ? EditPlan.EntryState.NEW : EditPlan.EntryState.CANNOT_TELL, type,
                 key.value(), wanted, null, List.of(), List.of(), why);
+    }
+
+    private static String names(List<EditObjectIndex.Known> objects) {
+        return String.join(", ", objects.stream().map(EditObjectIndex.Known::name).toList());
+    }
+
+    private static String port(EditObjectIndex.Key key) {
+        return (key.kind() == EditObjectIndex.Kind.TCP ? "tcp " : "udp ") + key.value();
     }
 
     // ---- already there ----

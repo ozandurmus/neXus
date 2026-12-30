@@ -72,6 +72,7 @@ final class RuleChangeJobView {
         var ruleItems = order.items().stream().filter(i -> "RULE".equals(i.kind())).toList();
         var labelItem = order.items().stream().filter(i -> "LABEL".equals(i.kind())).findFirst().orElse(null);
 
+        Map<String, String> words = managerWords(liveNotes);
         List<RuleChangeJobApi.WriteRule> rules = new ArrayList<>();
         for (int i = 0; i < ruleItems.size(); i++) {
             var rule = plan.rules().get(i);
@@ -80,7 +81,7 @@ final class RuleChangeJobView {
                     : WITHHELD;
             rules.add(new RuleChangeJobApi.WriteRule(rule.name() == null ? null : ruleName(rule.name()),
                     withheld(rule.comment()), action, cell(rule.source()), cell(rule.destination()), cell(rule.service()),
-                    item.state(), item.note()));
+                    item.state(), item.note(), said(words, item)));
         }
         List<RuleChangeJobApi.WriteObject> objects = new ArrayList<>();
         for (int i = 0; i < objectItems.size(); i++) {
@@ -88,13 +89,13 @@ final class RuleChangeJobView {
             var item = objectItems.get(i);
             objects.add(new RuleChangeJobApi.WriteObject(withheld(object.name()), object.type(), withheld(object.value()),
                     item.state(), item.note(), names == null || item.usedName() == null ? item.usedName()
-                            : names.maskPolicyName("object", item.usedName())));
+                            : names.maskPolicyName("object", item.usedName()), said(words, item)));
         }
         RuleChangeJobApi.WriteLabel label = null;
         if (labelItem != null) {
             var planned = plan.labels().get(0);
             label = new RuleChangeJobApi.WriteLabel(withheld(planned.comment()), planned.changed(), labelItem.state(),
-                    labelItem.note());
+                    labelItem.note(), said(words, labelItem));
         }
         var anchor = plan.rules().get(0).place();
         return new RuleChangeJobApi.WriteView(order.rehearsal(), openFacts.isEmpty(), openFacts, withheld(header.requestNumber()),
@@ -127,7 +128,7 @@ final class RuleChangeJobView {
             var planned = plan == null ? Optional.<EditPlan.NewObject>empty()
                     : plan.newObjects().stream().filter(o -> Objects.equals(o.name(), i.name())).findFirst();
             return new RuleChangeJobApi.WriteObject(withheld(i.name()), planned.map(EditPlan.NewObject::type).orElse("UNKNOWN"),
-                    withheld(planned.map(EditPlan.NewObject::value).orElse(null)), i.state(), i.note(), null);
+                    withheld(planned.map(EditPlan.NewObject::value).orElse(null)), i.state(), i.note(), null, null);
         }).toList();
         var anchor = plan == null || plan.rules().isEmpty() ? null : plan.rules().get(0).place();
         String layer = anchor == null ? null : anchor.layer();
@@ -136,6 +137,18 @@ final class RuleChangeJobView {
                 anchor == null ? null : anchor.number(),
                 header.anchorName() == null || header.anchorName().isBlank() ? null : ruleName(header.anchorName()),
                 rules, comment, objects);
+    }
+
+    /** What the manager said to each refused request, by its ledger subject; the last answer counts. */
+    static Map<String, String> managerWords(List<String> notes) {
+        Map<String, String> words = new LinkedHashMap<>();
+        notes.stream().map(RuleChangeLiveLines::refusalOf).flatMap(Optional::stream)
+                .forEach(refusal -> words.put(refusal.subject(), refusal.text()));
+        return words;
+    }
+
+    private String said(Map<String, String> words, RuleChangeJobRepository.WriteItem item) {
+        return "REFUSED".equals(item.state()) ? withheld(words.get("item-" + item.seq())) : null;
     }
 
     /** The validation job's lines as the run noted them in the job's live lines. */

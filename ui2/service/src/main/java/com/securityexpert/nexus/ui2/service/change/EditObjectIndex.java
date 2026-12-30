@@ -22,14 +22,17 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
  * object has this value" is said only when the domain's list of that type was read completely and is recent enough.
  *
  * <p>Values are compared as the manager wrote them; nothing is converted except a network's dotted mask. An object with a
- * second address family, or a service with a source port or a protocol handler, is not equal to a new object and is never
- * chosen.</p>
+ * second address family, or a service with a source port, is not equal to a new object and is never chosen. A service with
+ * a protocol handler and no source port is not equal either, but it is chosen before a second service is made on its port
+ * (Product Owner 2026-12-30).</p>
  */
 final class EditObjectIndex {
 
     /** The same bound as the policy collector's: an older list does not prove that a value has no object. */
     static final Duration MAX_AGE = Duration.ofHours(48);
     private static final String GLOBAL = "Global";
+    /** The manager's own services that stand for a port in daily use; they come first among several with a handler. */
+    private static final Map<Key, String> USUAL = usual();
     static final Comparator<String> ALPHABETICAL = String.CASE_INSENSITIVE_ORDER.thenComparing(Comparator.naturalOrder());
 
     /** The object types a term can stand for, with the word the manager uses and the name of its stored list. */
@@ -53,14 +56,19 @@ final class EditObjectIndex {
     record Key(Kind kind, String value) {
     }
 
-    /** {@code uid} is null for an object only the snapshot holds. */
-    record Known(String uid, String name, Key key) {
+    /**
+     * {@code uid} is null for an object only the snapshot holds. {@code handler} is the protocol handler of a service that
+     * has one and no source port, else null.
+     */
+    record Known(String uid, String name, Key key, String handler) {
     }
 
     private final Map<Key, List<Known>> listed = new HashMap<>();
     private final Map<Key, List<Known>> policyOnly = new HashMap<>();
-    /** Services on a wanted port that are not equal to a new service. */
-    private final Map<Key, List<Known>> different = new HashMap<>();
+    /** Services on exactly a wanted port that have a protocol handler and no source port. */
+    private final Map<Key, List<Known>> handled = new HashMap<>();
+    /** Services on a wanted port that hold for some source ports only. */
+    private final Map<Key, List<Known>> limited = new HashMap<>();
     private final Map<String, List<Key>> names = new HashMap<>();
     private final Map<String, Key> snapshotKeys = new HashMap<>();
     private final Map<String, CpObjectInventory.Item> byUid = new HashMap<>();
@@ -119,7 +127,7 @@ final class EditObjectIndex {
             if (inSnapshot.contains(object.id()) || "unresolved".equals(object.type())) continue;
             index.names.computeIfAbsent(object.name(), name -> new ArrayList<>()).add(key);
             if (key != null) {
-                index.policyOnly.computeIfAbsent(key, k -> new ArrayList<>()).add(new Known(null, object.name(), key));
+                index.policyOnly.computeIfAbsent(key, k -> new ArrayList<>()).add(new Known(null, object.name(), key, null));
             }
         }
         return index;
@@ -132,13 +140,32 @@ final class EditObjectIndex {
             if (candidate.type.equals(item.type())) kind = candidate;
         }
         Key key = kind == null ? null : key(kind, values);
-        boolean plain = key == null || !kind.service()
-                || blank(values.get("source-port")) && blank(values.get("protocol"));
+        boolean sourcePort = kind != null && kind.service() && !blank(values.get("source-port"));
+        String handler = sourcePort ? null : handler(item);
+        boolean plain = !sourcePort && handler == null;
         names.computeIfAbsent(item.name(), name -> new ArrayList<>()).add(plain ? key : null);
         if (key != null) {
-            (plain ? listed : different).computeIfAbsent(key, k -> new ArrayList<>())
-                    .add(new Known(item.uid(), item.name(), key));
+            (plain ? listed : sourcePort ? limited : handled).computeIfAbsent(key, k -> new ArrayList<>())
+                    .add(new Known(item.uid(), item.name(), key, handler));
         }
+    }
+
+    /** The protocol handler of a tcp or udp service that has one and no source port, else null. */
+    static String handler(CpObjectInventory.Item item) {
+        if (!Kind.TCP.type.equals(item.type()) && !Kind.UDP.type.equals(item.type())) return null;
+        Map<String, String> values = values(item.values());
+        return blank(values.get("source-port")) && !blank(values.get("protocol")) ? values.get("protocol") : null;
+    }
+
+    private static Map<Key, String> usual() {
+        Map<Key, String> usual = new HashMap<>();
+        Map.ofEntries(Map.entry("21", "ftp"), Map.entry("22", "ssh"), Map.entry("23", "telnet"), Map.entry("25", "smtp"),
+                Map.entry("53", "domain-tcp"), Map.entry("80", "http"), Map.entry("110", "pop-3"),
+                Map.entry("143", "imap"), Map.entry("389", "ldap"), Map.entry("443", "https"),
+                Map.entry("445", "microsoft-ds")).forEach((port, name) -> usual.put(new Key(Kind.TCP, port), name));
+        Map.of("53", "domain-udp", "69", "tftp", "123", "ntp-udp", "161", "snmp", "162", "snmp-trap", "500", "IKE",
+                "514", "syslog").forEach((port, name) -> usual.put(new Key(Kind.UDP, port), name));
+        return Map.copyOf(usual);
     }
 
     /** The snapshot keeps the viewer's class, not the manager's type: the type is read from which values it holds. */
@@ -241,8 +268,18 @@ final class EditObjectIndex {
                 .toList();
     }
 
-    List<Known> differentServices(Key key) {
-        return different.getOrDefault(key, List.of()).stream().sorted(Comparator.comparing(Known::name, ALPHABETICAL))
+    /** Services on exactly this port with a protocol handler and no source port: the usual one first, then by name. */
+    List<Known> withHandler(Key key) {
+        String usual = USUAL.get(key);
+        return handled.getOrDefault(key, List.of()).stream()
+                .sorted(Comparator.comparing((Known known) -> !known.name().equals(usual))
+                        .thenComparing(Known::name, ALPHABETICAL).thenComparing(Known::uid))
+                .toList();
+    }
+
+    /** Services on this port that hold for some source ports only; never chosen. */
+    List<Known> withSourcePort(Key key) {
+        return limited.getOrDefault(key, List.of()).stream().sorted(Comparator.comparing(Known::name, ALPHABETICAL))
                 .toList();
     }
 

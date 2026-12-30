@@ -15,6 +15,7 @@ import { TYPE } from "../../theme/tokens";
 import { M3Button } from "../../ui-kit/M3Widgets";
 import { StatePanel } from "../../ui-kit/States";
 import { cardSx } from "./RuleJobParts";
+import { ManagerWords } from "./RunDone";
 import { errorText, plural, ruleJobPath } from "./ruleChangeModel";
 import { counted, explain, isRule, noteWords } from "./runWords";
 
@@ -113,6 +114,7 @@ export function TakeBackResult({ run }: { readonly run: RuleRunView }) {
       {run.state === "DONE" && run.reason !== "NOTHING_TO_TAKE_BACK" ? <Typography sx={{ ...TYPE.body }}>
         {removed} of {plural(total, "new rule")} removed and proven. A person installs the policy.
       </Typography> : null}
+      <ManagerWords run={run} />
     </Card>
   );
 }

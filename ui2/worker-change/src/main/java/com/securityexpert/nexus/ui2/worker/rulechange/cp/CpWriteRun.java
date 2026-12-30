@@ -50,7 +50,7 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.WriteRecords;
  * a change a read settles is discarded, never published: the lost answer may have held a warning.
  *
  * <p>Names of objects and rules go only into the typed target of a live line, a fact of a rehearsal is a code word or a
- * number, and no answer of the manager is kept.</p>
+ * number, and no answer of the manager is kept; of a refused change only its bounded text goes into the live lines.</p>
  */
 final class CpWriteRun implements VendorDriver.VendorRun {
 
@@ -136,7 +136,9 @@ final class CpWriteRun implements VendorDriver.VendorRun {
                 signOut(signed);
                 return;
             }
-            Verdict proof = contained(new Reader(signed, false), before);
+            Reader reader = new Reader(signed, false);
+            chosenServices(reader);
+            Verdict proof = contained(reader, before);
             proof.require();
             findObjects(signed);
             store(before);
@@ -420,7 +422,9 @@ final class CpWriteRun implements VendorDriver.VendorRun {
             }
             for (String token : tokens) {
                 if (token.startsWith("uid:")) {
-                    if (!live.remove(token.substring(4))) {
+                    String uid = token.substring(4);
+                    if (!live.remove(uid) || chosenService(uid).filter(wanted -> !asPlanned(reader.object(uid), wanted))
+                            .isPresent()) {
                         return false;
                     }
                 }
@@ -438,6 +442,56 @@ final class CpWriteRun implements VendorDriver.VendorRun {
             }
             return live.isEmpty();
         });
+    }
+
+    // ---- the existing services the plan chose with a protocol handler --------------------------------------------
+
+    /** The approved choice this UID stands for; empty for a plain service, whose order entry holds its UID only. */
+    private Optional<RuleChangeDigest.WriteObject> chosenService(String uid) {
+        return order.objects().stream().filter(object -> object.type() != null && uid.equals(object.reusedUid()))
+                .findFirst();
+    }
+
+    /** Still this type, this port and no source port; its handler may be another one. */
+    private static boolean asPlanned(CpObject now, RuleChangeDigest.WriteObject wanted) {
+        return now.type().equals(wanted.type()) && wanted.value().equals(text(now.json(), "port"))
+                && !CpParsers.hasSourcePort(now.json());
+    }
+
+    /**
+     * An old rule with service Any holds whatever stands in the new one, so the proof alone would not see that a chosen
+     * service is another port by now. The proof reads the same objects, each once.
+     */
+    private void chosenServices(Reader reader) {
+        for (RuleChangeDigest.WriteObject object : order.objects()) {
+            if (object.type() != null && object.reusedUid() != null
+                    && !asPlanned(reader.object(object.reusedUid()), object)) {
+                frame.tell("compare the chosen service with the plan", object.name(),
+                        "its type, port or source port is not what the plan showed");
+                throw RunStop.stopped("PLAN_CHANGED");
+            }
+        }
+    }
+
+    /** Whether a service cell of the narrowed rule names this service, itself or in a group. */
+    private static boolean inCell(Reader reader, JsonNode cell, String uid) {
+        if (uids(cell).contains(uid)) {
+            return true;
+        }
+        List<String> pending = new ArrayList<>(elements(cell).stream()
+                .filter(element -> !ANY_TYPE.equals(element.path("type").asText()))
+                .map(CpParsers::reference).filter(Objects::nonNull).toList());
+        Set<String> seen = new HashSet<>();
+        while (!pending.isEmpty()) {
+            String next = pending.remove(pending.size() - 1);
+            if (next.equals(uid)) {
+                return true;
+            }
+            if (seen.add(next) && "service-group".equals(reader.object(next).type())) {
+                pending.addAll(uids(reader.object(next).json().path("members")));
+            }
+        }
+        return false;
     }
 
     // ---- step 6: the containment proof --------------------------------------------------------------------------
@@ -459,12 +513,22 @@ final class CpWriteRun implements VendorDriver.VendorRun {
         }
     }
 
-    /** No planned rule wider than the narrowed one, both sides read from the manager now. */
+    /**
+     * No planned rule wider than the narrowed one, both sides read from the manager now. A chosen service with a protocol
+     * handler that the narrowed rule holds itself is inside without a look at what it is.
+     */
     private Verdict contained(Reader reader, Before before) {
+        Set<String> held = new HashSet<>();
+        for (RuleChangeDigest.WriteObject object : order.objects()) {
+            if (object.type() != null && object.reusedUid() != null && !negate(before.json(), "service")
+                    && inCell(reader, before.json().path("service"), object.reusedUid())) {
+                held.add("uid:" + object.reusedUid());
+            }
+        }
         List<Containment.Cell> old = new ArrayList<>();
         for (String column : COLUMNS) {
-            boolean narrowed = order.rules().stream()
-                    .anyMatch(rule -> !tokens(rule, column).stream().allMatch(token -> token.startsWith("same:")));
+            boolean narrowed = order.rules().stream().anyMatch(rule -> !tokens(rule, column).stream()
+                    .allMatch(token -> token.startsWith("same:") || held.contains(token)));
             old.add(narrowed ? new Containment.Cell(false, negate(before.json(), column),
                     elements(before.json().path(column)).stream().map(reader::resolve).toList())
                     : Containment.Cell.of(List.of(ResolvedObject.UNKNOWN)));
@@ -476,14 +540,16 @@ final class CpWriteRun implements VendorDriver.VendorRun {
         for (RuleChangeDigest.NewRule rule : order.rules()) {
             List<Containment.Cell> cells = new ArrayList<>();
             for (String column : COLUMNS) {
-                List<String> tokens = tokens(rule, column);
+                List<String> tokens = tokens(rule, column).stream().filter(token -> !held.contains(token)).toList();
                 if (tokens.stream().allMatch(token -> token.startsWith("same:"))) {
                     cells.add(Containment.Cell.unchanged());
                     continue;
                 }
                 cells.add(Containment.Cell.of(tokens.stream().map(token -> {
                     if (token.startsWith("uid:")) {
-                        return reader.resolve(token.substring(4));
+                        String existing = token.substring(4);
+                        return chosenService(existing).isPresent() ? reader.withHandler(existing)
+                                : reader.resolve(existing);
                     }
                     String uid = objectUids.get(token.substring(4));
                     return uid != null ? reader.resolve(uid) : planned(newObject(token.substring(4)));
@@ -541,6 +607,27 @@ final class CpWriteRun implements VendorDriver.VendorRun {
             return resolve(uid, new HashSet<>());
         }
 
+        /**
+         * A service the plan chose with its protocol handler, in a new rule: its port, when nothing but the handler says
+         * more. When something does, the proof cannot tell, unless the narrowed rule holds every service.
+         */
+        private ResolvedObject withHandler(String uid) {
+            CpObject object = object(uid);
+            Optional<String> more = CpParsers.notPlainBesideHandler(object.json());
+            String port = text(object.json(), "port");
+            ResolvedObject out = more.isPresent() || port == null ? ResolvedObject.UNKNOWN
+                    : planned(new RuleChangeDigest.WriteObject(object.type(), object.name(), port, uid));
+            more.ifPresent(field -> frame.note("a chosen service holds a field beside its port and handler: " + field));
+            if (out instanceof ResolvedObject.Unknown) {
+                if (unreadable.isEmpty()) {
+                    unreadable = object.name();
+                }
+            } else {
+                fact("T2", "READ_" + object.type().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "_"), "YES");
+            }
+            return out;
+        }
+
         /** An object of a rule as the rule answer shows it: the manager's Any needs no read. */
         private ResolvedObject resolve(JsonNode element) {
             return ANY_TYPE.equals(element.path("type").asText()) ? ResolvedObject.ANY
@@ -584,10 +671,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
     /** W1: an existing object with the planned value is used; a name that stands for something else stops the job. */
     private void findObjects(Signed signed) {
         Reader reader = new Reader(signed, false);
-        for (RuleChangeDigest.WriteObject object : order.objects()) {
-            if (object.type() == null) {
-                continue;
-            }
+        for (RuleChangeDigest.WriteObject object : newObjects()) {
             int seq = seq("OBJECT", object.name());
             if ("host".equals(object.type()) || "network".equals(object.type())) {
                 String address = "host".equals(object.type()) ? object.value()
@@ -705,8 +789,8 @@ final class CpWriteRun implements VendorDriver.VendorRun {
                 throw RunStop.stopped("COMMENT_NOT_KEPT");
             }
         }
-        for (RuleChangeDigest.WriteObject object : order.objects()) {
-            if (object.type() == null || objectUids.containsKey(object.name())) {
+        for (RuleChangeDigest.WriteObject object : newObjects()) {
+            if (objectUids.containsKey(object.name())) {
                 continue;
             }
             CpRuleChangeClient.Created created = change(seq("OBJECT", object.name()), Step.OBJECT_CREATE,
@@ -835,10 +919,11 @@ final class CpWriteRun implements VendorDriver.VendorRun {
         if (!placed) {
             failed.add("RULE_ORDER_DIFFERS");
         }
-        for (RuleChangeDigest.WriteObject object : order.objects()) {
-            if (object.type() == null) {
-                continue;
-            }
+        if (order.objects().stream().anyMatch(object -> object.type() != null && object.reusedUid() != null
+                && !asPlanned(reader.object(object.reusedUid()), object))) {
+            failed.add("OBJECT_DIFFERS");
+        }
+        for (RuleChangeDigest.WriteObject object : newObjects()) {
             CpObject now = reader.object(objectUids.get(object.name()));
             boolean value = holds(now, object);
             if (createdObjects.contains(object.name())) {
@@ -1025,10 +1110,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
         boolean rulesGone = rulebase(read, before.layer(), true).rules().stream().map(CpRulebasePage.Row::uid).toList()
                 .equals(before.ruleUids());
         boolean objectsGone = true;
-        for (RuleChangeDigest.WriteObject object : order.objects()) {
-            if (object.type() == null) {
-                continue;
-            }
+        for (RuleChangeDigest.WriteObject object : newObjects()) {
             if (createdObjects.contains(object.name())) {
                 String uid = objectUids.get(object.name());
                 Reply<CpObject> found = frame.followUp("read an object", object.name(),
@@ -1154,7 +1236,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
             Signed read = signIn(batch, true, true);
             CpTask.State end = accepted(publish) ? follow(read, publish.detail()) : CpTask.State.UNKNOWN;
             if (end == CpTask.State.SUCCEEDED && before.isPresent() && createdRules.size() == order.rules().size()
-                    && objectUids.size() == newObjects()) {
+                    && objectUids.size() == newObjects().size()) {
                 prove(read, before.get(), true);
                 proven = true;
             }
@@ -1318,12 +1400,13 @@ final class CpWriteRun implements VendorDriver.VendorRun {
     }
 
     private RuleChangeDigest.WriteObject newObject(String name) {
-        return order.objects().stream().filter(object -> object.type() != null && object.name().equals(name))
+        return newObjects().stream().filter(object -> object.name().equals(name))
                 .findFirst().orElseThrow(() -> RunStop.stopped("ORDER_HAS_NO_SUCH_ITEM"));
     }
 
-    private long newObjects() {
-        return order.objects().stream().filter(object -> object.type() != null).count();
+    /** The objects this job creates; every other one of the order has the UID of an existing object. */
+    private List<RuleChangeDigest.WriteObject> newObjects() {
+        return order.objects().stream().filter(object -> object.type() != null && object.reusedUid() == null).toList();
     }
 
     // ---- small things -------------------------------------------------------------------------------------------

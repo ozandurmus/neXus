@@ -92,6 +92,9 @@ export const counted = (run: RuleRunView, state: string) => run.rules.filter((ru
 /** Rules the run is finished with: everything but not sent and being sent. */
 export const handled = (rules: readonly RuleRunRule[]) => rules.filter((r) => isRule(r) && r.state !== "PLANNED" && r.state !== "INTENT").length;
 
+/** The manager's own text to a refused request, marked as such. */
+export const managerSaid = (text: string): string => `The manager's words: ${text}`;
+
 /** What a row of the run is called: a rule by its name, an object or label with its kind, and what was used instead. */
 export function rowName(row: RuleRunRule): string {
   const name = row.name ?? row.uid ?? `line ${row.line}`;

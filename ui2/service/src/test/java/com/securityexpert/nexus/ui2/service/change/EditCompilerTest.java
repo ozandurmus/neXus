@@ -51,6 +51,7 @@ class EditCompilerTest {
     private String vendor = "CP", containerName = "domain-one", listedAt = LISTED_AT, action = "Accept";
     private Boolean enabled = true;
     private boolean negatedSource, negatedDestination, negatedService;
+    private List<String> oldService = List.of("svc-low");
     private String sectionSource = "CP access layer", parentRule;
     private String incompleteList;
 
@@ -102,7 +103,7 @@ class EditCompilerTest {
     }
 
     private PolicySnapshot.Rule anchorRule() {
-        return rule(ANCHOR, 7, "wide-rule", List.of("net-users"), List.of("net-servers"), List.of("svc-low"), "old text",
+        return rule(ANCHOR, 7, "wide-rule", List.of("net-users"), List.of("net-servers"), oldService, "old text",
                 action, enabled, extras);
     }
 
@@ -252,9 +253,9 @@ class EditCompilerTest {
     }
 
     @Test
-    void aServiceWithASourcePortOrHandlerAndAHostWithASecondFamilyAreNotEqual() {
+    void aServiceWithASourcePortAndAHostWithASecondFamilyAreNotEqual() {
         listed("s1", "special", "service-tcp", "port: 443", "source-port: 1000");
-        listed("s2", "handled", "service-tcp", "port: 443", "protocol: HTTPS");
+        listed("s2", "special-handled", "service-tcp", "port: 443", "source-port: 1000", "protocol: HTTPS");
         listed("h1", "dual", "host", "ipv4-address: 192.0.2.10", "ipv6-address: 2001:db8::1");
 
         var plan = plan();
@@ -262,8 +263,119 @@ class EditCompilerTest {
 
         assertEquals(NEW, rule.service().get(0).state());
         assertEquals(NEW, rule.destination().get(0).state());
-        var warning = plan.warnings().stream().filter(w -> w.code().equals("SERVICE_NOT_USED")).findFirst().orElseThrow();
-        assertTrue(warning.text().contains("handled, special"));
+        assertEquals("Not used, as they carry a source port: special, special-handled. The manager may refuse a second "
+                + "service on tcp 443.", text(plan, "SERVICE_NOT_USED"));
+    }
+
+    // ---- an existing service with a protocol handler (Product Owner 2026-12-30) ----
+
+    private static final CellTerm SYSLOG = new CellTerm.Port(CellTerm.Protocol.UDP, 514);
+
+    private static String text(EditPlan plan, String code) {
+        var texts = plan.warnings().stream().filter(w -> w.code().equals(code)).map(EditPlan.Notice::text).toList();
+        assertEquals(1, texts.size(), plan.warnings()::toString);
+        return texts.get(0);
+    }
+
+    @Test
+    void ofSixServicesOnThePortTheUsualOneIsChosenAndNoneIsMade() {
+        for (String name : List.of("Zulu", "HTTPS", "alpha", "https", "https_proxy", "bravo")) {
+            listed("s-" + name, name, "service-tcp", "port: 443", "protocol: HTTPS");
+        }
+        listed("s-source", "special", "service-tcp", "port: 443", "source-port: 1000");
+
+        var plan = plan();
+        var entry = plan.rules().get(0).service().get(0);
+
+        assertEquals(FOUND, entry.state());
+        assertEquals("https", entry.name());
+        assertEquals("s-https", entry.uid());
+        assertEquals("HTTPS", entry.handler());
+        assertEquals(List.of("alpha", "bravo", "HTTPS", "https_proxy", "Zulu"),
+                entry.others().stream().map(EditPlan.Other::name).toList());
+        assertEquals(inside(), plan.rules().get(0).notWider());
+        assertEquals(List.of("host", "host"), plan.newObjects().stream().map(EditPlan.NewObject::type).toList());
+        assertEquals("For tcp 443 the existing service https is used. It has the protocol handler HTTPS, which can also "
+                + "let through the extra connections that belong to its protocol.", text(plan, "SERVICE_WITH_HANDLER"));
+        assertEquals("Not used, as they carry a source port: special.", text(plan, "SERVICE_NOT_USED"));
+        assertTrue(plan.refusals().isEmpty(), plan.refusals()::toString);
+    }
+
+    @Test
+    void withoutAUsualNameTheFirstByNameIsChosenAndAPlainServiceComesBeforeAll() {
+        listed("s1", "zulu", "service-tcp", "port: 443", "protocol: HTTPS");
+        listed("s2", "bravo", "service-tcp", "port: 443", "protocol: HTTPS");
+        assertEquals("bravo", plan().rules().get(0).service().get(0).name());
+
+        listed("s3", "zz-plain", "service-tcp", "port: 443");
+        listed("s4", "https", "service-tcp", "port: 443", "protocol: HTTPS");
+        var plan = plan();
+
+        assertEquals("zz-plain", plan.rules().get(0).service().get(0).name());
+        assertNull(plan.rules().get(0).service().get(0).handler());
+        assertEquals("Not used, as they carry a source port or a protocol handler: bravo, https, zulu.",
+                text(plan, "SERVICE_NOT_USED"));
+        assertFalse(codes(plan.warnings()).contains("SERVICE_WITH_HANDLER"));
+    }
+
+    @Test
+    void aRangeThatHoldsThePortAndTheOtherProtocolAreNotChosen() {
+        listed("s1", "web-range", "service-tcp", "port: 440-450", "protocol: HTTPS");
+        listed("s2", "quic", "service-udp", "port: 443", "protocol: QUIC");
+
+        var plan = plan();
+
+        assertEquals(NEW, plan.rules().get(0).service().get(0).state());
+        assertTrue(plan.warnings().isEmpty(), plan.warnings()::toString);
+    }
+
+    @Test
+    void theOnlyServiceOnUdp514IsUsedUnderAnOldRuleWithAnyService() {
+        oldService = List.of("any");
+        listed("s1", "syslog", "service-udp", "port: 514", "protocol: SYSLOG");
+
+        var plan = plan(add(CLIENT, SERVER, SYSLOG));
+
+        assertEquals("s1", plan.rules().get(0).service().get(0).uid());
+        assertEquals(inside(), plan.rules().get(0).notWider());
+    }
+
+    /** What the old rule holds cannot be read as a port; the same service on both sides is inside all the same. */
+    @Test
+    void theSameServiceInTheOldRuleIsInsideAlsoInAGroup() {
+        listed("s1", "syslog", "service-udp", "port: 514", "protocol: SYSLOG");
+        object("s1", "syslog", "service", "protocol: udp", "port: 514", "exp: synthetic");
+        objects.put(ref("grp"), new PolicySnapshot.PolicyObject(ref("grp"), "grp-log", "service-group",
+                List.of(ref("s1")), List.of(), "RESOLVED"));
+        for (String held : List.of("s1", "grp")) {
+            oldService = List.of(held);
+
+            var plan = plan(add(CLIENT, SERVER, SYSLOG));
+
+            assertEquals(inside(), plan.rules().get(0).notWider(), held);
+        }
+        // Another service of the same rule is still compared.
+        assertEquals("CANNOT_TELL", plan(add(CLIENT, SERVER, SYSLOG, HTTPS)).rules().get(0).notWider().state());
+    }
+
+    @Test
+    void aChosenServiceOutsideTheOldRuleIsWider() {
+        listed("s1", "syslog", "service-udp", "port: 514", "protocol: SYSLOG");
+
+        var plan = plan(add(CLIENT, SERVER, SYSLOG));
+
+        assertEquals(List.of("WIDER_THAN_OLD_RULE"), codes(plan.refusals()));
+        assertEquals("WIDER", plan.rules().get(0).notWider().state());
+    }
+
+    @Test
+    void aStandingRuleWithTheChosenServiceIsAlreadyThere() {
+        listed("s-https", "https", "service-tcp", "port: 443", "protocol: HTTPS");
+        host("h-client", "client", "198.51.100.10");
+        host("h-server", "server", "192.0.2.10");
+        standing("u-1", 6, REQUEST);
+
+        assertEquals(EditPlan.RuleState.ALREADY_THERE, plan().rules().get(0).state());
     }
 
     @Test

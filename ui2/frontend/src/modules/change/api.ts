@@ -152,6 +152,8 @@ export interface RuleWriteJobRule {
   readonly name: string | null; readonly comment: string | null; readonly action: string | null;
   readonly source: RuleWriteJobCell; readonly destination: RuleWriteJobCell; readonly service: RuleWriteJobCell;
   readonly state: string; readonly note: string | null;
+  /** Of a refused item: what the manager said, withheld in the masked view; also below. */
+  readonly managerWords?: string | null;
 }
 /** The order of a write job: every new rule goes directly above the narrowed rule. */
 export interface RuleJobWrite {
@@ -160,8 +162,8 @@ export interface RuleJobWrite {
   readonly realRunBlockedBy?: readonly string[];
   readonly anchorNumber: number | null; readonly anchorName: string | null; readonly changes: number;
   readonly rules: readonly RuleWriteJobRule[];
-  readonly objects: readonly { readonly name: string; readonly type: string; readonly value: string; readonly state: string; readonly note: string | null; readonly usedName?: string | null }[];
-  readonly label: { readonly comment: string; readonly changed: boolean; readonly state: string; readonly note: string | null } | null;
+  readonly objects: readonly { readonly name: string; readonly type: string; readonly value: string; readonly state: string; readonly note: string | null; readonly usedName?: string | null; readonly managerWords?: string | null }[];
+  readonly label: { readonly comment: string; readonly changed: boolean; readonly state: string; readonly note: string | null; readonly managerWords?: string | null } | null;
   readonly warnings: readonly { readonly code: string; readonly text: string }[];
   /** Panorama only: what the rehearsal of this order has to show, each line proven or open. */
   readonly rehearsalFacts?: readonly { readonly lines: string; readonly words: string; readonly proven: boolean; readonly acceptedBy?: string | null }[];
@@ -210,6 +212,8 @@ export interface RuleRunRule {
   readonly usedName?: string | null;
   /** Of a CREATE job only: the UID the manager gave the rule it created again; `uid` stays the old one. */
   readonly createdUid?: string | null;
+  /** Of a refused item: what the manager said, withheld in the masked view. */
+  readonly managerWords?: string | null;
 }
 export interface RuleRunView {
   readonly jobId: string; readonly state: string; readonly reason: string | null; readonly engineJobId: string | null;

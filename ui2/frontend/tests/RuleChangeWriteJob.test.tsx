@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RuleChangeScreen } from "../src/product-modules/change/manifest";
+import { ManagerWords } from "../src/product-modules/change/RunDone";
 import type { RuleJobView, RuleJobWrite, RuleRunView } from "../src/modules/change/api";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 
@@ -100,6 +101,24 @@ describe("a job that writes new rules", { timeout: 20_000 }, () => {
     // None of the parts of a rule list.
     expect(screen.queryByText("The list")).toBeNull();
     expect(screen.queryByText(/per commit or publish/)).toBeNull();
+  });
+
+  it("shows what the manager said beside the refused object and nowhere else", async () => {
+    const refused = { state: "REFUSED", note: "REFUSED_err_validation_failed", managerWords: "Validation failed; warnings: the port is in use" };
+    api(routes(view({ state: "STOPPED" }, { objects: [
+      { name: "UDP514", type: "service-udp", value: "514", ...refused },
+      { name: "TCP443", type: "service-tcp", value: "443", state: "TAKEN_BACK", note: null },
+    ] })));
+    at("/m/change/rule-jobs/job-1");
+    const rows = within(await screen.findByRole("table", { name: "New objects" })).getAllByRole("row");
+    expect(rows[1]).toHaveTextContent("The manager's words: Validation failed; warnings: the port is in use");
+    expect(rows[2]).not.toHaveTextContent("The manager's words");
+  });
+
+  it("lists what the manager said to the refused rules of any other job", () => {
+    const rule = (line: number, over: object) => ({ batch: 1, line, uid: `uid-${line}`, name: `RULE-${line}`, state: "PROVEN", note: null, ...over });
+    render(<ManagerWords run={run({ rules: [rule(1, {}), rule(2, { state: "REFUSED", managerWords: "The object is locked" })] })} />);
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["RULE-2. The manager's words: The object is locked"]);
   });
 
   it("offers only the rehearsal until one has ended done, and approves as the other jobs do", async () => {

@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.stream.Collectors;
 
 import javax.net.ssl.SSLHandshakeException;
 
@@ -32,6 +33,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository.Certificate;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRefusal;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
@@ -568,7 +570,28 @@ public final class CpRuleChangeClient implements AutoCloseable {
         if (line.isWrite()) {
             journal.accept(sha256(body));
         }
-        return result(exchange(command, body, session.sid(), timeout), parser);
+        Exchange exchange = exchange(command, body, session.sid(), timeout);
+        CpResult<T> result = result(exchange, parser);
+        return line.isWrite() && result instanceof CpResult.Refused<T> refused && refused.sent()
+                ? new CpResult.Refused<>(refused.code(), words(exchange.body(), session.sid()), true) : result;
+    }
+
+    /**
+     * What the manager said to a refused change: its message, then the texts of its warnings, errors and blocking errors.
+     * One line without control characters and without the session's own id, cut at the length that is kept.
+     */
+    private static String words(JsonNode answer, String sid) {
+        List<String> said = new ArrayList<>();
+        said.add(answer.path("message").asText(""));
+        said.addAll(complaints(answer));
+        String text = said.stream().map(one -> one.replace(sid, "[session]")
+                .replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+", " ").strip()).filter(one -> !one.isEmpty())
+                .collect(Collectors.joining("; "));
+        if (text.length() <= RuleChangeLiveLines.REFUSAL_TEXT) {
+            return text;
+        }
+        int end = RuleChangeLiveLines.REFUSAL_TEXT;
+        return text.substring(0, Character.isHighSurrogate(text.charAt(end - 1)) ? end - 1 : end);
     }
 
     private static String sha256(ObjectNode body) {
