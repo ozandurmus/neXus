@@ -63,26 +63,35 @@ public class DiscoveryRefreshScheduler {
 
     /** Failure reason for a run whose job ended (cancelled, rejected, failed) before the run itself finished. */
     static final String JOB_ENDED_REASON = "failure_reason_class:job ended before the run finished";
+    static final String NO_JOB_REASON = "failure_reason_class:" + DiscoveryRunService.REASON_NO_JOB;
 
     /**
-     * Closes discovery runs whose job is already terminal. Such a run would otherwise stay REQUESTED or RUNNING forever
-     * and the not-exists guard below would skip its manager in every later window (2026-10-21: five runs whose jobs
-     * were cancelled for a skipped window stopped discovery and policy refresh for thirteen days).
+     * Closes discovery runs that can no longer finish: the job is already terminal (cancelled, rejected, failed) or no job
+     * was ever created for the run. Such a run would otherwise stay REQUESTED or RUNNING forever and the not-exists guard
+     * below would skip its manager in every later window (2026-10-21: five runs whose jobs were cancelled for a skipped
+     * window stopped discovery and policy refresh for thirteen days; 2026-12-30: a refused start left a run without a job).
+     * A run without {@code job_id} is closed only when no job that targets it is still open or ended within 15 minutes.
      *
      * @return the number of runs closed
      */
     int closeRunsWithEndedJobs() {
         return tx.inTransaction(dsl -> dsl.execute("update discovery_run r set state = 'FAILED', finished_at = now(), "
-                + "outcome_summary = jsonb_build_object({0}::text, 1) where r.finished_at is null and exists ("
+                + "outcome_summary = jsonb_build_object(case when r.job_id is null then {1}::text else {0}::text end, 1) "
+                + "where r.finished_at is null and (exists ("
                 + "select 1 from jobs j where j.job_id = r.job_id "
                 + "and j.state in ('COMPLETED', 'FAILED', 'REJECTED', 'CANCELLED', 'RECONCILED') "
-                + "and coalesce(j.finished_at, j.submitted_at) < now() - interval '15 minutes')", JOB_ENDED_REASON));
+                + "and coalesce(j.finished_at, j.submitted_at) < now() - interval '15 minutes') "
+                + "or (r.job_id is null and r.created_at < now() - interval '15 minutes' and not exists ("
+                + "select 1 from jobs j where j.target_kind = 'discovery_run' and j.target_ref = r.run_id "
+                + "and (j.state not in ('COMPLETED', 'FAILED', 'REJECTED', 'CANCELLED', 'RECONCILED') "
+                + "or coalesce(j.finished_at, j.submitted_at) >= now() - interval '15 minutes'))))",
+                JOB_ENDED_REASON, NO_JOB_REASON));
     }
 
     /** @return the number of runs admitted */
     public int refreshAll() {
         int closed = closeRunsWithEndedJobs();
-        if (closed > 0) LOG.warning("[DISCOVERY_REFRESH] closed " + closed + " run(s) whose job had already ended");
+        if (closed > 0) LOG.warning("[DISCOVERY_REFRESH] closed " + closed + " run(s) that could no longer finish");
         List<Record> targets = tx.inTransaction(dsl -> dsl.fetch(
                 "select distinct on (r.vendor, r.management_address) r.vendor, r.management_address, r.credential_reference_id, "
                         + "(latest.state = 'FAILED' and latest.outcome_summary @> "
