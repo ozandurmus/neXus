@@ -1,5 +1,8 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -8,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyCounterSampleRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
 import com.securityexpert.nexus.ui2.persistence.rouledger.JooqRouLedgerRepository;
 import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository;
@@ -46,7 +51,12 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
  * The rule history (added or modified inside the day, first captures excluded) decides {@code RULE_CHANGED}; a change recorded
  * after the day was computed is picked up by recomputing the day.</p>
  *
- * <p><b>Fail-closed.</b> A snapshot or history that cannot be read writes no coverage and raises
+ * <p><b>Counters.</b> The stored counter samples (V406, Check Point only today) turn a would-be {@code COVERED} day of a rule with
+ * no attributed row into {@code LOG_COUNTER_MISMATCH} when the counter rose between two samples of that day
+ * ({@link RouCounterCoverage}). {@code COUNTER_COVERED} is never written here: Check Point zero counters cover nothing, and no
+ * other vendor has stored samples yet.</p>
+ *
+ * <p><b>Fail-closed.</b> A snapshot, history or counter store that cannot be read writes no coverage and raises
  * {@link CoverageUnavailableException}; nothing is ever written as {@code COVERED} on a guess. A rule with no ledger key
  * (7.1: ASA, a Check Point rule without uid) or whose key two rules share gets no row. A day with no upload gets no rows (the
  * day's old rows are removed).</p>
@@ -56,7 +66,7 @@ public class RouCoverageService {
     static final String ACTOR = "system:rou-coverage";
 
     /** Why a day could not be computed; the day's coverage is left untouched. */
-    public enum Unavailable { SNAPSHOT_UNREADABLE, SNAPSHOT_NOT_FOUND, HISTORY_UNREADABLE }
+    public enum Unavailable { SNAPSHOT_UNREADABLE, SNAPSHOT_NOT_FOUND, HISTORY_UNREADABLE, COUNTERS_UNREADABLE }
 
     /** The named error of an unreadable snapshot or history. The message carries the word and the exception class only. */
     public static final class CoverageUnavailableException extends RuntimeException {
@@ -84,6 +94,12 @@ public class RouCoverageService {
         List<PolicySnapshotRepository.RuleChange> changesInDay(String policyId, Instant dayStart, Instant dayEnd);
     }
 
+    /** Port: SHA-256 hex digests of the history rule keys whose stored hit counter rose between two samples inside {@code [from, to)}. */
+    @FunctionalInterface
+    public interface Counters {
+        Set<String> increasedIn(String policyId, Instant from, Instant to);
+    }
+
     /** What one recompute did (counts only). */
     public record DayResult(LocalDate day, int uploads, int rulesWritten, int rulesWithoutKey, int rulesWithSharedKey,
             SnapshotBasis basis, Map<CoverageWord, Integer> words) {}
@@ -95,6 +111,7 @@ public class RouCoverageService {
     private final Snapshots snapshots;
     private final History history;
     private final RouLogSettingTable logTable;
+    private final Counters counters;
     /** The unattributable-row tolerance in basis points, read at the start of each recompute (the operator setting, D9). */
     private final java.util.function.IntSupplier toleranceBp;
 
@@ -102,7 +119,8 @@ public class RouCoverageService {
     @Autowired
     public RouCoverageService(TransactionBoundary transactions, PolicyQueryService policies, RouLedgerSettingsService settings) {
         this(new JooqRouLedgerRepository(transactions), policies::find, historyOf(new PolicySnapshotRepository(transactions)),
-            new RouLogSettingTable(), () -> settings.evidence().toleranceBp());
+            new RouLogSettingTable(), () -> settings.evidence().toleranceBp(),
+            new PolicyCounterSampleRepository(transactions)::increasedRuleKeys);
     }
 
     /** A fixed tolerance as a ratio in [0, 1] (tests); it is held as whole basis points. */
@@ -113,6 +131,12 @@ public class RouCoverageService {
 
     public RouCoverageService(RouLedgerRepository repository, Snapshots snapshots, History history, RouLogSettingTable logTable,
             java.util.function.IntSupplier toleranceBp) {
+        this(repository, snapshots, history, logTable, toleranceBp, (id, from, to) -> Set.of());
+    }
+
+    public RouCoverageService(RouLedgerRepository repository, Snapshots snapshots, History history, RouLogSettingTable logTable,
+            java.util.function.IntSupplier toleranceBp, Counters counters) {
+        this.counters = Objects.requireNonNull(counters, "counters");
         this.repository = Objects.requireNonNull(repository, "repository");
         this.snapshots = Objects.requireNonNull(snapshots, "snapshots");
         this.history = Objects.requireNonNull(history, "history");
@@ -163,6 +187,11 @@ public class RouCoverageService {
         for (Section section : snapshot.sections()) {
             for (Rule rule : section.rules()) RouRuleKeys.of(snapshot, section, rule).ifPresent(key -> keyCount.merge(key, 1, Integer::sum));
         }
+        // A sealed upload's daily rows are folded away, so "no row" cannot be shown for its day: no mismatch then.
+        Set<String> increased = uploads.stream().allMatch(upload -> "LIVE".equals(upload.status()))
+            ? read(Unavailable.COUNTERS_UNREADABLE, () -> counters.increasedIn(scope, dayStart, dayStart.plus(1, ChronoUnit.DAYS)))
+            : Set.of();
+        Set<String> attributed = increased.isEmpty() ? Set.of() : repository.ruleKeysWithRows(scope, day);
         List<CoverageRow> rows = new ArrayList<>();
         Map<CoverageWord, Integer> words = new EnumMap<>(CoverageWord.class);
         int withoutKey = 0, shared = 0;
@@ -175,13 +204,24 @@ public class RouCoverageService {
                     || rule.uuid() != null && !rule.uuid().isEmpty() && changedKeys.contains("uuid:" + rule.uuid());
                 var verdict = RouCoverageEngine.evaluate(new RouCoverageEngine.RuleFacts(logTable.classify(vendor, rule),
                     RouEnforcingGateways.of(snapshot, rule), changed), evidence);
-                rows.add(new CoverageRow(key.get(), day, verdict.word(), verdict.missingGateways(), basis));
-                words.merge(verdict.word(), 1, Integer::sum);
+                CoverageWord word = RouCounterCoverage.word(verdict.word(), attributed.contains(key.get()),
+                    rule.uuid() != null && !rule.uuid().isEmpty() && increased.contains(digest("uuid:" + rule.uuid())), false);
+                rows.add(new CoverageRow(key.get(), day, word, verdict.missingGateways(), basis));
+                words.merge(word, 1, Integer::sum);
             }
         }
         rows.sort(Comparator.comparing(CoverageRow::ruleKey));
         repository.replaceCoverage(actor, scope, day, rows);
         return new DayResult(day, uploads.size(), rows.size(), withoutKey, shared, basis, words);
+    }
+
+    /** The sample store's rule key of a history rule key (V406: SHA-256 of its UTF-8 bytes). */
+    private static String digest(String historyKey) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(historyKey.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 
     /**
@@ -222,7 +262,7 @@ public class RouCoverageService {
 
     /**
      * The covered days of one rule on or after {@code since} (a null {@code since} reads every stored day): only
-     * {@code COVERED} days count (section 6.8; {@code COUNTER_COVERED} joins once its contract is frozen), they need not be
+     * {@code COVERED} days count (section 6.8; {@code COUNTER_COVERED} is not counted: no vendor produces it yet), they need not be
      * consecutive, and no other word ever adds to the count. The calendar span runs from the first to the last day with any
      * coverage row in the window, inclusive, and is returned beside the count; it is 0 when the window holds no row.
      */

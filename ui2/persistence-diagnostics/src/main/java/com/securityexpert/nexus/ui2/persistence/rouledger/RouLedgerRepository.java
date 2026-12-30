@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Storage of the rule object usage ledger (docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md, FROZEN,
@@ -150,6 +151,9 @@ public interface RouLedgerRepository {
 
     /** The registry rows of one scope and day (several when disjoint gateway sets were uploaded). */
     List<StoredUpload> uploadsOfDay(String scope, LocalDate day);
+
+    /** The rule keys with at least one daily row in the day's live uploads (ledger step L11); a sealed day has none left. */
+    Set<String> ruleKeysWithRows(String scope, LocalDate day);
 
     /** Every registry row of one scope, newest day first, as counts only (the summary read). */
     List<UploadSummary> uploadSummaries(String scope);

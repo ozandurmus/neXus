@@ -152,6 +152,23 @@ class PolicyCounterSamplesPostgresTest {
         assertEquals(1, (int) headers.get(0).targetsExpected());
     }
 
+    // ------------------------------------------------------------------ ROU L11: the counter rise of one day
+
+    @Test void aRiseBetweenTwoSamplesOfTheSameDayIsReportedAndNothingElseIs() throws Exception {
+        String policy = policyId();
+        var on = new PolicySnapshotRepository(tx).withCounterSamples(true);
+        assertTrue(on.save(stored(snapshot(policy, "2026-12-08T23:00:00Z", 1)), ACTOR, ACTION));
+        assertTrue(on.save(stored(snapshot(policy, "2026-12-09T06:00:00Z", 10)), ACTOR, ACTION));
+        assertTrue(on.save(stored(snapshot(policy, "2026-12-09T12:00:00Z", 10)), ACTOR, ACTION));
+        var repository = new PolicyCounterSampleRepository(tx);
+        Instant day = Instant.parse("2026-12-09T00:00:00Z");
+        Instant next = day.plus(Duration.ofDays(1));
+        assertTrue(repository.increasedRuleKeys(policy, day, next).isEmpty(), "a rise across the day boundary is not a rise within the day");
+        assertTrue(on.save(stored(snapshot(policy, "2026-12-09T18:00:00Z", 11)), ACTOR, ACTION));
+        assertEquals(2, repository.increasedRuleKeys(policy, day, next).size());
+        assertTrue(repository.increasedRuleKeys(policy, next, next.plus(Duration.ofDays(1))).isEmpty());
+    }
+
     // ------------------------------------------------------------------ CS-15, CS-18: the pruner and the retention-exact read
 
     private static String keyHex(String seed) { return PolicyInsightCounterSamples.digest("uuid:" + seed); }

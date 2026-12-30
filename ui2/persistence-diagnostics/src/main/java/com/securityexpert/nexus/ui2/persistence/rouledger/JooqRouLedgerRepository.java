@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.jooq.DSLContext;
@@ -147,6 +148,13 @@ public final class JooqRouLedgerRepository implements RouLedgerRepository {
                 r.get("digest_sha256", String.class), r.get("status", String.class), r.get("row_count", Long.class),
                 r.get("attributed_count", Long.class), r.get("unattributable_count", Long.class), r.get("not_in_snapshot_count", Long.class),
                 splitOrEmpty(r.get("covered", String.class)))));
+    }
+
+    @Override
+    public Set<String> ruleKeysWithRows(String scope, LocalDate day) {
+        return transactions.inTransaction(dsl -> new LinkedHashSet<>(dsl.fetch("select distinct d.rule_key from rou_ledger_daily d "
+                + "join rou_ledger_upload u on u.upload_id = d.upload_id where u.scope = {0} and u.day = {1}", scope, day)
+            .map(r -> r.get("rule_key", String.class))));
     }
 
     private static List<String> splitOrEmpty(String joined) {

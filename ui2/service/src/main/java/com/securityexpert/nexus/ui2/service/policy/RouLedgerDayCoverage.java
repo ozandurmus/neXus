@@ -99,7 +99,7 @@ public final class RouLedgerDayCoverage {
      * The one rule-day row of section 6.4. The section gives the conditions, not an order between failing ones; this method
      * reports the rule-level cause first (it does not depend on the upload): log off, log unknown, rule changed, then the
      * gateway causes: no enforcing gateway known, a missing enforcing gateway, then unattributable rows.
-     * {@code COUNTER_COVERED} and {@code LOG_COUNTER_MISMATCH} need counter samples and are not produced here.
+     * {@code COUNTER_COVERED} and {@code LOG_COUNTER_MISMATCH} need counter samples; see {@link RouCounterCoverage}.
      * {@code missingGateways} is the number of enforcing gateways the day does not cover, kept on every row.
      */
     public static CoverageRow ruleDay(Result day, String ruleKey, LocalDate ruleDay, Set<String> enforcing, RuleLogSetting log,

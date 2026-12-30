@@ -63,6 +63,14 @@ final class InMemoryRouLedger implements RouLedgerRepository {
         return DeleteOutcome.DELETED;
     }
 
+    @Override public java.util.Set<String> ruleKeysWithRows(String scope, LocalDate day) {
+        var keys = new java.util.LinkedHashSet<String>();
+        for (Held h : uploads.values()) {
+            if (h.upload().scope().equals(scope) && h.upload().day().equals(day)) h.daily().forEach(r -> keys.add(r.ruleKey()));
+        }
+        return keys;
+    }
+
     @Override public List<StoredUpload> uploadsOfDay(String scope, LocalDate day) {
         List<StoredUpload> out = new ArrayList<>();
         for (Held h : uploads.values()) {

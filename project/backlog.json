@@ -821,15 +821,6 @@
       "note": ""
     },
     {
-      "id": "rule_recertification_campaigns__rou_ledger_l11_counters",
-      "category": "policy",
-      "title": "ROU ledger L11: counter-covered days - done when ROU-L13 passes",
-      "status": "planned",
-      "priority": "P1",
-      "target": "ROU_LEDGER_DRAFT",
-      "note": ""
-    },
-    {
       "id": "aci_segmentation_step1__step2a_watch_storage",
       "category": "ui2",
       "title": "ACI 2a watch storage+routes - done when ACIW-1..8 pass",

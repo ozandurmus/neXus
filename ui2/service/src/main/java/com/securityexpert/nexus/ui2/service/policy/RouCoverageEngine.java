@@ -18,8 +18,8 @@ import com.securityexpert.nexus.ui2.service.policy.RouLedgerDayCoverage.RuleLogS
  * from one rule's facts and one day's evidence to exactly one {@link CoverageWord}. It reads no store and writes nothing.
  *
  * <p>Words produced: {@code NOT_LOGGED}, {@code LOG_UNKNOWN}, {@code RULE_CHANGED}, {@code PARTIAL_GATEWAYS},
- * {@code DEGRADED}, {@code COVERED}. {@code COUNTER_COVERED} and {@code LOG_COUNTER_MISMATCH} need counter samples (step L11,
- * contract not frozen) and are never produced here.</p>
+ * {@code DEGRADED}, {@code COVERED}. {@code COUNTER_COVERED} and {@code LOG_COUNTER_MISMATCH} need counter samples (step L11)
+ * and are applied after this verdict by {@link RouCounterCoverage}.</p>
  *
  * <p><b>Precedence</b> when several conditions hold (section 6.4 gives conditions, not an order; this order is pinned by
  * {@code RouCoverageEngineTest}): the rule-level causes first, then the gateway causes.</p>
