@@ -75,6 +75,8 @@ class EstatePrincipalColumnSchemaTest {
                 "rule_change_account_permission.changed_by", "rule_change_manager_certificate.authorized_by",
                 "policy_edit_format_settings.changed_by", "splunk_setting.updated_by",
                 "protected_site_settings.changed_by",
+                "api_access_setting.changed_by", "api_account.created_by", "api_account.changed_by",
+                "api_account_key.created_by", "api_account_key.revoked_by",
                 "ipam_network.zone_set_by", "ipam_network.role_set_by", "ipam_network.environment_set_by",
                 "ipam_label_mapping.updated_by", "ipam_network_label.updated_by", "ipam_vrf_mapping.updated_by", "ipam_vrf_tenant_mapping.updated_by",
                 "zone_matrix_settings.updated_by", "zone_matrix_version.created_by", "zone_matrix_version.published_by", "zone_matrix_version.updated_by"}) {

@@ -108,6 +108,16 @@ class AuditRedactionPolicyTest {
             // splunk_setting (V471): the fixed key, port, switch, the plain index and source type names and when.
             "splunk_setting.setting_id", "splunk_setting.port", "splunk_setting.enabled", "splunk_setting.cp_index",
             "splunk_setting.cp_source_type", "splunk_setting.updated_at",
+            // V502 read-only API accounts: ids, switches, limits, actors, times and, as the frozen contract asks (section 7), the
+            // reasons; the names, purpose, person, addresses and the key digest are redacted.
+            "api_access_setting.setting_id", "api_access_setting.enabled", "api_access_setting.key_validity_days",
+            "api_access_setting.reason", "api_access_setting.changed_by", "api_access_setting.changed_at",
+            "api_account.account_id", "api_account.names_mode", "api_account.enabled", "api_account.requests_per_minute",
+            "api_account.device_lists_per_minute", "api_account.parallel_requests", "api_account.revision",
+            "api_account.reason", "api_account.created_by", "api_account.created_at", "api_account.changed_by",
+            "api_account.changed_at", "api_account_key.key_id", "api_account_key.account_id", "api_account_key.reason",
+            "api_account_key.created_by", "api_account_key.created_at", "api_account_key.expires_at",
+            "api_account_key.revoked_at", "api_account_key.revoked_by", "api_account_key.revoke_reason",
             // artefact_retention_ledger
             "artefact_retention_ledger.artefact_id", "artefact_retention_ledger.event",
             "artefact_retention_ledger.ledger_id", "artefact_retention_ledger.occurred_at",
@@ -1254,7 +1264,10 @@ class AuditRedactionPolicyTest {
             "device_inventory_change.previous_routing_context", 2,
             // V471 Splunk connection: the server address, the account name, the credential reference and the actor.
             "splunk_setting.host", 2, "splunk_setting.user_name", 2, "splunk_setting.credential_reference_id", 2,
-            "splunk_setting.updated_by", 2);
+            "splunk_setting.updated_by", 2,
+            // V502 read-only API accounts: names, purpose, person and addresses of another system; the digest of a key.
+            "api_account.display_name", 2, "api_account.purpose", 2, "api_account.responsible_person", 2,
+            "api_account.allowed_addresses", 2, "api_account_key.key_digest", 1);
 
     private static java.util.Map<String, Integer> declaredRedactions(Object... pairs) {
         java.util.Map<String, Integer> declared = new java.util.LinkedHashMap<>();
