@@ -18,7 +18,9 @@ import { navigateTo } from "../../app-shell/urlParams";
 import { followUpRuleJob, type RuleJobView, type RuleJobWrite, type RuleRunView, type RuleWriteJobCell } from "../../modules/change/api";
 import { m3 } from "../../theme/m3Theme";
 import { TYPE } from "../../theme/tokens";
+import { actorLabel } from "../../ui-kit/presenters";
 import { StatePanel } from "../../ui-kit/States";
+import { formatStamp } from "../../ui-kit/time";
 import { cardSx } from "./RuleJobParts";
 import { errorText, plural, ruleJobPath } from "./ruleChangeModel";
 import { TakeBackButton } from "./TakeBackParts";
@@ -65,7 +67,7 @@ function RehearsalFacts({ facts }: { readonly facts: NonNullable<RuleJobWrite["r
         <TableBody>
           {facts.map((fact) => (
             <TableRow key={fact.words}>
-              {[fact.lines, fact.words, fact.proven ? "Proven" : "Open"].map((value, n) => <TableCell key={n} sx={cellSx}>{value}</TableCell>)}
+              {[fact.lines, fact.words, fact.proven ? "Proven" : fact.acceptedBy ? `Warned, accepted by ${actorLabel(fact.acceptedBy).label}` : "Open"].map((value, n) => <TableCell key={n} sx={cellSx}>{value}</TableCell>)}
             </TableRow>
           ))}
         </TableBody>
@@ -79,9 +81,16 @@ export function ValidationLines({ order }: { readonly order: RuleJobWrite }) {
   const lines = order.validationLines ?? [];
   if (!lines.length) return null;
   const warnings = lines.filter((line) => line.kind === "WARNING").length;
+  const answer = order.validationAnswer;
   return (
     <Card sx={cardSx} data-testid="validation-lines">
       <Typography component="h3" sx={{ ...TYPE.section }}>Validation job lines ({plural(warnings, "warning line")}, {plural(lines.length - warnings, "detail line")})</Typography>
+      {answer ? (
+        <Typography sx={{ ...TYPE.body, overflowWrap: "anywhere" }} data-testid="validation-answer">
+          <strong>{answer.goOn ? "Go on" : "Stop and take my changes back"}</strong>, answered {formatStamp(answer.at)}
+          {answer.by ? ` by ${actorLabel(answer.by).label}` : ""}.{answer.reason ? ` Reason: ${answer.reason}` : ""}
+        </Typography>
+      ) : null}
       <Box sx={{ overflow: "auto", maxHeight: 440 }}>
         <Table size="small" stickyHeader aria-label="Validation job lines">
           <Heads names={["Kind", "The manager's words", "What of this job it names"]} />

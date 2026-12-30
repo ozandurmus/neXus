@@ -27,6 +27,12 @@ public final class PanRehearsalFacts {
         }
     }
 
+    /**
+     * The value of {@link #VALIDATED} when the validation ended OK with warning lines and a person chose to go on. It is
+     * not {@code YES}: the fact is not proven clean and stays open for a real run.
+     */
+    public static final String WARNED_ACCEPTED = "WARNED_ACCEPTED";
+
     public static final Fact SIGN_IN = fact("T1", "SIGN_IN", "P1", "The change account can sign in to Panorama");
     public static final Fact PENDING_AND_LOCKS = fact("T1", "PENDING_AND_LOCKS_READ", "P2",
             "Changes that are not committed and locks are read");

@@ -279,6 +279,12 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
     }
 
     @Override
+    public Optional<ValidationAnswer> takeValidationAnswer(String jobId) {
+        return runs.takeValidationAnswer(jobId, ACTOR)
+                .map(taken -> new ValidationAnswer(taken.goOn(), taken.by(), taken.reason()));
+    }
+
+    @Override
     public long intent(Key key, String requestSha256) {
         return runs.intent(key.jobId(), key.batch(), key.ruleUid(), key.step().name(), key.takeBack(), key.round(),
                 requestSha256);

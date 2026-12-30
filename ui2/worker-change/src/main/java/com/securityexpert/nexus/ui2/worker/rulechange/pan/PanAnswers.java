@@ -186,7 +186,7 @@ final class PanAnswers {
                 throw new PanXml.Unreadable();
             }
             return new PanJob(id, required(job, "status"), required(job, "result"), lines(job, "details"),
-                    lines(job, "warnings"));
+                    lines(job, "warnings"), lines(job, "errors"));
         };
     }
 

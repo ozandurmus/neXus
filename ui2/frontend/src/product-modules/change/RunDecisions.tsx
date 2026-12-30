@@ -26,6 +26,8 @@ const CHOICES: Readonly<Record<Choice, { readonly button: string; readonly confi
   CONTINUE: { button: "Go on", confirm: "Yes, go on", sentence: "Starts the next batch." },
   COMMIT_AGAIN: { button: "Commit again", confirm: "Yes, commit again", sentence: "Checks the change again and sends a new commit for it." },
   COMMIT_ALL: { button: "Commit everything to the manager", confirm: "Yes, commit everything", sentence: "Commits everything that is not committed on the manager, the changes of other administrators included. Nothing is pushed to a firewall." },
+  VALIDATION_GO_ON: { button: "Go on", confirm: "Yes, go on", sentence: "The job goes on as if the validation had passed. It is recorded as warned and accepted by you, not as proven clean." },
+  VALIDATION_TAKE_BACK: { button: "Stop and take my changes back", confirm: "Yes, stop and take back", sentence: "Takes back what was written, proves it, removes our lock and ends the job." },
   TAKE_BACK: { button: "Take back", confirm: "Yes, take back", sentence: "Undoes what was written and not committed, proves it and removes our lock." },
   COMPARE: { button: "Compare with the manager", confirm: "Yes, compare", sentence: "Reads the rules on the manager and says what was found. It changes nothing." },
 };
@@ -73,7 +75,10 @@ export function RunDecisions({ jobId, run, onRun }: { readonly jobId: string; re
   const words = explain(run.reason);
   // The manager refused the commit of our changes only: the person chooses between everything and nothing.
   const askedForAll = run.decisions.includes("COMMIT_ALL");
-  const reasonNeeded = (decision: RuleDecision) => decision === "SETTLE_UNCLEAR" || decision === "COMMIT_ALL";
+  // A validation that ended OK with warning lines: the run holds its lock and what it wrote until a person answers.
+  const warned = run.reason === "WAITING_FOR_VALIDATION_ANSWER";
+  const askedWithReason = (decision: RuleDecision) => decision === "COMMIT_ALL" || decision === "VALIDATION_GO_ON" || decision === "VALIDATION_TAKE_BACK";
+  const reasonNeeded = (decision: RuleDecision) => decision === "SETTLE_UNCLEAR" || askedWithReason(decision);
   const written = counted(run, "WRITTEN") + counted(run, "INTENT");
   const open = counted(run, "UNCLEAR") + written;
   // A write job's label and objects are not rules; the rule counts above never include them.
@@ -103,7 +108,13 @@ export function RunDecisions({ jobId, run, onRun }: { readonly jobId: string; re
         <Typography sx={{ ...TYPE.body }}><strong>What happened.</strong> {words.happened}</Typography>
         <Typography sx={{ ...TYPE.body }}><strong>What to do.</strong> {words.next}</Typography>
       </>}
-      {settled ? null : unclear ? (
+      {settled ? null : warned ? (
+        <Typography sx={{ ...TYPE.body }}>
+          Stays on the manager while you decide: what the job wrote, not committed, and our lock on the device group. The warning lines are below.
+          {run.answerUntil ? ` Everything is taken back when nobody has answered by ${formatStamp(run.answerUntil)}.` : ""}
+          {run.decisions.length === 0 ? " An answer is recorded; the job takes it within seconds." : ""}
+        </Typography>
+      ) : unclear ? (
         <Typography sx={{ ...TYPE.body }}>
           On the manager: {plural(counted(run, "UNCLEAR"), "rule")} unclear, {plural(counted(run, "PROVEN"), "rule")} proven,
           {" "}{plural(written, "rule")} written and not proven, {plural(run.unansweredRequests, "request")} without an answer.
@@ -139,8 +150,8 @@ export function RunDecisions({ jobId, run, onRun }: { readonly jobId: string; re
       ) : null}
       {admin ? run.decisions.filter((d): d is keyof typeof CHOICES => d !== "SETTLE_UNCLEAR").map((d) => (
         <Box key={d} sx={{ display: "flex", gap: 1.5, alignItems: "center", flexWrap: "wrap" }}>
-          {d === "COMMIT_ALL" && asking === d ? (
-            <TextField size="small" fullWidth label="Reason for committing everything" value={reason} inputProps={{ maxLength: 500 }}
+          {askedWithReason(d) && asking === d ? (
+            <TextField size="small" fullWidth label={d === "COMMIT_ALL" ? "Reason for committing everything" : "Reason for your answer"} value={reason} inputProps={{ maxLength: 500 }}
               onChange={(e) => setReason(e.target.value)} />
           ) : null}
           {asking === d

@@ -381,6 +381,24 @@ describe("a job that waits or is unclear", () => {
     expect(calls.find((c) => c.path.endsWith("/decisions"))!.body).toEqual({ decision: "COMMIT_ALL", businessHoursConfirmed: false, reason: "agreed with the team" });
   });
 
+  it("asks go on or take back with a reason while a validation warning waits, and says until when", async () => {
+    const warned = { reason: "WAITING_FOR_VALIDATION_ANSWER", decisions: ["VALIDATION_GO_ON", "VALIDATION_TAKE_BACK"] as const, rules: written, answerUntil: "2026-12-26T11:30:00Z" };
+    const calls = running("WAITING_FOR_PERSON", warned, {}, { "POST /api/v2/change/rule-jobs/job-1/decisions": () => ({ body: run({ state: "WAITING_FOR_PERSON", ...warned, decisions: [] }) }) });
+    at("/m/change/rule-jobs/job-1");
+    const card = await screen.findByTestId("run-decisions");
+    expect(card).toHaveTextContent("Waiting: the manager's validation ended OK with a warning.");
+    expect(card).toHaveTextContent("Everything is taken back when nobody has answered by");
+    expect(card).not.toHaveTextContent("the committed batches");
+    expect(screen.getByRole("button", { name: "Stop and take my changes back" })).toBeInTheDocument();
+    await press("Go on");
+    expect(screen.getByRole("button", { name: "Yes, go on" })).toBeDisabled();
+    expect(calls.some((c) => c.path.endsWith("/decisions"))).toBe(false);
+    fireEvent.change(screen.getByRole("textbox", { name: "Reason for your answer" }), { target: { value: "the warning is known" } });
+    await press("Yes, go on");
+    expect(await screen.findByText(/An answer is recorded/)).toBeInTheDocument();
+    expect(calls.find((c) => c.path.endsWith("/decisions"))!.body).toEqual({ decision: "VALIDATION_GO_ON", businessHoursConfirmed: false, reason: "the warning is known" });
+  });
+
   it("asks for the business hours tick when the server does", async () => {
     let asked = 0;
     const calls = running("WAITING_FOR_PERSON", waiting, {}, {

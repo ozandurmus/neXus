@@ -19,6 +19,7 @@ import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.ChunkedInsert;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeTransitions;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
 import com.securityexpert.nexus.ui2.policy.RehearsalProof;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
@@ -98,6 +99,16 @@ public final class RuleChangeRunRepository {
     }
 
     public enum Approved { DONE, CHANGED_MEANWHILE, MANAGER_BUSY }
+
+    public static final String VALIDATION_GO_ON = "VALIDATION_GO_ON";
+    public static final String VALIDATION_TAKE_BACK = "VALIDATION_TAKE_BACK";
+
+    public record TakenValidationAnswer(boolean goOn, String by, String reason) {
+        @Override
+        public String toString() {
+            return "TakenValidationAnswer[goOn=" + goOn + "]";
+        }
+    }
 
     private final TransactionBoundary transactions;
     private final AuditedTransactionBoundary audited;
@@ -215,7 +226,9 @@ public final class RuleChangeRunRepository {
     public List<EngineRun> engineRuns(String jobId) {
         return transactions.inTransaction(db -> db.fetch("select r.engine_job_id, r.kind, r.at, j.state from ("
                 + "select engine_job_id, 'RUN' as kind, approved_at as at from rule_change_approval where job_id = {0} "
-                + "union all select engine_job_id, decision, decided_at from rule_change_decision where job_id = {0}) r "
+                // An answer to a validation warning goes to the run that waits: it has no engine job of its own.
+                + "union all select engine_job_id, decision, decided_at from rule_change_decision where job_id = {0} "
+                + "and decision not like 'VALIDATION%') r "
                 + "left join jobs j on j.job_id = r.engine_job_id order by r.at, r.engine_job_id", jobId)
                 .map(row -> new EngineRun(row.get("engine_job_id", String.class), row.get("kind", String.class),
                         instant(row, "at"), row.get("state", String.class))));
@@ -626,8 +639,9 @@ public final class RuleChangeRunRepository {
                             + "'EXECUTING')", job.jobId()).isEmpty()) {
                 return false;
             }
-            db.execute("update rule_change_decision set taken_at = now() where job_id = {0} and taken_at is null",
-                    job.jobId());
+            // A validation answer's time of use is the run's alone: it says the run acted on it.
+            db.execute("update rule_change_decision set taken_at = now() where job_id = {0} and taken_at is null "
+                    + "and decision not like 'VALIDATION%'", job.jobId());
             db.execute("update rule_change_job set cancel_requested = false where job_id = {0} and cancel_requested",
                     job.jobId());
             db.execute("insert into rule_change_decision(decision_id, job_id, engine_job_id, decision, reason, "
@@ -636,6 +650,48 @@ public final class RuleChangeRunRepository {
             enqueue(db, engineJobId, vendor, job.jobId(), actor, null, businessHoursConfirmed);
             return true;
         });
+    }
+
+    /**
+     * A person's answer to a validation warning, for the run that waits. No engine job is queued; the row is audited.
+     *
+     * @return false when the job does not wait for it any more, was asked to stop, or was answered already
+     */
+    public boolean answerValidation(String jobId, String decision, String reason, String actor) {
+        return audited.inTransaction(actor, "rule_change_job_decide", db -> {
+            if (db.fetch("select 1 from rule_change_job where job_id = {0} and state = 'WAITING_FOR_PERSON' "
+                    + "and state_reason = {1} for update", jobId,
+                    RuleChangeTransitions.WAITING_FOR_VALIDATION_ANSWER).isEmpty()
+                    || validationAnswerPending(db, jobId)) {
+                return false;
+            }
+            db.execute("insert into rule_change_decision(decision_id, job_id, engine_job_id, decision, reason, "
+                    + "decided_by) values ({0}, {1}, {2}, {3}, {4}, {5})", UUID.randomUUID().toString(), jobId,
+                    UUID.randomUUID().toString(), decision, reason, actor);
+            return true;
+        });
+    }
+
+    /** Whether an answer is given that the waiting run has not used yet. */
+    public boolean validationAnswerPending(String jobId) {
+        return transactions.inTransaction(db -> validationAnswerPending(db, jobId));
+    }
+
+    private static boolean validationAnswerPending(DSLContext db, String jobId) {
+        return !db.fetch("select 1 from rule_change_decision where job_id = {0} and taken_at is null "
+                + "and decision like 'VALIDATION%'", jobId).isEmpty();
+    }
+
+    /** @return the answer to the waiting run, marked as used before it is returned */
+    public Optional<TakenValidationAnswer> takeValidationAnswer(String jobId, String actor) {
+        // Asked every few seconds: without an answer nothing is written, so nothing is audited.
+        if (!validationAnswerPending(jobId)) return Optional.empty();
+        return audited.inTransaction(actor, "rule_change_decision_take", db -> db.fetch(
+                "update rule_change_decision set taken_at = now() where job_id = {0} and taken_at is null "
+                        + "and decision like 'VALIDATION%' returning decision, decided_by, reason", jobId)
+                .stream().findFirst()
+                .map(row -> new TakenValidationAnswer(VALIDATION_GO_ON.equals(row.get("decision", String.class)),
+                        row.get("decided_by", String.class), row.get("reason", String.class))));
     }
 
     /** Settles an unclear job (contract section 4): it becomes STOPPED and no longer blocks its manager. */
@@ -676,7 +732,7 @@ public final class RuleChangeRunRepository {
     public Optional<String> takeDecision(String jobId, String actor) {
         return audited.inTransaction(actor, "rule_change_decision_take", db -> db.fetch(
                 "update rule_change_decision set taken_at = now() where job_id = {0} and taken_at is null "
-                        + "returning decision", jobId).stream().findFirst()
+                        + "and decision not like 'VALIDATION%' returning decision", jobId).stream().findFirst()
                 .map(row -> row.get("decision", String.class)));
     }
 

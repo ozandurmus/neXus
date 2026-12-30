@@ -40,3 +40,11 @@ A Product Owner decision would have to settle the following before any of it is 
   lines, and what a restart of the change program does with a waiting job.
 
 A failed validation would not be covered: it takes everything back as today.
+
+## Built later the same day
+
+The Product Owner decided that a validation warning is shown and a person decides
+(`PO_DECISION_RECORD_2026_12_30_PAN_VALIDATION_WARNING_ASKS.md`); that record replaces "a warning still takes everything
+back" above and answers the open points of the section before this one. V2 now has three states: proven clean, warned and
+accepted by a person, open. A real run still requires V2 proven clean; whether an accepted warning may open it has to be
+decided before the real run is switched on. The real run stays switched off.

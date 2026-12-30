@@ -19,6 +19,7 @@ import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeJob;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLeftLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRefusal;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLine;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeTransitions;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
 import com.securityexpert.nexus.ui2.worker.rulechange.RuleChangeRequestGate;
 import com.securityexpert.nexus.ui2.worker.rulechange.RuleChangeRunExecutor;
@@ -101,7 +102,15 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
                     }
                 }
                 case RUNNING -> restart(frame, driver.open(frame));
-                case WAITING_FOR_PERSON -> decided(frame, driver);
+                case WAITING_FOR_PERSON -> {
+                    // The run that asked about a validation warning died: its session is gone, so this is a restart.
+                    if (!asksInsideTheRun(job.jobId())) {
+                        decided(frame, driver);
+                    } else if (move(job, RunStates.JobStatus.WAITING_FOR_PERSON, RunStates.JobStatus.RUNNING,
+                            "RESTART")) {
+                        restart(frame, driver.open(frame));
+                    }
+                }
                 // STOPPED: only the comparison of a settled job is answered by ApprovedJobs.
                 case UNCLEAR, STOPPED -> {
                     compare(claimed, frame, driver);
@@ -127,7 +136,9 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
                 continue;
             }
             Optional<ApprovedJobs.ApprovedJob> job = jobs.approved(claimed.jobId());
-            if (job.isPresent() && states.job(job.get().jobId()) == RunStates.JobStatus.RUNNING) {
+            if (job.isPresent() && (states.job(job.get().jobId()) == RunStates.JobStatus.RUNNING
+                    || states.job(job.get().jobId()) == RunStates.JobStatus.WAITING_FOR_PERSON
+                            && asksInsideTheRun(job.get().jobId()))) {
                 execute(claimed, () -> false);
             }
             lookedAt.add(claimed.jobId());
@@ -157,6 +168,10 @@ public final class RuleChangeRun implements RuleChangeRunExecutor {
             states.endLeftExecuting(left, (failed ? JobState.FAILED : end.state()).name(),
                     left.comparison() ? "COMPARE_END_NOT_STORED" : end.reason());
         }
+    }
+
+    private boolean asksInsideTheRun(String jobId) {
+        return RuleChangeTransitions.WAITING_FOR_VALIDATION_ANSWER.equals(states.reason(jobId));
     }
 
     // ---- the ways into a run ------------------------------------------------------------------------------------

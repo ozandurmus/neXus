@@ -27,6 +27,7 @@ import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLeftLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRefusal;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeTransitions;
 import com.securityexpert.nexus.ui2.platform.rulechange.PanRuleWriting;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
@@ -44,6 +45,9 @@ public final class RuleChangeRunService {
             Set.of("CONTINUE", "COMMIT_AGAIN", "COMMIT_ALL", "TAKE_BACK", "COMPARE");
     /** The codes with which a job waits because the manager refused a commit: the commit of everything is offered. */
     private static final String FULL_COMMIT = "FULL_COMMIT_";
+    /** The answers to a validation warning: go on, or stop and take the job's changes back. */
+    private static final List<String> VALIDATION_ANSWERS = List.of(
+            RuleChangeRunRepository.VALIDATION_GO_ON, RuleChangeRunRepository.VALIDATION_TAKE_BACK);
     /** Rule states of a change that may have reached the manager and that a read can still prove. */
     private static final Set<String> UNPROVEN = Set.of("INTENT", "WRITTEN", "UNCLEAR");
     /** The decision to release the configuration lock an ended job left; it is not one of {@link #DECISIONS}' waits. */
@@ -454,9 +458,18 @@ public final class RuleChangeRunService {
                         approval.expiresAt().toString(), approval.used(), approval.revoked()),
                 batchViews, ruleViews, states,
                 runs.unanswered(jobId),
-                offered(job, ordered, rules, batches, engineRuns), runViews, deleteDay(job, states),
+                asksAboutValidation(job) && runs.validationAnswerPending(jobId) ? List.of()
+                        : offered(job, ordered, rules, batches, engineRuns), runViews, deleteDay(job, states),
                 lockMayStand(job, rules, batches),
-                job.updatedAt() == null ? null : job.updatedAt().toString(), pendingRules(job, batches));
+                job.updatedAt() == null ? null : job.updatedAt().toString(), pendingRules(job, batches),
+                asksAboutValidation(job) && job.updatedAt() != null
+                        ? job.updatedAt().plus(Duration.ofMinutes(job.commitWaitMinutes())).toString() : null);
+    }
+
+    /** A job whose validation warned and whose run waits for a person's answer. */
+    private static boolean asksAboutValidation(RuleChangeRunRepository.RunJob job) {
+        return "WAITING_FOR_PERSON".equals(job.state())
+                && RuleChangeTransitions.WAITING_FOR_VALIDATION_ANSWER.equals(job.stateReason());
     }
 
     /** What the refused commit left to say: how many rules of the device group a commit of everything takes along. */
@@ -520,6 +533,7 @@ public final class RuleChangeRunService {
     private static List<String> offered(RuleChangeRunRepository.RunJob job, boolean ordered,
             List<RuleChangeRunRepository.RunRule> rules, List<RuleChangeRunRepository.Batch> batches,
             List<RuleChangeRunRepository.EngineRun> engineRuns) {
+        if (asksAboutValidation(job)) return VALIDATION_ANSWERS;
         return ordered && !"UNCLEAR".equals(job.state()) ? List.of()
                 : decisions(job, rules, batches, engineRuns);
     }
@@ -544,6 +558,7 @@ public final class RuleChangeRunService {
         if (request == null || request.decision() == null) throw new Refusal(400, "BODY_REQUIRED", null);
         var job = job(jobId);
         if (RELEASE_LOCK.equals(request.decision())) return releaseLock(job, request, actor);
+        if (VALIDATION_ANSWERS.contains(request.decision())) return answerValidation(job, request, actor);
         boolean ordered = ordered(job);
         if (!offered(job, ordered, runs.rules(jobId), runs.batches(jobId), runs.engineRuns(jobId))
                 .contains(request.decision())) {
@@ -571,6 +586,26 @@ public final class RuleChangeRunService {
             throw new Refusal(409, "DECISION_PENDING", null);
         }
         return run(jobId, false);
+    }
+
+    /**
+     * The answer to a validation warning, by whoever may approve the job, with a reason; inside business hours with the
+     * same confirmation as every decision. The waiting run takes it; nothing is queued.
+     */
+    private RuleChangeJobApi.RunView answerValidation(RuleChangeRunRepository.RunJob job,
+            RuleChangeJobApi.DecisionRequest request, String actor) {
+        String gone = "The job does not wait for this answer: it was answered already, was asked to stop, or the time "
+                + "ran out. This click sent nothing.";
+        if (!asksAboutValidation(job)) throw new Refusal(409, "DECISION_NOT_POSSIBLE", null, gone);
+        String reason = reason(request.reason());
+        if (reason == null) throw new Refusal(409, "REASON_REQUIRED", "reason");
+        if (windows.insideBusinessHours() && !Boolean.TRUE.equals(request.businessHoursConfirmed())) {
+            throw new Refusal(409, "BUSINESS_HOURS_CONFIRM_REQUIRED", null);
+        }
+        if (!runs.answerValidation(job.jobId(), request.decision(), reason, actor)) {
+            throw new Refusal(409, "DECISION_NOT_POSSIBLE", null, gone);
+        }
+        return run(job.jobId(), false);
     }
 
     /**

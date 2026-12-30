@@ -441,9 +441,10 @@ public final class RuleChangeJobService {
                 ? List.of(PanRuleWriting.REAL_RUN_OFF_WORDS)
                 : RuleChangeWriteService.openFacts(jobs, "PAN".equals(part.vendor()), part.managerId(),
                         order.header().layer(), order.header().requestLines(), order.header().planJson());
+        var answer = "PAN".equals(part.vendor()) ? jobs.validationAnswer(stored.job().jobId()).orElse(null) : null;
         return view.write(order, plan(order), open, "PAN".equals(part.vendor())
-                ? rehearsalFacts(stored.job().jobId(), part.managerId(), order) : List.of(),
-                "PAN".equals(part.vendor()) ? jobs.liveNotes(stored.job().jobId()) : List.of());
+                ? rehearsalFacts(stored.job().jobId(), part.managerId(), order, view, answer) : List.of(),
+                "PAN".equals(part.vendor()) ? jobs.liveNotes(stored.job().jobId()) : List.of(), answer);
     }
 
     /**
@@ -451,16 +452,20 @@ public final class RuleChangeJobService {
      * rehearsal that recorded anything, else by the newest finished rehearsal of the same order.
      */
     private List<RuleChangeJobApi.RehearsalFact> rehearsalFacts(String jobId, String managerId,
-            RuleChangeJobRepository.Write order) {
+            RuleChangeJobRepository.Write order, RuleChangeJobView view,
+            RuleChangeJobRepository.ValidationAnswer answer) {
         var ordered = RuleChangeWriteService.ordered(order.header().planJson()).orElse(null);
         if (ordered == null) return List.of();
         Map<String, String> own = order.rehearsal() ? jobs.rehearsalFacts(jobId) : Map.of();
         Map<String, String> seen = !own.isEmpty() ? own
                 : jobs.rehearsal(managerId, order.header().layer(), order.header().requestLines(),
                         order.header().planJson()).map(RehearsalProof.Rehearsal::facts).orElse(Map.of());
+        // Who accepted a warning is known for this job's own run only; another rehearsal's is said as a person.
+        String person = own.isEmpty() || answer == null ? "a person" : view.person(answer.by());
         return PanRehearsalFacts.needed(ordered.write()).stream()
                 .map(fact -> new RuleChangeJobApi.RehearsalFact(fact.lines(), fact.words(),
-                        "YES".equals(seen.get(fact.key()))))
+                        "YES".equals(seen.get(fact.key())),
+                        PanRehearsalFacts.WARNED_ACCEPTED.equals(seen.get(fact.key())) ? person : null))
                 .toList();
     }
 
