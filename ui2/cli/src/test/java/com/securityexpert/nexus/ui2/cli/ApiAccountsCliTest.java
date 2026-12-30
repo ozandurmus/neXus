@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -14,7 +15,7 @@ class ApiAccountsCliTest {
 
     private static final String VIEW = "{\"access\":{\"enabled\":false,\"key_validity_days\":180},\"accounts\":[{\"account_id\":\"a-1\","
             + "\"display_name\":\"Inventory reader\",\"purpose\":\"Reporting\",\"responsible_person\":\"Synthetic person\","
-            + "\"names\":\"MASKED\",\"allowed_addresses\":[\"192.0.2.10/32\"],\"revision\":3,"
+            + "\"names\":\"MASKED\",\"allowed_addresses\":[\"192.0.2.10/32\"],\"features\":[\"IPAM\"],\"revision\":3,"
             + "\"limits\":{\"requests_per_minute\":600,\"device_lists_per_minute\":30,\"parallel_requests\":4}}]}";
 
     @Test
@@ -54,6 +55,44 @@ class ApiAccountsCliTest {
                 assertTrue(body.contains(part), part);
             }
         }
+    }
+
+    @Test
+    void whatAnAccountMayReadIsSentWhenItIsNamedAndLeftOutOtherwise(@TempDir Path home) throws Exception {
+        try (RecordingServer server = new RecordingServer(200, VIEW)) {
+            NexusSessionCli cli = server.cli(home);
+            for (String[] command : new String[][] {
+                    {"api-account-add", "name=Reader", "purpose=Reporting", "person=Synthetic person", "reason=why",
+                            "features=ipam, network_map"},
+                    {"api-account-add", "name=Reader", "purpose=Reporting", "person=Synthetic person", "reason=why"},
+                    {"api-account-set", "a-1", "reason=why", "features=policy"},
+                    {"api-account-set", "a-1", "reason=why", "features="},
+                    {"api-account-set", "a-1", "reason=why", "parallel=2"}}) {
+                assertEquals(0, cli.run(command), String.join(" ", command));
+            }
+            List<String> bodies = server.seen.stream().filter(one -> one.body() != null && !one.body().isEmpty())
+                    .map(one -> one.body()).toList();
+            assertEquals(5, bodies.size());
+            assertTrue(bodies.get(0).contains("\"features\":[\"IPAM\",\"NETWORK_MAP\"]"), bodies.get(0));
+            assertFalse(bodies.get(1).contains("features"), "the server's start is nothing");
+            assertTrue(bodies.get(2).contains("\"features\":[\"POLICY\"]"), bodies.get(2));
+            assertTrue(bodies.get(3).contains("\"features\":[]"), bodies.get(3));
+            assertFalse(bodies.get(4).contains("features"), "a change that does not name them keeps them");
+        }
+    }
+
+    /** The listing prints what the server answers, so it says what each account may read. */
+    @Test
+    void theListingShowsWhatAnAccountMayRead(@TempDir Path home) throws Exception {
+        var printed = new java.io.ByteArrayOutputStream();
+        var out = System.out;
+        try (RecordingServer server = new RecordingServer(200, VIEW)) {
+            System.setOut(new java.io.PrintStream(printed, true, java.nio.charset.StandardCharsets.UTF_8));
+            assertEquals(0, server.cli(home).run(new String[] {"api-accounts"}));
+        } finally {
+            System.setOut(out);
+        }
+        assertTrue(printed.toString(java.nio.charset.StandardCharsets.UTF_8).contains("\"features\":[\"IPAM\"]"));
     }
 
     @Test

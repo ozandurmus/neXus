@@ -21,11 +21,16 @@ public interface ApiAccountRepository {
     record Access(boolean enabled, int keyValidityDays, int usageRetentionDays, String reason, String changedBy, Instant changedAt) {
     }
 
-    /** What a person sets on an account. {@code allowedAddresses}: networks as {@code address/length}; empty means no access. */
+    /**
+     * What a person sets on an account. {@code allowedAddresses}: networks as {@code address/length}; empty means no access.
+     * {@code allowedFeatures}: the words of the closed set in V505; empty means the account may read nothing, null in a change
+     * keeps the stored ones.
+     */
     record Settings(String displayName, String purpose, String responsiblePerson, boolean realNames,
-            List<String> allowedAddresses, int requestsPerMinute, int deviceListsPerMinute, int parallelRequests) {
+            List<String> allowedAddresses, List<String> allowedFeatures, int requestsPerMinute, int deviceListsPerMinute, int parallelRequests) {
         public Settings {
             allowedAddresses = List.copyOf(allowedAddresses);
+            allowedFeatures = allowedFeatures == null ? null : List.copyOf(allowedFeatures);
         }
 
         @Override

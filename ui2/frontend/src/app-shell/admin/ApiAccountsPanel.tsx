@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Checkbox from "@mui/material/Checkbox";
 import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
@@ -17,7 +18,8 @@ import Typography from "@mui/material/Typography";
 import {
   changeApiAccount, createApiAccount, getApiAccounts, revokeAllApiKeys, revokeApiAccount, revokeApiKey, rotateApiAccountKey,
   saveApiAccess, switchApiAccount,
-  type ApiAccountEntry, type ApiAccountKeyAnswer, type ApiAccountView, type ApiAccountsView, type ApiKeyView, type ApiNames,
+  type ApiAccountEntry, type ApiAccountKeyAnswer, type ApiAccountView, type ApiAccountsView, type ApiFeature, type ApiKeyView,
+  type ApiNames,
 } from "../../auth/apiAccountsApi";
 import type { ApiError } from "../../auth/apiClient";
 import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
@@ -27,6 +29,15 @@ import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 const REAL_NAMES_SENTENCE =
   "Real names: the other system receives real host names, addresses, serial numbers and rules, so it must be protected like this product.";
 const ONCE_SENTENCE = "This key is shown only now. It cannot be shown again, so copy it and store it safely before you close this window.";
+/** What a security admin can choose, in the order of the screen; `returns` says in one line what the other system gets. */
+const FEATURES: readonly { readonly id: ApiFeature; readonly label: string; readonly returns: string }[] = [
+  { id: "IPAM", label: "IPAM", returns: "Networks with VLAN, zone, role and environment, and the data center networks." },
+  { id: "FIREWALLS", label: "Firewalls", returns: "Firewalls and managers: name, model, version, addresses, interfaces and routes." },
+  { id: "OTHER_DEVICES", label: "Other devices", returns: "Switches, routers, ACI and load balancers with their stored tables, routes among them." },
+  { id: "NETWORK_MAP", label: "Network map", returns: "Units, networks and links of the map, the routes of a unit and where paths leave." },
+  { id: "POLICY", label: "Policy", returns: "Policies with their rules, the objects and the firewalls of a domain." },
+];
+const featureLabel = (id: ApiFeature) => FEATURES.find((f) => f.id === id)?.label ?? id;
 const ADDRESS_CAP = 5;
 const ENDED_KEY_CAP = 3;
 
@@ -173,6 +184,9 @@ function AccountCard({ account, open }: { readonly account: ApiAccountView; read
         {addresses.length > ADDRESS_CAP ? ` +${addresses.length - ADDRESS_CAP} more` : ""}
       </Typography>
       <Typography variant="body2">
+        May read: {account.features.length === 0 ? "nothing chosen" : account.features.map(featureLabel).join(", ")}
+      </Typography>
+      <Typography variant="body2">
         Last use: {account.last_used_at ? <Ts at={account.last_used_at} /> : "UNKNOWN (use is not recorded yet)"}
       </Typography>
       <Typography variant="body2" color="text.secondary">
@@ -273,6 +287,7 @@ function AccountDialog(props: AccountDialogProps) {
   const [person, setPerson] = useState(current?.responsible_person ?? "");
   const [names, setNames] = useState<ApiNames>(current?.names ?? "MASKED");
   const [addresses, setAddresses] = useState((current?.allowed_addresses ?? []).join("\n"));
+  const [features, setFeatures] = useState<readonly ApiFeature[]>(current?.features ?? []);
   const [requests, setRequests] = useState(String(current?.limits.requests_per_minute ?? 600));
   const [lists, setLists] = useState(String(current?.limits.device_lists_per_minute ?? 30));
   const [parallel, setParallel] = useState(String(current?.limits.parallel_requests ?? 4));
@@ -282,7 +297,7 @@ function AccountDialog(props: AccountDialogProps) {
   const numbers = [requests, lists, parallel];
   const ready = [name, purpose, person, reason].every((v) => v.trim() !== "") && numbers.every(isWhole);
   const entry = (): ApiAccountEntry => ({
-    display_name: name, purpose, responsible_person: person, names, allowed_addresses: networks,
+    display_name: name, purpose, responsible_person: person, names, allowed_addresses: networks, features,
     requests_per_minute: Number(requests), device_lists_per_minute: Number(lists), parallel_requests: Number(parallel), reason,
   });
   const submit = () => props.account
@@ -313,6 +328,18 @@ function AccountDialog(props: AccountDialogProps) {
       <TextField label="Allowed addresses" value={addresses} onChange={(e) => setAddresses(e.target.value)} multiline minRows={3}
         helperText="One address or network on each line, for example 192.0.2.10 or 198.51.100.0/24." />
       {networks.length === 0 && <Alert severity="warning">No address is entered, so nobody can use this account.</Alert>}
+      <Box role="group" aria-label="What this account may read">
+        <Typography variant="body2">What this account may read</Typography>
+        {FEATURES.map(({ id, label, returns }) => (
+          <Box key={id}>
+            <FormControlLabel label={label} control={<Checkbox size="small" checked={features.includes(id)}
+              inputProps={{ "aria-describedby": `api-feature-${id}` }}
+              onChange={(e) => setFeatures(e.target.checked ? [...features, id] : features.filter((f) => f !== id))} />} />
+            <Typography id={`api-feature-${id}`} variant="body2" color="text.secondary" sx={{ pl: 4 }}>{returns}</Typography>
+          </Box>
+        ))}
+      </Box>
+      {features.length === 0 && <Alert severity="warning">Nothing is chosen, so this account may read nothing.</Alert>}
       {number("Requests a minute", requests, setRequests, "1 to 6000.")}
       {number("Whole device lists a minute", lists, setLists, "1 to 600.")}
       {number("Requests at the same time", parallel, setParallel, "1 to 8.")}

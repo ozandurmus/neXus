@@ -21,6 +21,13 @@ public record InventoryRun(String runId, String deviceId, String jobId, Instant 
         List<GridMember> gridMembers, InfobloxGridSummary gridSummary, List<String> notCollected) {
 
     /**
+     * {@code not_collected} token prefix (Check Point VSX): a virtual system ended with routes and without any
+     * interface; the rest of the token is the kind of the {@code cphaprob stat} answer. It states a result of reads
+     * that were sent, so it never means a read was left out.
+     */
+    public static final String CP_VS_WITHOUT_INTERFACES_PREFIX = "cp_vs_no_interfaces_ha_answer_";
+
+    /**
      * @param notCollected read-kind tokens of reads this run deliberately did not send (PO 2026-10-21: a Palo Alto
      *     firewall read switched off -- e.g. {@code pan_show_interface_all}); what they provide is UNKNOWN, never empty
      */

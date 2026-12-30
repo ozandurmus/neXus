@@ -3,6 +3,8 @@ package com.securityexpert.nexus.ui2.service.apiaccount;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -24,6 +26,7 @@ import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository.Ke
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository.NewKey;
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository.Outcome;
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccountRepository.Settings;
+import com.securityexpert.nexus.ui2.service.security.ReadOnlyApiRoutes.Feature;
 
 /**
  * Administration of the read-only API accounts (READ_ONLY_API_ACCOUNT_CONTRACT_2026_12_30.md) and the reader of their usage
@@ -44,9 +47,10 @@ public final class ApiAccountService {
     static final int DEFAULT_DEVICE_LISTS = 30;
     static final int DEFAULT_PARALLEL = 4;
 
-    /** What a person typed; {@code null} where the field was not sent. */
+    /** What a person typed; {@code null} where the field was not sent. A change without {@code features} keeps the stored ones. */
     public record Entry(String displayName, String purpose, String responsiblePerson, String names,
-            List<String> allowedAddresses, Integer requestsPerMinute, Integer deviceListsPerMinute, Integer parallelRequests) {
+            List<String> allowedAddresses, List<String> features, Integer requestsPerMinute, Integer deviceListsPerMinute,
+            Integer parallelRequests) {
         @Override
         public String toString() {
             return "Entry[redacted]";
@@ -239,6 +243,7 @@ public final class ApiAccountService {
         body.put("responsible_person", s.responsiblePerson());
         body.put("names", s.realNames() ? "REAL" : "MASKED");
         body.put("allowed_addresses", s.allowedAddresses());
+        body.put("features", s.allowedFeatures());
         body.put("limits", limits);
         body.put("enabled", account.enabled());
         body.put("revision", account.revision());
@@ -270,11 +275,14 @@ public final class ApiAccountService {
         return body;
     }
 
-    /** Told, never refused: no address at all, and networks that are very wide. */
+    /** Told, never refused: no address at all, nothing chosen to read, and networks that are very wide. */
     private static List<Map<String, Object>> warnings(Settings settings) {
         List<Map<String, Object>> warnings = new ArrayList<>();
         if (settings.allowedAddresses().isEmpty()) {
             warnings.add(Map.of("code", "NO_ADDRESS", "message", "No address is entered, so nobody can use this account."));
+        }
+        if (settings.allowedFeatures().isEmpty()) {
+            warnings.add(Map.of("code", "NO_FEATURE", "message", "Nothing is chosen, so this account may read nothing."));
         }
         for (String network : settings.allowedAddresses()) {
             AllowedNetwork read = AllowedNetwork.read(network);
@@ -294,12 +302,25 @@ public final class ApiAccountService {
             throw new Refusal(400, "NAMES_INVALID", "Choose masked or real names (MASKED or REAL).");
         }
         return new Settings(displayName, purpose, person, "REAL".equals(names), networks(entry.allowedAddresses(), defaults),
+                features(entry.features(), defaults),
                 number(entry.requestsPerMinute(), defaults ? DEFAULT_REQUESTS : null, 6000, "REQUESTS_PER_MINUTE_INVALID",
                         "requests a minute"),
                 number(entry.deviceListsPerMinute(), defaults ? DEFAULT_DEVICE_LISTS : null, 600,
                         "DEVICE_LISTS_PER_MINUTE_INVALID", "whole device lists a minute"),
                 number(entry.parallelRequests(), defaults ? DEFAULT_PARALLEL : null, 8, "PARALLEL_REQUESTS_INVALID",
                         "requests at the same time"));
+    }
+
+    /** Null for a change that does not name them: the stored ones stay. A word that is not in the closed set is not repeated. */
+    private static List<String> features(List<String> chosen, boolean defaults) {
+        if (chosen == null) return defaults ? List.of() : null;
+        Set<Feature> features = EnumSet.noneOf(Feature.class);
+        for (String word : chosen) {
+            features.add(Feature.named(word).orElseThrow(() -> new Refusal(400, "FEATURE_UNKNOWN",
+                    "Choose what the account may read from: "
+                            + String.join(", ", Arrays.stream(Feature.values()).map(Feature::name).toList()) + ".")));
+        }
+        return features.stream().map(Feature::name).toList();
     }
 
     private static List<String> networks(List<String> typed, boolean defaults) {

@@ -86,7 +86,7 @@ final class ReadOnlyApiPort {
             Holder holder = holders.get((String) call.getArgument(0));
             String address = call.getArgument(1);
             return Optional.of(new Check(accessOn, Optional.ofNullable(holder).map(h -> new Holder(h.keyId(), h.digest(), h.revoked(),
-                    h.expired(), h.accountId(), h.accountOn(), h.addressAllowed() && ALLOWED.equals(address), h.realNames(),
+                    h.expired(), h.accountId(), h.accountOn(), h.addressAllowed() && ALLOWED.equals(address), h.realNames(), h.allowedFeatures(),
                     h.requestsPerMinute(), h.deviceListsPerMinute(), h.parallelRequests()))));
         });
         Mockito.doAnswer(call -> {
@@ -104,8 +104,21 @@ final class ReadOnlyApiPort {
                 Duration.ofMillis(100), maxBytes, 5_000, 60, 600, List.of("10.42.0.0/16", "10.43.0.0/16"));
     }
 
+    /** Every feature there is, as stored. */
+    static List<String> everyFeature() {
+        return java.util.Arrays.stream(ReadOnlyApiRoutes.Feature.values()).map(Enum::name).toList();
+    }
+
+    /** Stores what the account of the good key may read. */
+    void allow(List<String> features) {
+        holders.computeIfPresent(minted.keyId(), (id, h) -> new Holder(id, h.digest(), h.revoked(), h.expired(), h.accountId(),
+                h.accountOn(), h.addressAllowed(), h.realNames(), features, h.requestsPerMinute(), h.deviceListsPerMinute(),
+                h.parallelRequests()));
+    }
+
     static Holder holder(ApiKeys.Minted key, String account, boolean realNames, int perMinute, int listsPerMinute, int parallel) {
-        return new Holder(key.keyId(), key.digest(), false, false, account, true, true, realNames, perMinute, listsPerMinute, parallel);
+        return new Holder(key.keyId(), key.digest(), false, false, account, true, true, realNames, everyFeature(), perMinute,
+                listsPerMinute, parallel);
     }
 
     static void json(HttpServletResponse response, int status, String body) throws java.io.IOException {

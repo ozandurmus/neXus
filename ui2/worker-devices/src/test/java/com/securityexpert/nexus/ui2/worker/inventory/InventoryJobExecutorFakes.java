@@ -215,6 +215,17 @@ final class InventoryJobExecutorFakes {
             return confirmFacts;
         }
 
+        /** The stored cluster reference a lookup answers with; asked only by a gateway that says it has no clustering. */
+        Optional<String> clusterMemberRef = Optional.empty();
+
+        @Override
+        public Optional<DeviceSummaryRecord> findSummary(String deviceId) {
+            return Optional.of(new DeviceSummaryRecord(deviceId, "gateway", "check_point", DeviceEnrollmentState.ENROLLED,
+                    Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), clusterMemberRef,
+                    Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                    Optional.empty(), false, false));
+        }
+
         @Override
         public List<DeviceSummaryRecord> listAll() {
             throw new UnsupportedOperationException("not used by this test");

@@ -328,3 +328,36 @@ Read 2026-12-30 through a search summary, not page by page; the versions on HOST
 checked in lane 5: <https://doc.traefik.io/traefik/reference/install-configuration/entrypoints/>,
 <https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/>,
 <https://docs.redhat.com/en/documentation/openshift_container_platform/4.14/html/networking/configuring-routes>.
+
+---
+
+## Amendment A-2026-12-30: which features an account may read
+
+**FROZEN -- PO APPROVED 2026-12-30.** His words: "Ayrıca API'de verilecek usera hangi featurelerin gösterileceği de seçilebilsin."
+(Which features the user given in the API gets to see must be selectable too.) The text above stays as it is; this adds to sections
+2, 3, 3.1, 7 and 10. The closed list of section 3.1 does not grow.
+
+**Features.** Each route of section 3.1 belongs to exactly one. A route added later needs one too, or a test fails.
+
+| Feature | Routes (`GET`) |
+|---|---|
+| `IPAM` | `/api/v2/ipam/networks`, `/api/v2/ipam/dc-networks`, `/api/v2/ipam/dc-networks/lookup` |
+| `FIREWALLS` | `/devices`, `/devices/*`, `/devices/*/inventory`, `/clusters/*/inventory` |
+| `OTHER_DEVICES` | `/api/v2/generic-devices`, `/api/v2/generic-devices/*` |
+| `NETWORK_MAP` | `/api/v2/topology`, `/api/v2/topology/map`, `/api/v2/topology/exits`, `/api/v2/topology/map/nodes/*/routes` |
+| `POLICY` | the seven routes under `/api/v2/policy/` |
+
+1. **The choice belongs to the account.** A `security_admin` makes it, with a reason, when the account is created or changed; the
+   change needs the revision and leaves its audit row, as every other change does. No request can change it. Nothing is chosen for a
+   new account.
+2. **Empty means nothing.** An account without a feature may read nothing, as an empty address list means no access. It is warned
+   about, not refused. Accounts that existed before this amendment have the empty set.
+3. **Order of section 3**: product switch, key, account switch, address, rate limits, method, route, **feature**, query.
+4. **Refusal**: `403 API_ROUTE_NOT_ALLOWED`, the same answer as for a route that is not on the list. The usage row holds the route
+   and the real reason `FEATURE_NOT_ALLOWED`.
+5. **It counts from the next request**: the set is in the row that is read for each request. `RouteActionGate` checks it again from
+   the request attribute. A stored word that is not known opens nothing; a row that cannot be read is `503`, as before.
+6. **`HEAD`** is judged as its `GET`.
+7. **Keys stay.** Adding or taking away a feature revokes no key. (Masked to real still does, section 6.)
+8. **A feature closes routes, not facts.** An answer of one feature can carry facts that another feature also shows. No field is cut
+   for that; `READ_ONLY_API_ACCOUNT_FEATURES_DELIVERY_NOTE_2026_12_30.md` lists them for the Product Owner to decide.

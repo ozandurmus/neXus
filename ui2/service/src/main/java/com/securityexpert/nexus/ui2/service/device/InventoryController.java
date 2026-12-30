@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.device;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -111,7 +112,13 @@ public final class InventoryController {
         // PO 2026-10-24 (replace_12): on PAN-OS 12 or later the interfaces come from the stored configuration instead.
         boolean fromConfiguration = notCollected.contains(INTERFACES_FROM_CONFIGURATION);
         body.put("interfaces_source", fromConfiguration ? "configuration" : null);
+        // Check Point VSX: a virtual system with routes and no interface is not a read left out, and not a Palo Alto reason.
+        Optional<String> vsAnswer = notCollected.stream()
+                .filter(t -> t.startsWith(InventoryRun.CP_VS_WITHOUT_INTERFACES_PREFIX)).findFirst()
+                .map(t -> t.substring(InventoryRun.CP_VS_WITHOUT_INTERFACES_PREFIX.length()).toUpperCase(Locale.ROOT));
         String reason = notCollected.isEmpty() ? null
+                : vsAnswer.isPresent() ? "A virtual system has routes and no interface was read for it; kind of the"
+                        + " cphaprob stat answer: " + vsAnswer.get()
                 : fromConfiguration ? "Configured (from configuration): show interface all is not sent on PAN-OS 12 or later"
                         + " (PO 2026-10-24); link state not observed except HA ports (from the HA state)"
                 : notCollected.contains("pan_interfaces_configuration_missing")

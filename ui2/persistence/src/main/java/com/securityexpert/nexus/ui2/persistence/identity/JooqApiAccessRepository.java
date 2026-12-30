@@ -30,7 +30,7 @@ public final class JooqApiAccessRepository implements ApiAccessRepository {
         return transactions.inTransaction(db -> db.fetch("select s.enabled as access_on, k.key_id, k.key_digest, "
                 + "k.revoked_at is not null as revoked, k.expires_at <= now() as expired, a.account_id, a.enabled as account_on, "
                 + "coalesce(?::inet <<= any (a.allowed_addresses::inet[]), false) as address_allowed, a.names_mode, "
-                + "a.requests_per_minute, a.device_lists_per_minute, a.parallel_requests "
+                + "a.allowed_features, a.requests_per_minute, a.device_lists_per_minute, a.parallel_requests "
                 + "from api_access_setting s left join api_account_key k on k.key_id = ? "
                 + "left join api_account a on a.account_id = k.account_id where s.setting_id = 'current'", clientAddress, keyId)
                 .stream().findFirst().map(r -> new Check(r.get("access_on", Boolean.class),
@@ -41,7 +41,7 @@ public final class JooqApiAccessRepository implements ApiAccessRepository {
         return new Holder(r.get("key_id", String.class), r.get("key_digest", String.class), r.get("revoked", Boolean.class),
                 r.get("expired", Boolean.class), r.get("account_id", String.class), r.get("account_on", Boolean.class),
                 r.get("address_allowed", Boolean.class), "REAL".equals(r.get("names_mode", String.class)),
-                r.get("requests_per_minute", Integer.class), r.get("device_lists_per_minute", Integer.class),
+                List.of(r.get("allowed_features", String[].class)), r.get("requests_per_minute", Integer.class), r.get("device_lists_per_minute", Integer.class),
                 r.get("parallel_requests", Integer.class));
     }
 

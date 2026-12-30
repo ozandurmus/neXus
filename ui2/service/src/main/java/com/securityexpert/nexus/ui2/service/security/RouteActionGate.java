@@ -75,14 +75,15 @@ public final class RouteActionGate {
 
     /**
      * The request on the API port: the account the port's filter found, the closed route list in place of E4, then E2 and E3. The
-     * filter checked the route already; it is checked again here, on the path Spring MVC will serve.
+     * filter checked the route and its feature already; both are checked again here, on the path Spring MVC will serve.
      */
     private Verdict decideReadOnlyApi(HttpServletRequest request, boolean resourceHandler) {
         Verdict refused = Verdict.refuse(403, Map.of("error", ReadOnlyApiRoutes.REFUSED));
         if (resourceHandler || !(request.getAttribute(ReadOnlyApiCaller.ATTRIBUTE) instanceof ReadOnlyApiCaller caller)) {
             return refused;
         }
-        Optional<ReadOnlyApiRoutes.Route> route = ReadOnlyApiRoutes.resolve(request.getMethod(), request.getServletPath());
+        Optional<ReadOnlyApiRoutes.Route> route = ReadOnlyApiRoutes.resolve(request.getMethod(), request.getServletPath())
+                .filter(caller::mayRead);
         String actionId = route.map(listed -> actionIdByRoute.get(listed.key())).orElse(null);
         if (actionId == null || gateChain == null) {
             return refused;

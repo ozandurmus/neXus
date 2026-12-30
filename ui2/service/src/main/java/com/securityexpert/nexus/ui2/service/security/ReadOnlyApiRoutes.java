@@ -1,10 +1,14 @@
 package com.securityexpert.nexus.ui2.service.security;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -30,13 +34,42 @@ public final class ReadOnlyApiRoutes {
             "check_requested", "backup_target", "backup_receiver_supported", "by", "last-modifier");
 
     /**
+     * What a {@code security_admin} chooses for an account (contract, Amendment A-2026-12-30). Each route belongs to exactly one.
+     * The names are stored ({@code api_account.allowed_features}) and are the words of the administration.
+     */
+    public enum Feature {
+        IPAM, FIREWALLS, OTHER_DEVICES, NETWORK_MAP, POLICY;
+
+        /** Exactly one of the names; empty for every other word. */
+        public static Optional<Feature> named(String word) {
+            for (Feature feature : values()) {
+                if (feature.name().equals(word)) return Optional.of(feature);
+            }
+            return Optional.empty();
+        }
+
+        /** The stored words of an account. Nothing stored and a word that is not known open nothing. */
+        public static Set<Feature> stored(Collection<String> words) {
+            Set<Feature> features = EnumSet.noneOf(Feature.class);
+            if (words != null) words.forEach(word -> named(word).ifPresent(features::add));
+            return Collections.unmodifiableSet(features);
+        }
+    }
+
+    /**
+     * @param feature         an account reads the route only when this feature is chosen for it
      * @param path            the route with {@code *} for a path variable
      * @param parameters      the only query parameters
      * @param wholeDeviceList counts against "whole lists of all devices a minute"
      * @param policyRead      passes through {@code PolicyBulkhead}
      * @param rowLists        where the rows of the answer are, field names joined by a dot; empty when the answer is no list
      */
-    public record Route(String path, List<String> parameters, boolean wholeDeviceList, boolean policyRead, Set<String> rowLists) {
+    public record Route(Feature feature, String path, List<String> parameters, boolean wholeDeviceList, boolean policyRead,
+            Set<String> rowLists) {
+
+        public Route {
+            Objects.requireNonNull(feature, "every route belongs to a feature");
+        }
 
         public String key() {
             return "GET " + path;
@@ -57,21 +90,21 @@ public final class ReadOnlyApiRoutes {
     private static final Map<String, Route> ROUTES = new LinkedHashMap<>();
 
     static {
-        add("/api/v2/ipam/networks", Set.of("rows"), "page", "size", "block", "vlan", "description", "zone", "role",
+        add(Feature.IPAM, "/api/v2/ipam/networks", Set.of("rows"), "page", "size", "block", "vlan", "description", "zone", "role",
                 "environment", "state", "conflict", "suggested");
-        add("/api/v2/ipam/dc-networks", Set.of("rows"), "page", "size");
-        add("/api/v2/ipam/dc-networks/lookup", Set.of(), "address");
-        deviceList("/devices", "devices");
-        add("/devices/*", Set.of());
-        add("/devices/*/inventory", Set.of());
-        add("/clusters/*/inventory", Set.of());
-        deviceList("/api/v2/generic-devices", "devices");
-        add("/api/v2/generic-devices/*", Set.of("tables.rows"), "table", "filter", "offset", "limit");
-        add("/api/v2/topology", Set.of());
-        deviceList("/api/v2/topology/map", null);
-        add("/api/v2/topology/exits", Set.of("exits"));
-        add("/api/v2/topology/map/nodes/*/routes", Set.of("routes"));
-        add("/api/v2/policy/tree", Set.of("sources", "containers", "policies"), "source", "container", "device");
+        add(Feature.IPAM, "/api/v2/ipam/dc-networks", Set.of("rows"), "page", "size");
+        add(Feature.IPAM, "/api/v2/ipam/dc-networks/lookup", Set.of(), "address");
+        deviceList(Feature.FIREWALLS, "/devices", "devices");
+        add(Feature.FIREWALLS, "/devices/*", Set.of());
+        add(Feature.FIREWALLS, "/devices/*/inventory", Set.of());
+        add(Feature.FIREWALLS, "/clusters/*/inventory", Set.of());
+        deviceList(Feature.OTHER_DEVICES, "/api/v2/generic-devices", "devices");
+        add(Feature.OTHER_DEVICES, "/api/v2/generic-devices/*", Set.of("tables.rows"), "table", "filter", "offset", "limit");
+        add(Feature.NETWORK_MAP, "/api/v2/topology", Set.of());
+        deviceList(Feature.NETWORK_MAP, "/api/v2/topology/map", null);
+        add(Feature.NETWORK_MAP, "/api/v2/topology/exits", Set.of("exits"));
+        add(Feature.NETWORK_MAP, "/api/v2/topology/map/nodes/*/routes", Set.of("routes"));
+        add(Feature.POLICY, "/api/v2/policy/tree", Set.of("sources", "containers", "policies"), "source", "container", "device");
         policy("/api/v2/policy/policies/*", Set.of("sections.rules"), "page", "q");
         policy("/api/v2/policy/policies/*/rules", Set.of(), "ruleId");
         policy("/api/v2/policy/devices/*", Set.of("sections.rules"), "policy", "page", "q");
@@ -85,16 +118,16 @@ public final class ReadOnlyApiRoutes {
     private ReadOnlyApiRoutes() {
     }
 
-    private static void add(String path, Set<String> rowLists, String... parameters) {
-        put(new Route(path, List.of(parameters), false, false, rowLists));
+    private static void add(Feature feature, String path, Set<String> rowLists, String... parameters) {
+        put(new Route(feature, path, List.of(parameters), false, false, rowLists));
     }
 
-    private static void deviceList(String path, String rows) {
-        put(new Route(path, List.of(), true, false, rows == null ? Set.of() : Set.of(rows)));
+    private static void deviceList(Feature feature, String path, String rows) {
+        put(new Route(feature, path, List.of(), true, false, rows == null ? Set.of() : Set.of(rows)));
     }
 
     private static void policy(String path, Set<String> rowLists, String... parameters) {
-        put(new Route(path, List.of(parameters), false, true, rowLists));
+        put(new Route(Feature.POLICY, path, List.of(parameters), false, true, rowLists));
     }
 
     private static void put(Route route) {

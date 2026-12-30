@@ -5,6 +5,8 @@ import { apiCall } from "./apiClient";
 // never stores it; nothing here caches or logs an answer.
 
 export type ApiNames = "MASKED" | "REAL";
+/** The closed set of the server (V505). Empty on an account: it may read nothing. */
+export type ApiFeature = "IPAM" | "FIREWALLS" | "OTHER_DEVICES" | "NETWORK_MAP" | "POLICY";
 export type ApiKeyState = "LIVE" | "EXPIRED" | "REVOKED";
 
 export interface ApiKeyView {
@@ -29,6 +31,7 @@ export interface ApiAccountView {
   readonly responsible_person: string;
   readonly names: ApiNames;
   readonly allowed_addresses: readonly string[];
+  readonly features: readonly ApiFeature[];
   readonly limits: ApiAccountLimits;
   readonly enabled: boolean;
   readonly revision: number;
@@ -55,6 +58,7 @@ export interface ApiAccountEntry {
   readonly responsible_person: string;
   readonly names: ApiNames;
   readonly allowed_addresses: readonly string[];
+  readonly features: readonly ApiFeature[];
   readonly requests_per_minute: number;
   readonly device_lists_per_minute: number;
   readonly parallel_requests: number;
