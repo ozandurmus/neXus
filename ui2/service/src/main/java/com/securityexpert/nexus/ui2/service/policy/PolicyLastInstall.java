@@ -19,7 +19,7 @@ import org.springframework.stereotype.Service;
  * read names the package gives a time: Check Point the install time, Palo Alto the last commit on the firewall.
  */
 @Service
-public class PolicyLastInstall {
+public class PolicyLastInstall implements RuleTrafficStart {
 
     public static final String BASIS_POLICY_INSTALL = "POLICY_INSTALL";
     public static final String BASIS_LAST_COMMIT = "LAST_COMMIT";
@@ -52,6 +52,7 @@ public class PolicyLastInstall {
         return installs;
     }
 
+    @Override
     public Optional<Instant> lastInstall(String policyId) {
         return Optional.ofNullable(of(Set.of(policyId)).get(policyId).lastInstall());
     }
