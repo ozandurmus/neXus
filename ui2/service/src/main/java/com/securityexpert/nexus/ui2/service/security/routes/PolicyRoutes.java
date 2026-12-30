@@ -113,6 +113,8 @@ public final class PolicyRoutes {
             Map.entry("PUT /api/v2/cutover/settings", ActionRegistry.CUTOVER_SETTINGS_WRITE),
             Map.entry("GET /api/v2/policy/hygiene-summary", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/ha-pairs", ActionRegistry.POLICY_READ),
+            // Rule comments searched over every stored policy; the controller refuses aiview.
+            Map.entry("GET /api/v2/policy/rule-activity", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/local-gateways/coverage", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/hygiene", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/hygiene.csv", ActionRegistry.POLICY_READ),
