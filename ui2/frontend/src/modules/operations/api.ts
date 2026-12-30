@@ -125,7 +125,7 @@ export interface CpFailoverSequence { sequenceId: string; state: "RUNNING" | "DO
 
 export interface HaPairViewFacts { vendor: string; state: "HEALTHY" | "DEGRADED" | "UNKNOWN"; reason: string | null;
   sync: "IN_SYNC" | "NOT_IN_SYNC" | "UNKNOWN"; syncReason: string | null; syncObservedAt?: string | null;
-  syncBasis?: "BOTH_MEMBERS" | "PRIMARY_REPORT" | null; members: Array<{ device_id: string; role: string }> }
+  syncBasis?: "BOTH_MEMBERS" | "PRIMARY_REPORT" | null; members: Array<{ device_id: string; role: string; pairClaim?: import("../../contracts/dtos").PairClaimDto }> }
 
 export interface CpFailoverSummary extends Pick<CpFailoverUnit, "unitId" | "clusterId" | "cluster_member_ref" | "vendor" | "virtual_system" | "members" | "masked" | "mode" | "refusalReason" | "readinessObservedAt" | "unitKind" | "failoverRefusal" | "configSync" | "chassisMode" | "chassisAction" | "sequenceAction" | "executionOffered"> {
   activeWindow: boolean; lastRunState: string | null; lastRunOutcome: string | null; lastRunAt: string | null; canRunReadiness: boolean;

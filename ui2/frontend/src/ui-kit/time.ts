@@ -75,3 +75,9 @@ export function formatDuration(ms: number | null | undefined): string {
   const s = Math.round((ms % 60_000) / 1000);
   return `${m} min ${s} s`;
 }
+
+/** How old a member's pair claim is; null when there is no claim. It says nothing about the peer or the pair's health. */
+export function pairClaimAge(claim: { readonly recorded_at: string | null } | null | undefined): string | null {
+  if (!claim) return null;
+  return claim.recorded_at ? `pair claim recorded ${relativeAge(claim.recorded_at)}` : "pair claim age UNKNOWN";
+}

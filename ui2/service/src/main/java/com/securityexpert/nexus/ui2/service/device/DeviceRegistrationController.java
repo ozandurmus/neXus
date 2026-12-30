@@ -543,6 +543,9 @@ public final class DeviceRegistrationController {
         body.put("ha_role", summary.observedHaRole().orElse(null));
         body.put("cluster_member_ref", summary.clusterMemberRef().orElse(null));
         body.put("ha_peer_unconfirmed", summary.haPeerUnconfirmed());
+        // Present only with a stored claim; recorded_at null = the claim is older than the time column.
+        summary.haPairClaim().ifPresent(claim -> body.put("ha_pair_claim",
+                java.util.Collections.singletonMap("recorded_at", claim.recordedAt().map(Object::toString).orElse(null))));
         body.put("latest_job_state", summary.latestJobState().orElse(null));
         body.put("latest_job_type", summary.latestJobType().orElse(null));
         body.put("latest_job_terminal_reason", summary.latestJobTerminalReason().orElse(null));

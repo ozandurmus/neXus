@@ -2,6 +2,7 @@ import { Box, Chip, Typography } from "@mui/material";
 import type { CpFailoverSummary } from "../../auth/adminApi";
 import { Ts } from "../../ui-kit/States";
 import { m3 } from "../../theme/m3Theme";
+import { pairClaimAge } from "../../ui-kit/time";
 
 const STATE_WORD = { HEALTHY: "Pair healthy", DEGRADED: "Pair degraded", UNKNOWN: "Pair state unknown" } as const;
 const REASON_WORD: Record<string, string> = {
@@ -71,7 +72,7 @@ export function HaPairLine({ row, compact = false }: { row: CpFailoverSummary; c
     <Chip size="small" label={STATE_WORD[view.state]} title={view.reason ? REASON_WORD[view.reason] ?? view.reason : undefined}
       sx={{ bgcolor: tone.bg, color: tone.ink }} />
     {!compact && view.members.map(m => <Typography key={m.device_id} variant="body2" data-ha-member={m.device_id}>
-      {memberName(row, m.device_id)}: {haRoleWord(m.role)}</Typography>)}
+      {memberName(row, m.device_id)}: {haRoleWord(m.role)}{m.pairClaim && ` · ${pairClaimAge(m.pairClaim)}`}</Typography>)}
     <HaSyncSentence view={view} />
     {view.reason && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{REASON_WORD[view.reason] ?? view.reason}</Typography>}
   </Box>;

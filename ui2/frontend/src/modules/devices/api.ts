@@ -102,6 +102,8 @@ export interface DeviceSummary {
   readonly ha_role: string | null;
   readonly cluster_member_ref: string | null;
   readonly ha_peer_unconfirmed?: boolean;
+  /** Present only when this device has a stored pair claim: one side's word, with the time a read last recorded it. */
+  readonly ha_pair_claim?: import("../../contracts/dtos").PairClaimDto | null;
   readonly latest_job_state?: string | null;
   readonly latest_job_type?: string | null;
   readonly latest_job_terminal_reason?: string | null;

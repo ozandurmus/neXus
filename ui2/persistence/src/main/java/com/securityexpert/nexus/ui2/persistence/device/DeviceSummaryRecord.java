@@ -27,7 +27,24 @@ public record DeviceSummaryRecord(
         Optional<String> managementIp,
         Optional<String> ipAddresses,
         boolean backupTarget,
-        boolean haPeerUnconfirmed) {
+        boolean haPeerUnconfirmed,
+        Optional<PairClaim> haPairClaim) {
+
+    /**
+     * The stored claim this member made about its HA pair. {@code recordedAt} is when a read last recorded it, empty for a
+     * claim stored before the time was kept. It dates one side's word only and decides nothing.
+     */
+    public record PairClaim(Optional<java.time.Instant> recordedAt) {}
+
+    public DeviceSummaryRecord(String deviceId, String role, String vendorHint, DeviceEnrollmentState enrollmentState,
+            Optional<String> observedHostname, Optional<String> observedModel, Optional<String> observedSoftwareVersion,
+            Optional<String> observedHaRole, Optional<String> clusterMemberRef, Optional<String> latestJobState,
+            Optional<String> latestJobType, Optional<String> latestJobTerminalReason, Optional<String> virtualSystems,
+            Optional<String> managementIp, Optional<String> ipAddresses, boolean backupTarget, boolean haPeerUnconfirmed) {
+        this(deviceId, role, vendorHint, enrollmentState, observedHostname, observedModel, observedSoftwareVersion,
+                observedHaRole, clusterMemberRef, latestJobState, latestJobType, latestJobTerminalReason, virtualSystems,
+                managementIp, ipAddresses, backupTarget, haPeerUnconfirmed, Optional.empty());
+    }
 
     public DeviceSummaryRecord(String deviceId, String role, String vendorHint, DeviceEnrollmentState enrollmentState,
             Optional<String> observedHostname, Optional<String> observedModel, Optional<String> observedSoftwareVersion,
@@ -151,6 +168,6 @@ public record DeviceSummaryRecord(
     public DeviceSummaryRecord withClusterMemberRef(Optional<String> ref) {
         return new DeviceSummaryRecord(deviceId, role, vendorHint, enrollmentState, observedHostname, observedModel,
                 observedSoftwareVersion, observedHaRole, ref, latestJobState, latestJobType, latestJobTerminalReason,
-                virtualSystems, managementIp, ipAddresses, backupTarget, haPeerUnconfirmed);
+                virtualSystems, managementIp, ipAddresses, backupTarget, haPeerUnconfirmed, haPairClaim);
     }
 }

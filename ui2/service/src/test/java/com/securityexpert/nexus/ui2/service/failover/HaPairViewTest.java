@@ -24,7 +24,7 @@ class HaPairViewTest {
         var v = asa("active", "standby");
         assertEquals("HEALTHY", v.state());
         assertNull(v.reason());
-        assertEquals(List.of(new HaPairView.Member("m1", "active"), new HaPairView.Member("m2", "standby")), v.members());
+        assertEquals(List.of(new HaPairView.Member("m1", "active", null), new HaPairView.Member("m2", "standby", null)), v.members());
         assertEquals("UNKNOWN", v.sync());
     }
     @Test void asaPairWithAFailedMember() {
@@ -68,6 +68,24 @@ class HaPairViewTest {
         var map = asa("active", "standby").toMap();
         assertEquals("HEALTHY", map.get("state"));
         assertEquals(2, ((List<?>) map.get("members")).size());
+    }
+
+    @Test void aMembersPairClaimTimeIsCarriedPerMemberAndChangesNoVerdict() {
+        var at = java.time.Instant.parse("2026-12-01T09:00:00Z");
+        var dated = claimed("m1", "active", Optional.of(at));
+        var undated = claimed("m2", "standby", Optional.empty());
+        var v = HaPairView.of(FailoverVendor.CISCO_ASA, List.of(dated, undated));
+        assertEquals("HEALTHY", v.state());
+        var members = (List<?>) v.toMap().get("members");
+        assertEquals(java.util.Collections.singletonMap("recorded_at", at.toString()), ((java.util.Map<?, ?>) members.get(0)).get("pairClaim"));
+        assertEquals(java.util.Collections.singletonMap("recorded_at", null), ((java.util.Map<?, ?>) members.get(1)).get("pairClaim"));
+        var none = (List<?>) asa("active", "standby").toMap().get("members");
+        assertFalse(((java.util.Map<?, ?>) none.get(0)).containsKey("pairClaim"));
+    }
+    private static DeviceSummaryRecord claimed(String id, String role, Optional<java.time.Instant> at) {
+        return new DeviceSummaryRecord(id, "gateway", "cisco_asa", DeviceEnrollmentState.ENROLLED, Optional.empty(), Optional.empty(),
+            Optional.empty(), Optional.of(role), Optional.of("CLS-TEST-01"), Optional.empty(), Optional.empty(), Optional.empty(),
+            Optional.empty(), Optional.empty(), Optional.empty(), false, false, Optional.of(new DeviceSummaryRecord.PairClaim(at)));
     }
 
     // ---- configuration sync from the stored readiness run ----

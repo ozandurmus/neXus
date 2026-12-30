@@ -1,4 +1,5 @@
 import { policyForDeviceHref, shellAdminHref } from "../../contracts/links";
+import { pairClaimAge } from "../../ui-kit/time";
 import { SshHostKeyPanel } from "../../shared-domain/SshHostKeyPanel";
 import { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore } from "react";
 import { inventoryEntryOf } from "./inventoryEntry";
@@ -262,7 +263,7 @@ function DeviceRow({
           {treeRole && (device.vendor_hint === "cisco_asa"
             ? <span title={asaRoleAge(device)}><RoleChip role={treeRole} dense /></span>
             : <RoleChip role={treeRole} dense />)}
-          {isOneSidedAsaClaim(device) && <span title={ASA_ONE_SIDED_NOTE}><StatusChip tone="neutral" label="HA: peer not confirmed" dense /></span>}
+          {isOneSidedAsaClaim(device) && <span title={[ASA_ONE_SIDED_NOTE, pairClaimAge(device.ha_pair_claim)].filter(Boolean).join(" ")}><StatusChip tone="neutral" label="HA: peer not confirmed" dense /></span>}
           {!isLive && (
             <StatusChip
               tone={isEnrolled ? "neutral" : enrollmentStateTone(device.enrollment_state)}

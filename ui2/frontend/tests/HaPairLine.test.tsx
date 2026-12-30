@@ -126,3 +126,15 @@ it("a refusal reason prints its label with the raw token as the title", async ()
   expect(el.textContent?.length).toBeGreaterThan(0);
   await waitFor(() => expect(api.incidents).toHaveBeenCalled());
 });
+
+it("each member shows the age of its own pair claim, UNKNOWN for a claim stored without a time, nothing without a claim", () => {
+  const facts = view("HEALTHY", null);
+  const withClaim = render(<HaPairLine row={row({ ...facts, members: [
+    { ...facts.members[0]!, pairClaim: { recorded_at: new Date(Date.now() - 3 * 3600_000).toISOString() } },
+    { ...facts.members[1]!, pairClaim: { recorded_at: null } }] })} />);
+  expect(withClaim.container).toHaveTextContent("FW-TANGO-04: Active · pair claim recorded 3 h ago");
+  expect(withClaim.container).toHaveTextContent("FW-TANGO-05: Standby · pair claim age UNKNOWN");
+  cleanup();
+  const without = render(<HaPairLine row={row(facts)} />);
+  expect(without.container).not.toHaveTextContent("pair claim");
+});
