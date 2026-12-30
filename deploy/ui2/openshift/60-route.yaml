@@ -25,3 +25,33 @@ spec:
     weight: 100
   port:
     targetPort: http
+---
+# The read-only API for other systems (READ_ONLY_API_ACCOUNT_CONTRACT_2026_12_30.md section 10, lane 5): the counterpart of the
+# /read-api/v1 path in 60-ingress.yaml. The router prefers the longer path, so the Route above keeps everything else.
+#
+# HTTPS only: a caller sends its key in a header, so plain HTTP is not answered (`None`). `append` is the router's documented
+# default, fixed here because a cluster set to `if-none` or `never` would pass on an address the caller made up.
+#
+# This Route alone reaches nothing: 56-service-internal.yaml admits k3s's Traefik only. The namespace of the router here is
+# UNKNOWN until it is read on the platform; it is added to that policy then (delivery note of lane 5).
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: ui2-read-api
+  namespace: ui2
+  labels:
+    app.kubernetes.io/part-of: nexus-ui2
+  annotations:
+    haproxy.router.openshift.io/set-forwarded-headers: append
+spec:
+  host: ui2.nexus.local
+  path: /read-api/v1
+  to:
+    kind: Service
+    name: ui2-service
+    weight: 100
+  port:
+    targetPort: read-api
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: None

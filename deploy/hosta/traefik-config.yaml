@@ -11,6 +11,13 @@ metadata:
   namespace: kube-system
 spec:
   valuesContent: |-
+    # The real client address (READ_ONLY_API_ACCOUNT_CONTRACT_2026_12_30.md section 4). With the default `Cluster` the node
+    # replaces the sender's address before Traefik sees it; `Local` keeps it. One node, so no other node loses its way in.
+    # Needed only when measurement 1 of the lane 5 delivery note shows a cluster address.
+    # Never set forwardedHeaders.insecure or .trustedIPs here: Traefik would then believe an address a caller made up.
+    service:
+      spec:
+        externalTrafficPolicy: Local
     ports:
       web:
         http:

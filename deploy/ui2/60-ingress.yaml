@@ -17,6 +17,8 @@ metadata:
   labels:
     app.kubernetes.io/part-of: nexus-ui2
 spec:
+  # /read-api/v1 is the read-only API for other systems (READ_ONLY_API_ACCOUNT_CONTRACT_2026_12_30.md). It stands under each
+  # host rule: the longer rule wins in Traefik, so under one rule only, a request by the other name would reach the console.
   rules:
     # Product Owner, 2026-09-22: the console must also answer on the bare
     # node address (https://<node-ip>/) until the DNS record exists -- a
@@ -24,6 +26,13 @@ spec:
     # serves its default certificate when no SNI name matches).
     - http:
         paths:
+          - path: /read-api/v1
+            pathType: Prefix
+            backend:
+              service:
+                name: ui2-service
+                port:
+                  name: read-api
           - path: /
             pathType: Prefix
             backend:
@@ -34,6 +43,13 @@ spec:
     - host: ui2.nexus.local
       http:
         paths:
+          - path: /read-api/v1
+            pathType: Prefix
+            backend:
+              service:
+                name: ui2-service
+                port:
+                  name: read-api
           - path: /
             pathType: Prefix
             backend:
