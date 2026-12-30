@@ -254,6 +254,11 @@ class RuleChangeWritePostgresTest {
             var live = new JobLiveEventRepository(app);
             assertTrue(live.ruleChangeJob(approved.engineJobId()));
             assertFalse(live.ruleChangeJob(id), "the stored job is not an engine job");
+            live.append(approved.engineJobId(), "note", null, null, null, null, null, "first note");
+            live.append(approved.engineJobId(), "warning", null, null, null, null, null, "no note");
+            live.append(approved.engineJobId(), "note", null, null, null, null, null, "second note");
+            assertEquals(java.util.List.of("first note", "second note"), records.liveNotes(id),
+                    "the notes of the stored job are those of its engine job");
             var change = new RuleChangeRunRepository(changeLogin(fixture));
             assertTrue(change.approvalOfEngineJob(approved.engineJobId()).orElseThrow().open());
             var read = change.writeOrder(id).orElseThrow();

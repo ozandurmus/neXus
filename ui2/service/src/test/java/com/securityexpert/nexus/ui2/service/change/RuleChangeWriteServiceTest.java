@@ -32,6 +32,7 @@ import org.mockito.ArgumentCaptor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleIndexRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository;
@@ -437,6 +438,17 @@ class RuleChangeWriteServiceTest {
         when(jobs.rehearsalFacts(id)).thenReturn(Map.of(PanRehearsalFacts.SIGN_IN.key(), "YES",
                 PanRehearsalFacts.VALIDATED.key(), "NO"));
         var after = reading(stored).read(id, false).write().rehearsalFacts();
+        when(jobs.liveNotes(id)).thenReturn(List.of("another note",
+                RuleChangeLiveLines.VALIDATION_DETAIL + "checked",
+                RuleChangeLiveLines.VALIDATION_WARNING_ABOUT + "1 of 1: it names the device group",
+                RuleChangeLiveLines.MANAGER_WARNING + "look at this"));
+        assertEquals(List.of(new RuleChangeJobApi.ValidationLine("DETAIL", null, "checked"),
+                new RuleChangeJobApi.ValidationLine("WARNING", "it names the device group", "look at this")),
+                reading(stored).read(id, false).write().validationLines());
+        var maskedLines = reading(stored).read(id, true).write().validationLines();
+        assertTrue(maskedLines.stream().noneMatch(line -> line.text().equals("checked")
+                || line.text().equals("look at this")), maskedLines::toString);
+        assertEquals("it names the device group", maskedLines.get(1).about());
 
         assertEquals(needed.stream().map(PanRehearsalFacts.Fact::words).toList(),
                 before.stream().map(RuleChangeJobApi.RehearsalFact::words).toList());
