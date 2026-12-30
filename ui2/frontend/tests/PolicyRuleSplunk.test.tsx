@@ -80,6 +80,14 @@ describe("Ask Splunk for this rule", () => {
       rule: "rule", time: "time", action: "action", count: "count", practical: "true", ruleId: "r1" } });
   });
 
+  it("keeps its period choice and does not take a held answer since the last install", async () => {
+    mount("READY", [run({ fromSource: "LAST_INSTALL", from: "2026-12-01T08:00:00Z", to: "2026-12-30T08:00:00Z" })]);
+    await open();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ask Splunk for this rule" })).toBeEnabled());
+    expect(screen.getByLabelText("Period")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
   it("cancels a running question", async () => {
     const sent = mount("READY", [run({})]);
     await open();

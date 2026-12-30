@@ -95,17 +95,23 @@ public class SplunkConfiguration {
 
     @Bean(destroyMethod = "close")
     public PolicySplunkLogService policySplunkLogService(SplunkConnection connection,
-            TransactionBoundary transactionBoundary, SplunkRunSlots slots) {
-        return new PolicySplunkLogService(connection, new JooqSplunkSearchLog(transactionBoundary), slots);
+            TransactionBoundary transactionBoundary, SplunkRunSlots slots, ObjectProvider<RuleTrafficStart> starts) {
+        return new PolicySplunkLogService(connection, new JooqSplunkSearchLog(transactionBoundary), slots,
+                lastInstall(starts));
     }
 
-    /** With no {@link RuleTrafficStart} bean the last install is unknown and the person enters the start. */
     @Bean(destroyMethod = "close")
     public PolicyRuleTrafficService policyRuleTrafficService(SplunkConnection connection,
             TransactionBoundary transactionBoundary, SplunkRunSlots slots, ObjectProvider<RuleTrafficStart> starts) {
-        return new PolicyRuleTrafficService(connection, new JooqSplunkSearchLog(transactionBoundary), slots, policyId -> {
+        return new PolicyRuleTrafficService(connection, new JooqSplunkSearchLog(transactionBoundary), slots,
+                lastInstall(starts));
+    }
+
+    /** With no {@link RuleTrafficStart} bean the last install is unknown and the person enters the start. */
+    private static RuleTrafficStart lastInstall(ObjectProvider<RuleTrafficStart> starts) {
+        return policyId -> {
             RuleTrafficStart start = starts.getIfAvailable();
             return start == null ? Optional.empty() : start.lastInstall(policyId);
-        });
+        };
     }
 }

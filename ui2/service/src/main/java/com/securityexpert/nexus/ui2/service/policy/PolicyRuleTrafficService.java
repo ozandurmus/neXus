@@ -7,15 +7,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.time.format.DateTimeParseException;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledFuture;
@@ -42,7 +39,6 @@ import com.securityexpert.nexus.ui2.service.splunk.SplunkSearchJob;
 public final class PolicyRuleTrafficService implements AutoCloseable {
 
     static final int PART_DAYS = 31;
-    static final int MAX_DAYS = 93;
     static final int MAX_ROWS = 500_000;
     static final int VIEW_ROWS = 1_000;
     static final Duration HELD = Duration.ofMinutes(10);
@@ -183,16 +179,8 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
             throw refusal(409, "UNSUPPORTED_VENDOR", "Only a Check Point or Palo Alto rule can be asked for.");
         }
         PolicySnapshot.Rule rule = PolicySplunkLogService.rule(snapshot, ruleId);
-        Instant to = clock.instant().truncatedTo(ChronoUnit.SECONDS);
-        Optional<Instant> installed = installs.lastInstall(snapshot.metadata().id());
-        Instant from = installed.orElseGet(() -> entered(entered)).truncatedTo(ChronoUnit.SECONDS);
-        if (!from.isBefore(to)) {
-            throw refusal(400, "FROM_IN_FUTURE", "The start of the period is not in the past.");
-        }
-        Instant earliest = to.minus(Duration.ofDays(MAX_DAYS));
-        boolean shortened = from.isBefore(earliest);
-        if (shortened) from = earliest;
-
+        RuleTrafficPeriod since = RuleTrafficPeriod.sinceInstall(installs, snapshot.metadata().id(), entered, clock);
+        Instant from = since.from(), to = since.to();
         boolean hasUid = rule.uuid() != null && PolicySplunkLogService.CHECK_POINT_UID.matcher(rule.uuid()).matches();
         String uid = hasUid ? rule.uuid() : "-";
         String period = from + "_to_" + to;
@@ -215,7 +203,7 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
                 : "index=" + settings.cpIndex() + " sourcetype=" + settings.cpSourceType() + " rule_uid=\"" + uid + "\"",
                 protoColumn);
         Run run = new Run(actor, snapshot.metadata().id(), ruleId, uid, protoColumn, from, to,
-                installed.isPresent() ? "LAST_INSTALL" : "ENTERED", shortened,
+                since.fromSource(), since.shortened(),
                 PolicySplunkLogService.fileName(rule, from.atOffset(ZoneOffset.UTC).toLocalDate(),
                         to.atOffset(ZoneOffset.UTC).toLocalDate()),
                 clock.instant());
@@ -243,18 +231,6 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
         thread.start();
         synchronized (this) {
             return view(run);
-        }
-    }
-
-    private static Instant entered(String from) {
-        if (from == null || from.isBlank()) {
-            throw refusal(409, "INSTALL_TIME_UNKNOWN",
-                    "When this policy was last installed is not known. Enter the start of the period.");
-        }
-        try {
-            return Instant.parse(from);
-        } catch (DateTimeParseException unreadable) {
-            throw refusal(400, "FROM_INVALID", "The start of the period is not a date and time.");
         }
     }
 

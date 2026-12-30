@@ -37,6 +37,12 @@ const ready = (current: RuleActivityRun | null = null): RuleActivityState => ({ 
 
 type Reply = { readonly status?: number; readonly body: unknown } | Promise<{ readonly status?: number; readonly body: unknown }>;
 
+/** What the narrowing panel reads: the held Splunk question of the rule, and the answer to a new one. */
+const splunk: { held: Record<string, unknown> | null; asked: () => Reply } = { held: null, asked: () => ({ body: null }) };
+const logRun = (over: Record<string, unknown> = {}) => ({ runId: "log-1", state: "RUNNING", elapsedSeconds: 1, part: 1, parts: 1,
+  message: null, rows: 0, fileName: null, from: "2026-12-01T08:00:00Z", to: "2026-12-30T08:00:00Z", fromSource: "LAST_INSTALL",
+  shortened: false, ...over });
+
 function stub(handle: (method: string, url: string, body: Record<string, unknown> | undefined) => Reply | undefined = () => undefined) {
   const calls: { method: string; url: string; body?: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -46,12 +52,17 @@ function stub(handle: (method: string, url: string, body: Record<string, unknown
     calls.push({ method, url, body });
     // The narrowing panel's own reads: whether the person may upload a log, and the state of its Splunk question.
     if (url.includes("/offline-analyses?")) return new Response(JSON.stringify({ analyses: [], canManage: true }), { status: 200 });
-    if (url.includes("/splunk-log")) return new Response(JSON.stringify({ availability: "READY", ruleKey: "UID", run: null }), { status: 200 });
+    if (url.includes("/splunk-log")) {
+      if (method === "GET") return new Response(JSON.stringify({ availability: "READY", ruleKey: "UID", run: splunk.held }), { status: 200 });
+      const answer = await (url.endsWith("/cancel") ? { body: logRun({ state: "CANCELLED" }) } : splunk.asked());
+      return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200 });
+    }
     const reply = await (handle(method, url, body)
       ?? { body: url.startsWith("/api/v2/policy/rule-activity?") ? LIST : method === "GET" ? ready() : done("192.0.2.20") });
     return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200 });
   }));
-  return { calls, posts: () => calls.filter(call => call.method === "POST" && !call.url.endsWith("/cancel")),
+  return { calls, posts: () => calls.filter(call => call.method === "POST" && !call.url.endsWith("/cancel") && !call.url.includes("/splunk-log")),
+    logPosts: () => calls.filter(call => call.method === "POST" && call.url.includes("/splunk-log")),
     cancels: () => calls.filter(call => call.url.endsWith("/cancel")) };
 }
 
@@ -65,13 +76,16 @@ const listed = () => within(screen.getByRole("table", { name: "Rules" })).queryA
   .map(button => button.textContent);
 const openRule = async (name: string) => fireEvent.click(await screen.findByRole("button", { name: new RegExp(`Show accesses of rule .*${name}`) }));
 const NARROW = { name: "Narrow this rule from a log" };
-const PANEL_LINE = /Suggestions for a narrower rule use their own period/;
+const ASK_LOG = { name: "Ask Splunk for this rule" };
 const closeDrawer = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 };
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
+afterEach(() => {
+  vi.useRealTimers(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/");
+  splunk.held = null; splunk.asked = () => ({ body: null });
+});
 
 describe("Rule activity: the list", () => {
   it("searches the typed text, keeps it in the address, and asks nothing under 2 characters", async () => {
@@ -264,7 +278,6 @@ describe("Rule activity: narrowing the opened rule", () => {
     const api = server(LIST, 0, "NOT_SET_UP");
     await open();
     expect(await screen.findByRole("button", NARROW)).toBeInTheDocument();
-    expect(screen.getByText(PANEL_LINE)).toBeInTheDocument();
     expect(screen.getByText(/Splunk is not set up/)).toBeInTheDocument();
     expect(api.posts()).toHaveLength(0);
   });
@@ -284,7 +297,6 @@ describe("Rule activity: narrowing the opened rule", () => {
     await open();
     await screen.findByRole("table", { name: "Accesses that passed" });
     expect(screen.queryByRole("button", NARROW)).toBeNull();
-    expect(screen.queryByText(PANEL_LINE)).toBeNull();
     expect(api.calls.filter(call => call.url.includes("/offline-analyses?"))).toHaveLength(0);
   });
 
@@ -298,5 +310,83 @@ describe("Rule activity: narrowing the opened rule", () => {
     await waitFor(() => expect(api.posts()).toHaveLength(2));
     await screen.findByText("192.0.2.20");
     expect(screen.getByRole("group", NARROW)).toBe(panel);
+  });
+
+  const openPanel = async (name = "First rule") => {
+    mount();
+    await openRule(name);
+    fireEvent.click(await screen.findByRole("button", NARROW));
+  };
+  const askLog = async () => {
+    await waitFor(() => expect(screen.getByRole("button", ASK_LOG)).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", ASK_LOG));
+  };
+  const logCancels = (api: ReturnType<typeof stub>) => api.cancels().filter(call => call.url.includes("/splunk-log")).map(call => call.body);
+
+  it("asks from the last install until now, with no period to choose", async () => {
+    splunk.asked = () => ({ body: logRun({ state: "FAILED", message: "No answer.", shortened: true }) });
+    const api = server(LIST, 1);
+    await openPanel();
+    expect(await screen.findByText("Period: last install until now")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Period")).toBeNull();
+    await askLog();
+    expect(await screen.findByText(/^This question: .+ to .+\.$/)).toBeInTheDocument();
+    expect(screen.getByText(/Only the last 93 days are asked/)).toBeInTheDocument();
+    expect(api.logPosts().map(call => call.body)).toEqual([{ ruleId: "r1", sinceInstall: true }]);
+  });
+
+  it("needs the start typed for the accesses when the install is unknown, and sends it", async () => {
+    const list = { ...LIST, rules: [{ ...LIST.rules[2], enabled: true, usage: "USED" as const }] };
+    splunk.asked = () => ({ body: logRun({ state: "FAILED", message: "No answer." }) });
+    const api = stub((method, url) => url.startsWith("/api/v2/policy/rule-activity?") ? { body: list }
+      : method === "POST" ? { body: run("DONE", { from: "2026-12-01T09:00:00Z", fromSource: "ENTERED" }) } : undefined);
+    await openPanel("Third rule");
+    expect(await screen.findByText("Enter the start of the period above first.")).toBeInTheDocument();
+    expect(screen.getByRole("button", ASK_LOG)).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Start of the period"), { target: { value: "2026-12-01T12:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Show accesses from this time" }));
+    await askLog();
+    await waitFor(() => expect(api.logPosts().map(call => call.body))
+      .toEqual([{ ruleId: "r3", sinceInstall: true, from: "2026-12-01T09:00:00Z" }]));
+  });
+
+  it("cannot ask while the accesses question runs", async () => {
+    stub((method, url) => url.endsWith("/cancel") ? { body: run("CANCELLED") } : method === "POST" ? { body: run("RUNNING") } : undefined);
+    await openPanel();
+    await screen.findByText(/part 1 of 2/);
+    expect(await screen.findByRole("button", ASK_LOG)).toBeDisabled();
+  });
+
+  it("cancels its running question when the drawer is closed", async () => {
+    splunk.asked = () => ({ body: logRun() });
+    const api = server(LIST, 1);
+    await openPanel();
+    await askLog();
+    await screen.findByText(/^This question:/);
+    expect(logCancels(api)).toEqual([]);
+    await closeDrawer();
+    await waitFor(() => expect(logCancels(api)).toEqual([{ runId: "log-1" }]));
+  });
+
+  it("cancels a question whose answer arrives after the drawer was closed", async () => {
+    let answer: (reply: { body: unknown }) => void = () => {};
+    splunk.asked = () => new Promise(resolve => { answer = resolve; });
+    const api = server(LIST, 1);
+    await openPanel();
+    await askLog();
+    await waitFor(() => expect(api.logPosts()).toHaveLength(1));
+    await closeDrawer();
+    await act(async () => { answer({ body: logRun({ runId: "log-late" }) }); });
+    await waitFor(() => expect(logCancels(api)).toEqual([{ runId: "log-late" }]));
+  });
+
+  it("does not take a held answer of a number of days for the answer since the install", async () => {
+    splunk.held = logRun({ runId: "log-days", from: null, to: null, fromSource: null, shortened: null });
+    const api = server(LIST, 1);
+    await openPanel();
+    await waitFor(() => expect(screen.getByRole("button", ASK_LOG)).toBeEnabled());
+    expect(screen.queryByText(/Asking Splunk: part 1 of 1/)).toBeNull();
+    await closeDrawer();
+    expect(logCancels(api)).toEqual([]);
   });
 });

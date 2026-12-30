@@ -237,12 +237,9 @@ export function RuleAccesses({ view, onAskAgain, onCancel }: {
 
   return <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
     {accesses}
-    {/* The panel shows nothing to a user who may not upload a log; the line above it then goes too. */}
-    {narrowable.current && <Box sx={{ minWidth: 0, "& > div:empty, & > p:has(+ div:empty)": { display: "none" } }}>
-      {line("Suggestions for a narrower rule use their own period, not the time since the last install. A longer period misses fewer rare accesses.")}
-      <Box sx={{ minWidth: 0 }}>
-        <PolicyRuleTightening key={ruleKey(rule)} policy={policy.policyId} vendor={policy.vendor} ruleId={rule.ruleId} ruleName={ruleLabel(rule.number, rule.name, undefined, { hash: true })} />
-      </Box>
+    {narrowable.current && <Box sx={{ minWidth: 0, "&:empty": { display: "none" } }}>
+      <PolicyRuleTightening key={ruleKey(rule)} policy={policy.policyId} vendor={policy.vendor} ruleId={rule.ruleId} ruleName={ruleLabel(rule.number, rule.name, undefined, { hash: true })}
+        sinceInstall={{ from: run?.fromSource === "ENTERED" ? run.from : undefined, needFrom, blocked: running || busy === "ASKING" }} />
     </Box>}
   </Box>;
 }
