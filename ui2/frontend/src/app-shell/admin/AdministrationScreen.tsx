@@ -17,6 +17,7 @@ import { useLocationPathname, useLocationSearch, navigateTo, writeUrlParams } fr
 import { CredentialsPanel } from "./CredentialsPanel";
 import { LocalIdentitiesPanel } from "./LocalIdentitiesPanel";
 import { SessionsPanel } from "./SessionsPanel";
+import { ApiAccountsPanel } from "./ApiAccountsPanel";
 import { DeviceManagementPane, InventoryExclusionsPanel } from "./DeviceRegistryPanel";
 import { ProjectPlanPanel } from "./ProjectPlanPanel";
 import { ScheduledJobsPanel } from "./ScheduledJobsPanel";
@@ -107,6 +108,8 @@ const PAGES: readonly AdminPageDef[] = [
       { slug: "saml-settings", administratorOnly: true, label: "SAML sign-in", panel: <SamlSettingsPanel /> },
       { slug: "local-sign-in", administratorOnly: true, label: "Local sign-in", panel: <LocalSignInScopePanel /> },
       { slug: "password-policy", administratorOnly: true, label: "Password policy", panel: <LocalPasswordPolicyPanel /> },
+      // Read-only API accounts for other systems (READ_ONLY_API_ACCOUNT_CONTRACT_2026_12_30.md).
+      { slug: "api-accounts", administratorOnly: true, label: "API accounts", panel: <ApiAccountsPanel /> },
     ],
   },
   {

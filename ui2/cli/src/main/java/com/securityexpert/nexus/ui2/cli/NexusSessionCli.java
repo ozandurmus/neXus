@@ -221,6 +221,7 @@ final class NexusSessionCli {
         DiscoveryCli.printUsage();
         SessionAdminCli.printUsage();
         LocalIdentitiesCli.printUsage();
+        ApiAccountsCli.printUsage();
         DeviceDeleteCli.printUsage();
         OrphanBackupDeleteCli.printUsage();
         DeviceCredentialCli.printUsage();
@@ -665,7 +666,9 @@ final class NexusSessionCli {
                     int deviceReads = new DeviceReadsCli(this).run(args);
                     if (deviceReads != -1) yield deviceReads;
                     int policyOps = new PolicyOpsCli(this).run(args);
-                    yield policyOps != -1 ? policyOps : new SanitizerCli(this).run(args);
+                    if (policyOps != -1) yield policyOps;
+                    int apiAccounts = new ApiAccountsCli(this).run(args);
+                    yield apiAccounts != -1 ? apiAccounts : new SanitizerCli(this).run(args);
                 }
             };
         } catch (IllegalArgumentException e) {
