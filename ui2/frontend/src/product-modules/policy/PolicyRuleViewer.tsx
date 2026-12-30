@@ -882,6 +882,9 @@ export function RuleHistory({ policy, rule = "" }: { policy: string; rule?: stri
 }
 export function RuleDetailPanel({ rule, section, metadata, objects, openObject, openRuleId, openHygiene, inline = false, now = new Date(), ledger = LEDGER_UNAVAILABLE, incomplete = false }: { rule: PolicyRule; section: PolicySection; metadata: PolicyMetadata; objects: Map<string, PolicyObject>; openObject: (id: string) => void; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; inline?: boolean; now?: Date; ledger?: RuleLedgerLoad; incomplete?: boolean }) {
   const [tab, setTab] = useState("Overview");
+  // Kept once shown for this rule: a later read of the same policy may assess it otherwise, and the panel holds what the person did.
+  const narrowable = useRef("");
+  if (!incomplete && offersNarrowing(permissivenessWords(rule).level, rule, section, metadata)) narrowable.current = rule.id;
   const cells: [string, PolicyCell][] = [["Source", rule.source], ["Destination", rule.destination], ["Service", rule.service], ["Application", rule.application]];
   const extraRefs = [...new Set((rule.extras.time ?? []).concat(rule.extras.schedule ?? []))];
   return <Box><Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
@@ -901,8 +904,8 @@ export function RuleDetailPanel({ rule, section, metadata, objects, openObject, 
       </Stack><Box sx={{ minWidth: 0 }}>
         {tab === "Overview" && <Box sx={{ display: "grid", gap: 1.5 }}>
           <RuleFields rule={rule} objects={objects} openObject={openObject} />
-          {!incomplete && offersNarrowing(permissivenessWords(rule).level, rule, section, metadata) && <Box sx={{ minWidth: 0, "&:empty": { display: "none" } }}>
-            <PolicyRuleTightening key={rule.id} policy={metadata.id} vendor={metadata.vendor} ruleId={rule.id} ruleName={ruleLabel(rule.number, rule.name, undefined, { hash: true })} />
+          {narrowable.current === rule.id && <Box sx={{ minWidth: 0, "&:empty": { display: "none" } }}>
+            <PolicyRuleTightening key={rule.id} policy={metadata.id} vendor={metadata.vendor} storedAt={metadata.collectedAt} ruleId={rule.id} ruleName={ruleLabel(rule.number, rule.name, undefined, { hash: true })} />
           </Box>}
           <RuleMetrics rule={rule} openRuleId={openRuleId} openHygiene={openHygiene} now={now} vendor={metadata.vendor} ledger={ledger} oldestFirstHit={metadata.oldestFirstHit} />
           {!!rule.hitCounts?.missingGroups?.length && <Typography variant="body2" role="status">UNKNOWN: no stored hit counts from device group {rule.hitCounts.missingGroups.join(", ")}.</Typography>}

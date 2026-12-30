@@ -192,9 +192,11 @@ export interface InsightDetailProps {
   onChooseBasketOption?: (insight: PolicyInsight, optionKind: OptionKind, snapshotAt: string | undefined) => void;
   onUpdateBasketReason?: (ruleKey: string, reason: string) => void;
   onClearBasketRule?: (ruleKey: string) => void;
+  /** When the stored policy was last collected. */
+  storedAt?: string;
 }
 export function InsightDetail({ policy, vendor, insightId, days, openRule, openObject, planned, changeCount, addChange, removeChange, showChanges, close,
-  basketItem, linkedI7, canPropose = true, onChooseBasketOption, onUpdateBasketReason, onClearBasketRule }: InsightDetailProps) {
+  basketItem, linkedI7, canPropose = true, onChooseBasketOption, onUpdateBasketReason, onClearBasketRule, storedAt }: InsightDetailProps) {
   const [detail, setDetail] = useState<PolicyInsightDetail | null>(null), [error, setError] = useState("");
   useEffect(() => {
     let active = true;
@@ -204,6 +206,17 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
     }).catch(failure => { if (active) setError(policyFailureText(failure, "Insight detail could not be loaded.")); });
     return () => { active = false; };
   }, [policy, insightId, days]);
+  // The policy was read again while this detail is open: read it again in place. Gone from the new policy, it goes; any other
+  // failure keeps what is shown.
+  const readAt = detail?.collectedAt;
+  useEffect(() => {
+    if (!(Date.parse(storedAt ?? "") > Date.parse(readAt ?? ""))) return;
+    let active = true;
+    getPolicyInsight(policy, insightId, days).then(result => {
+      if (active && result?.insight && Array.isArray(result.rules) && Array.isArray(result.objects)) setDetail(result);
+    }).catch(failure => { if (active && (failure as { status?: number }).status === 404) setError(policyFailureText(failure, "Insight detail could not be loaded.")); });
+    return () => { active = false; };
+  }, [storedAt]);
   const header = (title: string, chip?: ReactNode) => <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
     <Typography component="h2" variant="h6" sx={{ mr: "auto" }}>{title}</Typography>{chip}
     {canPropose && <Button size="small" variant="outlined" onClick={showChanges} aria-label={`Change list, ${changeCount} planned ${changeCount === 1 ? "change" : "changes"}`}>Change list · {changeCount}</Button>}
@@ -307,6 +320,7 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
     {insight.insightType === "I6" && typeof counter.permissivenessScore === "number" && <Typography variant="body2" aria-label="Permissiveness evidence" sx={{ mt: 1 }}>
       Stored permissiveness: {String(counter.permissivenessLevel ?? "UNKNOWN")}, score {counter.permissivenessScore}. The reasons above are the ones the Hygiene view shows.</Typography>}
     {insight.insightType === "I6" && insight.evidenceGrade !== "NOT_EVALUABLE" && insight.rules.length === 1 && <PolicyRuleTightening key={insight.rules[0].ruleId} policy={policy} vendor={vendor} ruleId={insight.rules[0].ruleId}
+      storedAt={storedAt ?? detail.collectedAt}
       ruleName={ruleLabel(insight.rules[0].number, insight.rules[0].name, undefined, { hash: true })} />}
     {insight.insightType === "I5" && <MergeEvidence insight={insight} vendor={vendor} />}
     {insight.insightType === "I7" && <ReorderEvidence insight={insight} detail={detail} />}

@@ -165,6 +165,34 @@ export function logDaysWords(days: number | null | undefined): string {
 interface Analysed { readonly id: number; readonly file: File; readonly mapping: Record<string, string>; readonly off: readonly string[]; readonly result: RuleTighteningResult }
 interface Target { readonly policy: string; readonly ruleId: string; readonly broadRule: string; readonly vendor?: string }
 
+/** The proposed rules a person unticked, by view ("exact", "practical" or a level id) and position, and the ticks a recomputation dropped. */
+interface Choices { readonly skipped: Readonly<Record<string, ReadonlySet<number>>>; readonly dropped: Readonly<Record<string, number>> }
+const NO_CHOICES: Choices = { skipped: {}, dropped: {} };
+const NONE_SKIPPED: ReadonlySet<number> = new Set();
+function rulesByView(result: RuleTighteningResult): Readonly<Record<string, readonly Cells[]>> {
+  const practical = readPractical(result);
+  return Object.fromEntries([["exact", result.proposedRules ?? []] as const,
+    ...(practical ? [["practical", practical.rules] as const, ...readLevels(practical).map(level => [level.id, level.rules] as const)] : [])]);
+}
+const contentOf = (rule: Cells) => JSON.stringify([rule.source, rule.destination, rule.service].map(cell => [...cell].sort()));
+/** A tick stays only on a proposed rule that is still there with the same content; a new or changed rule comes unticked. */
+function keptTicks(before: RuleTighteningResult, skipped: Choices["skipped"], after: RuleTighteningResult): Choices {
+  const now = rulesByView(after);
+  const next: Record<string, ReadonlySet<number>> = {}, dropped: Record<string, number> = {};
+  for (const [view, rules] of Object.entries(rulesByView(before))) {
+    if (rules.length === 0) continue;
+    const ticked = rules.filter((_rule, i) => !skipped[view]?.has(i + 1)).map(contentOf);
+    const there = (now[view] ?? []).map(contentOf);
+    const kept = new Set(ticked), held = new Set(there);
+    next[view] = new Set(there.flatMap((content, i) => kept.has(content) ? [] : [i + 1]));
+    dropped[view] = ticked.filter(content => !held.has(content)).length;
+  }
+  return { skipped: next, dropped };
+}
+/** Whether the screen shows a policy read after the one the result was computed on; an unreadable time never says so. */
+const readAfter = (storedAt: string | undefined, computedAt: string | undefined) =>
+  Date.parse(storedAt ?? "") - Date.parse(computedAt ?? "") >= 1000;
+
 function SendToApproval({ analysed, target, option, positions, gaps, portsMayChange, runId, onSent }: {
   readonly analysed: Analysed; readonly target: Target; readonly option: Option; readonly positions: readonly number[]; readonly gaps: readonly string[];
   readonly portsMayChange: boolean;
@@ -261,10 +289,11 @@ function choiceStatusWords(status: string, selected: boolean, partAvailable: boo
   return status === "PROVISIONAL_RECOMMENDATION" ? `${shown} A person still has to review the result.` : undefined;
 }
 
-function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
+function Result({ analysed, target, busy, view, onView, choices, onSkip, onLeaveOut, onApply }: {
   readonly analysed: Analysed; readonly target: Target; readonly busy: boolean; readonly onLeaveOut: (leaveOut: boolean) => void;
   /** Held above the result, so that a new computation keeps it; null until the person chooses. */
   readonly view: ProposalView | null; readonly onView: (view: ProposalView) => void; readonly onApply: (off: readonly string[]) => void;
+  readonly choices: Choices; readonly onSkip: (view: string, positions: ReadonlySet<number>) => void;
 }) {
   const { result } = analysed;
   const practical = readPractical(result);
@@ -284,10 +313,9 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
   const narrowing = readNarrowing(result);
   const [selected, setSelected] = useState(() => narrowing?.recommended ?? "");
   const [option, setOption] = useState<Option>("several");
-  const [unticked, setUnticked] = useState<ReadonlySet<number>>(() => new Set());
+  const unticked = choices.skipped.exact ?? NONE_SKIPPED;
+  const setUnticked = (positions: ReadonlySet<number>) => onSkip("exact", positions);
   const [runId, setRunId] = useState("");
-  /** The unticked rules of the practical proposal and of the further levels, for writing; the exact ones are `unticked`. */
-  const [notWritten, setNotWritten] = useState<Readonly<Record<string, ReadonlySet<number>>>>({});
   const several = result.proposedRules ?? [], one = result.singleRule;
   const chosen = narrowing?.options.find(o => o.available && o.id === selected);
   // Without choices, and with the option that narrows everything, the view and the send are those of the exact result.
@@ -302,14 +330,16 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
   const ticking = exact && canSend && option === "several";
   const positions = several.map((_r, i) => i + 1).filter(p => !unticked.has(p));
   const exported = ticking ? positions.length : rules.length;
-  const tick = (position: number, on: boolean) => setUnticked(prev => { const next = new Set(prev); if (on) next.delete(position); else next.add(position); return next; });
+  const tick = (position: number, on: boolean) => { const next = new Set(unticked); if (on) next.delete(position); else next.add(position); setUnticked(next); };
   // Writing is prepared for Check Point; an answer without the digest of its levels cannot be previewed.
   // Palo Alto has the preview only: the dialog says that writing is not switched on.
   const writable = (target.vendor === "CP" || target.vendor === "PAN") && !!result.levelsSha256;
   const writeRules = isPractical ? practical?.rules ?? [] : level ? level.rules : several;
-  const skipped: ReadonlySet<number> = isExactView ? unticked : notWritten[shownView] ?? new Set();
+  const skipped = choices.skipped[shownView] ?? NONE_SKIPPED;
   const writePositions = writeRules.map((_r, i) => i + 1).filter(p => !skipped.has(p));
-  const skip = (next: ReadonlySet<number>) => setNotWritten(prev => ({ ...prev, [shownView]: next }));
+  const skip = (next: ReadonlySet<number>) => onSkip(shownView, next);
+  // The view the person was on may be gone from the new result; its dropped ticks are still said.
+  const lost = choices.dropped[view ?? shownView] ?? 0;
   const levelTicks: Ticks | undefined = writable ? {
     word: "Write", unticked: skipped,
     onTick: (position, on) => { const next = new Set(skipped); if (on) next.delete(position); else next.add(position); skip(next); },
@@ -336,6 +366,7 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
   const canRaise = listsTooLong && Number(analysed.mapping.maxEntries ?? DEFAULT_ENTRIES) < MOST_ENTRIES;
   return <Box role="region" aria-label="Narrower rules" data-tightening-status={result.status} sx={{ mt: 1.5 }}>
     <Alert severity={result.status === "PROVISIONAL_RECOMMENDATION" && (exact || !isExactView) ? "info" : "warning"}>{(isPractical ? PRACTICAL_WORDS[result.status] : level ? LEVEL_WORDS[result.status] : undefined) ?? statusWords}</Alert>
+    {lost > 0 && <Alert severity="warning" sx={{ mt: 1 }}>{lost === 1 ? "1 tick was dropped: that proposed rule is" : `${lost} ticks were dropped: those proposed rules are`} not in the new result as before.</Alert>}
     {canRaise && <Typography variant="body2" sx={{ mt: 1 }}>You can raise "{ENTRIES_LABEL}" up to {MOST_ENTRIES} and analyse again.</Typography>}
     {gaps.length > 0 && <Box component="ul" aria-label="What limits this result" sx={{ m: 0, mt: 1, pl: 2.5 }}>
       {gaps.map(code => <li key={code}><Typography variant="body2">{reasonWords(code)}</Typography></li>)}</Box>}
@@ -388,8 +419,10 @@ function Result({ analysed, target, busy, view, onView, onLeaveOut, onApply }: {
  * the chosen rules are stored only when they are sent to approval. Nothing contacts a device or enters a change list. Shown only when
  * the server says this user may upload a log.
  */
-export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor, sinceInstall }: {
+export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor, sinceInstall, storedAt }: {
   readonly policy: string; readonly ruleId: string; readonly ruleName?: string; readonly vendor?: string; readonly sinceInstall?: SinceInstall;
+  /** When the stored policy the screen shows was collected. */
+  readonly storedAt?: string;
 }) {
   // The policy the server said this user may upload a log for; the role planes are wider than that permission.
   const [managed, setManaged] = useState<string | null>(null);
@@ -397,6 +430,7 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor, sinceIn
   const [mapping, setMapping] = useState<Mapping>({}), [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [analysed, setAnalysed] = useState<Analysed | null>(null);
   const [view, setView] = useState<ProposalView | null>(null);
+  const [choices, setChoices] = useState<Choices>(NO_CHOICES);
   const [entries, setEntries] = useState(String(DEFAULT_ENTRIES));
   const request = useRef(0);
   useEffect(() => () => { request.current++; }, []);
@@ -407,6 +441,7 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor, sinceIn
     return () => { current = false; };
   }, [policy]);
   if (managed !== policy) return null;
+  const older = analysed !== null && readAfter(storedAt, analysed.result.collectedAt);
 
   const choose = async (selected?: File) => {
     const mine = ++request.current;
@@ -433,12 +468,17 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor, sinceIn
   /** A result on screen stays until the new one is there, so that a failure brings it back as it was. */
   const run = async (source: File, columns: Record<string, string>, off: readonly string[] = []) => {
     const mine = ++request.current;
+    // Ticks follow only a recomputation after the policy was read again; every other new result starts with fresh choices.
+    const before = older ? analysed : null;
     setBusy(true); setError("");
     try {
       const answer = await tightenRule(policy, ruleId, source, { ...columns, practical: "true", ...(off.length ? { practicalOff: off.join(",") } : {}) });
       if (request.current !== mine) return;
       if (typeof answer?.status !== "string" || !Array.isArray(answer.reasons) || !Array.isArray(answer.limitations)) setError("The answer could not be read.");
-      else setAnalysed({ id: mine, file: source, mapping: columns, off, result: answer });
+      else {
+        setChoices(before ? keptTicks(before.result, choices.skipped, answer) : NO_CHOICES);
+        setAnalysed({ id: mine, file: source, mapping: columns, off, result: answer });
+      }
     } catch (failure) {
       if (request.current !== mine) return;
       const { status, body } = failure as { status?: number; body?: { error?: string } };
@@ -449,7 +489,8 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor, sinceIn
   const entriesFit = /^\d{1,4}$/.test(entries) && Number(entries) >= 1 && Number(entries) <= MOST_ENTRIES;
   const submit = () => {
     if (!file || !confirmed || !complete(mapping) || !entriesFit || busy) return;
-    setAnalysed(null); setView(null);
+    // A result of the older policy stays for its ticks and level until the new one is there.
+    if (!older) { setAnalysed(null); setView(null); }
     // The default is not sent. What is sent stays with the result, so a recomputation, a preview and a send use the same limit.
     void run(file, { ...picked(mapping), ...(Number(entries) === DEFAULT_ENTRIES ? {} : { maxEntries: String(Number(entries)) }) });
   };
@@ -493,7 +534,11 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor, sinceIn
     </>}
     {busy && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Analysing… a large log may take several minutes.</Typography>}
     {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
+    {older && !busy && <Alert severity="warning" sx={{ mt: 1 }}
+      action={<Button size="small" color="inherit" onClick={() => void run(analysed.file, analysed.mapping, analysed.off)}>Analyse again</Button>}>
+      The stored policy was read again after this result.</Alert>}
     {/* Hidden while it is computed again: the old rules, export and send must not be used. A new result starts with fresh choices. */}
-    {analysed && <div hidden={busy}><Result key={analysed.id} analysed={analysed} target={{ policy, ruleId, broadRule: ruleName || ruleId, vendor }} busy={busy} view={view} onView={setView} onLeaveOut={leaveOut} onApply={applyFindings} /></div>}
+    {analysed && <div hidden={busy}><Result key={analysed.id} analysed={analysed} target={{ policy, ruleId, broadRule: ruleName || ruleId, vendor }} busy={busy} view={view} onView={setView} choices={choices}
+      onSkip={(name, positions) => setChoices(held => ({ ...held, skipped: { ...held.skipped, [name]: positions } }))} onLeaveOut={leaveOut} onApply={applyFindings} /></div>}
   </Box>;
 }

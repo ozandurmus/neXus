@@ -187,7 +187,7 @@ export function RuleActivityScreen() {
           close();
           navigateTo(`?screen=policy&policy_id=${encodeURIComponent(policyId)}&rule=${encodeURIComponent(ruleId)}`);
         }}>Open rule in Policy</Button> : undefined}>
-        {view && <RuleAccesses key={ruleKey(view.rule)} view={view} onAskAgain={askAgain} onCancel={() => void cancel()} />}
+        {view && <RuleAccesses key={ruleKey(view.rule)} view={view} storedAt={policies.get(view.rule.policyId)?.collectedAt ?? undefined} onAskAgain={askAgain} onCancel={() => void cancel()} />}
       </DetailDrawer>
     </ScreenRoot>
   );

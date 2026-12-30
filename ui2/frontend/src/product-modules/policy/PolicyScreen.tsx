@@ -509,8 +509,14 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     return () => window.clearInterval(timer);
   }, []);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [drawer, setDrawer] = useState<{ rule?: PolicyRule; detail?: PolicyRuleDetail; object?: PolicyObject; loading?: boolean; error?: string; errorCode?: string; history?: boolean } | null>(null);
+  const [drawer, setDrawer] = useState<{ rule?: PolicyRule; detail?: PolicyRuleDetail; days?: number; object?: PolicyObject; loading?: boolean; error?: string; errorCode?: string; history?: boolean } | null>(null);
   const drawerRequest = useRef(0);
+  // The rules on screen: the same view of them read again must not take the table or an open rule away.
+  const rulesView = useRef("");
+  // The Insights tab is built again after the policies are read again, but not while its drawer is open.
+  const [insightsHeld, setInsightsHeld] = useState(false);
+  const [insightsRevision, setInsightsRevision] = useState(revision);
+  if (!insightsHeld && insightsRevision !== revision) setInsightsRevision(revision);
   const policyRequest = useRef(0);
   // Follow the address while mounted: the count links of this same screen only change the address, and Back changes it again.
   useEffect(() => {
@@ -590,13 +596,26 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   useEffect(() => {
     let active = true;
     policyRequest.current++;
-    setScrollTop(0); if (content.current) content.current.scrollTop = 0; setData(null); setDrawer(null); drawerRequest.current++; setError(""); setErrorCode("");
+    const view = JSON.stringify([selected, page, query, usage, schedule, hitDays, unusedDays, ruleSortKey, ruleSortOrder, logState]);
+    const again = view === rulesView.current;
+    rulesView.current = view;
+    if (!again) { setScrollTop(0); if (content.current) content.current.scrollTop = 0; setData(null); }
+    const open = again && drawer?.rule ? drawer.detail : undefined, openDays = drawer?.days;
+    if (!open) { setDrawer(null); drawerRequest.current++; }
+    else {
+      const mine = drawerRequest.current;
+      getPolicyRule(open.metadata.id, open.rule.id, openDays).then(detail => {
+        if (active && mine === drawerRequest.current) setDrawer({ rule: detail.rule, detail, days: openDays });
+      }).catch(error => { if (active && mine === drawerRequest.current && (error as { status?: number }).status === 404) setDrawer(null); });
+    }
+    setError(""); setErrorCode("");
     const request = rulesRequest(usage, hitDays, query, schedule, unusedDays);
     if (selected) fetchPolicy(page, request.q, request.hitFilter, request.days).then(result => {
       if (!result?.metadata || !Array.isArray(result.sections)) throw new Error("Empty policy response");
       if (active) setData(result);
     })
-      .catch(error => { if (active) { setErrorCode(reportPolicyLoadError("rules", error)); setError(policyFailureText(error, "Policy rules could not be loaded.")); } });
+      // A failed read of the same rules keeps what is shown, with the failure beside it; a policy that is gone takes it away.
+      .catch(error => { if (active) { if ((error as { status?: number }).status === 404) setData(null); setErrorCode(reportPolicyLoadError("rules", error)); setError(policyFailureText(error, "Policy rules could not be loaded.")); } });
     return () => { active = false; };
   }, [selected, page, query, revision, usage, schedule, hitDays, unusedDays, ruleSortKey, ruleSortOrder, logState]);
   useEffect(() => () => { drawerRequest.current++; }, []);
@@ -668,7 +687,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     const request = ++drawerRequest.current; setDrawer({ loading: true });
     try {
       const detail = await getPolicyRule(policy, id, days);
-      if (request === drawerRequest.current) setDrawer({ rule: detail.rule, detail });
+      if (request === drawerRequest.current) setDrawer({ rule: detail.rule, detail, days });
     } catch (error) { if (request === drawerRequest.current) setDrawer({ error: policyFailureText(error, "Rule details could not be loaded.") }); }
   };
   useEffect(() => {
@@ -1078,7 +1097,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
           : <PolicyContainerPrompt tab="Rule improvements" now={now} open={openContainer}
               rows={labelValues.length ? rowsOfPolicies(new Set(pickable.map(p => p.id))) : policyRows} />)}
         {tab === "Policy Insights" && (selected || loadingTree || error
-          ? <PolicyInsightsTab key={`${selected}:${revision}:${insightsOpens}`} policy={selected} initialQueue={insightsQueue} initialRuleKey={insightsRuleKey} initialShow={insightsShow} initialBroadAction={insightsBroadAction} onBroadActionChange={setInsightsBroadAction} onQueueChange={setInsightsQueue} onRuleKeyChange={setInsightsRuleKey} policyName={selectedMetadata?.name} policyIds={catalog.map(p => p.id)} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
+          ? <PolicyInsightsTab key={`${selected}:${insightsRevision}:${insightsOpens}`} storedAt={selectedMetadata?.collectedAt} onHold={setInsightsHeld} policy={selected} initialQueue={insightsQueue} initialRuleKey={insightsRuleKey} initialShow={insightsShow} initialBroadAction={insightsBroadAction} onBroadActionChange={setInsightsBroadAction} onQueueChange={setInsightsQueue} onRuleKeyChange={setInsightsRuleKey} policyName={selectedMetadata?.name} policyIds={catalog.map(p => p.id)} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
           : <>
             {/* No container open: the fleet first (it was the Hygiene tab's opening view), then the containers to open. */}
             {!loadingTree && !error && <PolicyHygieneFleet rows={policyRows} now={now} allPolicyIds={catalog.map(p => p.id)} rowsOf={rowsOfPolicies}
