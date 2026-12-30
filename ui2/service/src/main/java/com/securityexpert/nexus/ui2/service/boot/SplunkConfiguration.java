@@ -1,7 +1,9 @@
 package com.securityexpert.nexus.ui2.service.boot;
 
 import java.util.List;
+import java.util.Optional;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -15,7 +17,9 @@ import com.securityexpert.nexus.ui2.persistence.splunk.SplunkConnectionLog;
 import com.securityexpert.nexus.ui2.persistence.splunk.SplunkSettingsStore;
 import com.securityexpert.nexus.ui2.platform.CredentialStoreCipher;
 import com.securityexpert.nexus.ui2.platform.CredentialStorePort;
+import com.securityexpert.nexus.ui2.service.policy.PolicyRuleTrafficService;
 import com.securityexpert.nexus.ui2.service.policy.PolicySplunkLogService;
+import com.securityexpert.nexus.ui2.service.policy.RuleTrafficStart;
 import com.securityexpert.nexus.ui2.service.splunk.SplunkClient;
 import com.securityexpert.nexus.ui2.service.splunk.SplunkConnection;
 import com.securityexpert.nexus.ui2.service.splunk.SplunkConnectionService;
@@ -93,5 +97,15 @@ public class SplunkConfiguration {
     public PolicySplunkLogService policySplunkLogService(SplunkConnection connection,
             TransactionBoundary transactionBoundary, SplunkRunSlots slots) {
         return new PolicySplunkLogService(connection, new JooqSplunkSearchLog(transactionBoundary), slots);
+    }
+
+    /** With no {@link RuleTrafficStart} bean the last install is unknown and the person enters the start. */
+    @Bean(destroyMethod = "close")
+    public PolicyRuleTrafficService policyRuleTrafficService(SplunkConnection connection,
+            TransactionBoundary transactionBoundary, SplunkRunSlots slots, ObjectProvider<RuleTrafficStart> starts) {
+        return new PolicyRuleTrafficService(connection, new JooqSplunkSearchLog(transactionBoundary), slots, policyId -> {
+            RuleTrafficStart start = starts.getIfAvailable();
+            return start == null ? Optional.empty() : start.lastInstall(policyId);
+        });
     }
 }

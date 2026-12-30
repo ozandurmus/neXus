@@ -53,12 +53,12 @@ public final class PolicySplunkLogService implements AutoCloseable {
     static final List<String> PALO_ALTO_COLUMNS =
             List.of("time", "src", "dest", "dest_port", "transport", "rule", "action", "count");
 
-    private static final Pattern CHECK_POINT_UID =
+    static final Pattern CHECK_POINT_UID =
             Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
     /** What Panorama allows in a rule name; no quote, backslash or wildcard among it, so a quoted name adds no search text. */
-    private static final Pattern PALO_ALTO_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9 _.-]{0,62}");
+    static final Pattern PALO_ALTO_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9 _.-]{0,62}");
     /** Where the Palo Alto traffic log is and what its columns are called (PO 2026-12-27). */
-    private static final String PALO_ALTO_LOG = "index=paloalto_fw sourcetype=pan:traffic";
+    static final String PALO_ALTO_LOG = "index=paloalto_fw sourcetype=pan:traffic";
 
     /** A request that is not run, with the words for the person. */
     static final class Refusal extends RuntimeException {
@@ -246,7 +246,7 @@ public final class PolicySplunkLogService implements AutoCloseable {
                 + "| eval time=floor(_time) | table time src dest dest_port transport rule action count");
     }
 
-    private static SplunkSearchGuard.Checked checked(String text) {
+    static SplunkSearchGuard.Checked checked(String text) {
         try {
             return SplunkSearchGuard.check(text);
         } catch (SplunkSearchGuard.Refused refused) {
@@ -421,7 +421,7 @@ public final class PolicySplunkLogService implements AutoCloseable {
     }
 
     /** The rule of the stored policy; its UID comes from here and never from the browser. */
-    private static PolicySnapshot.Rule rule(PolicySnapshot snapshot, String ruleId) {
+    static PolicySnapshot.Rule rule(PolicySnapshot snapshot, String ruleId) {
         List<PolicySnapshot.Rule> found = new ArrayList<>();
         Set<String> uids = new LinkedHashSet<>();
         for (var section : snapshot.sections()) {

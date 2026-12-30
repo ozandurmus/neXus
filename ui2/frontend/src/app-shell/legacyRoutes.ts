@@ -186,8 +186,8 @@ export function rewriteToCanonicalUrl(
       preview: true,
       screen: previewParam,
       owner,
-      leafId: previewParam === "rule_usage" ? "rule-usage" : previewParam === "zone_matrix" ? "zone-matrix" : previewParam,
-      railId: previewParam === "rule_usage" ? "rule-usage" : previewParam === "zone_matrix" ? "zone-matrix" : previewParam,
+      leafId: previewParam === "rule_usage" ? "rule-usage" : previewParam === "rule_activity" ? "rule-activity" : previewParam === "zone_matrix" ? "zone-matrix" : previewParam,
+      railId: previewParam === "rule_usage" ? "rule-usage" : previewParam === "rule_activity" ? "rule-activity" : previewParam === "zone_matrix" ? "zone-matrix" : previewParam,
     });
   }
 
@@ -336,7 +336,7 @@ export function rewriteToCanonicalUrl(
   }
 
   const policyMatch = !hasLegacyScreenParam
-    ? /^\/m\/policy\/(rules|trace|changes|rule-usage|zone-matrix|cutover)$/.exec(cleanPath)
+    ? /^\/m\/policy\/(rules|trace|changes|rule-usage|rule-activity|zone-matrix|cutover)$/.exec(cleanPath)
     : null;
   if (policyMatch) {
     params.delete("screen");
@@ -390,6 +390,13 @@ export function rewriteToCanonicalUrl(
           owner: "policy",
           leafId: "rule-usage",
           railId: "rule-usage",
+        });
+      case "rule-activity":
+        return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/policy/rule-activity", params, {
+          screen: "rule_activity",
+          owner: "policy",
+          leafId: "rule-activity",
+          railId: "rule-activity",
         });
       case "zone-matrix":
         return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/policy/zone-matrix", params, {
@@ -776,6 +783,15 @@ export function rewriteToCanonicalUrl(
       owner: "policy",
       leafId: "rule-usage",
       railId: "rule-usage",
+    });
+  }
+
+  if (screen === "rule_activity") {
+    return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/policy/rule-activity", params, {
+      screen: "rule_activity",
+      owner: "policy",
+      leafId: "rule-activity",
+      railId: "rule-activity",
     });
   }
 

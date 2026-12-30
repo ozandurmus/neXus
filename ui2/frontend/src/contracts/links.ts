@@ -201,11 +201,12 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
       "/m/policy/trace",
       "/m/policy/changes",
       "/m/policy/rule-usage",
+      "/m/policy/rule-activity",
       "/m/policy/zone-matrix",
       "/m/policy/cutover",
     ],
     opaqueIdParams: ["source_id", "policy_id", "container_id", "rule", "device_id", "segment", "assessment"],
-    subViewParams: ["tab", "mode", "view", "standard", "vendor", "reason", "display"],
+    subViewParams: ["tab", "mode", "view", "standard", "vendor", "reason", "display", "text"],
     legacyAddresses: [
       "?screen=policy",
       "?screen=policy&tab=changes",
@@ -219,6 +220,7 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
       "?screen=operations&tab=changes",
       "?screen=operations&tab=policy-install",
       "?screen=rule_usage",
+      "?screen=rule_activity",
       "?screen=offline_analysis",
       "?screen=zone_matrix",
       "?screen=cutover",
@@ -466,7 +468,7 @@ export const canonicalInventoryEntryHref = (
 ): string => withHandoffParams(`/m/inventory/${entry}`, handoff);
 
 export const canonicalPolicyEntryHref = (
-  entry: "rules" | "trace" | "changes" | "rule-usage" | "zone-matrix" | "cutover",
+  entry: "rules" | "trace" | "changes" | "rule-usage" | "rule-activity" | "zone-matrix" | "cutover",
   handoff?: HandoffOptions,
 ): string => withHandoffParams(`/m/policy/${entry}`, handoff);
 

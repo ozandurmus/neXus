@@ -56,7 +56,7 @@ export const BACKUP_SECTIONS = ["Backup-capable", "Targets", "Targets without ar
 export const SCREEN_HEADINGS: Record<ScreenId, string> = {
   policy: "Policy", overview: "Home", reports: "Reports", inventory: "Devices", configuration: "Devices", compliance: "Compliance",
   backups: "Backups", operations: "Operations", administration: "Device registry", packet_analysis: "Forensic tools",
-  sanitizer: "Forensic tools", trace: "Trace", changes: "Changes", diagnostics: "Diagnostics and support", rule_usage: "Rule object usage", cutover: "Cutover impact",
+  sanitizer: "Forensic tools", trace: "Trace", changes: "Changes", diagnostics: "Diagnostics and support", rule_usage: "Rule object usage", rule_activity: "Rule activity", cutover: "Cutover impact",
   zone_matrix: "Zone matrix", support_bundles: "Diagnostics and support",
   rule_changes: "Rule changes",
 };

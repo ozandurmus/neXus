@@ -31,6 +31,7 @@ export const SCREEN_TAGS: Record<ScreenId, readonly E2eTag[]> = {
   trace: ["@mod-policy", "@module-policy"],
   changes: ["@mod-policy", "@module-policy"],
   rule_usage: ["@mod-policy", "@module-policy"],
+  rule_activity: ["@mod-policy", "@module-policy"],
   zone_matrix: ["@mod-policy", "@module-policy"],
   cutover: ["@mod-policy", "@module-policy"],
   backups: ["@mod-recovery", "@module-backup"],
