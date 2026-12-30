@@ -11,6 +11,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.worker.rulechange.RuleChangeRequestGate;
 import com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder;
 
@@ -272,7 +273,12 @@ public final class RunFrame {
             switch (reply) {
                 case Reply.Accepted<T> accepted -> ledger.complete(row, ChangeLedger.Outcome.ACCEPTED,
                         detail.apply(accepted.value()));
-                case Reply.Refused<T> refused -> ledger.complete(row, ChangeLedger.Outcome.REFUSED, refused.code());
+                case Reply.Refused<T> refused -> {
+                    ledger.complete(row, ChangeLedger.Outcome.REFUSED, refused.code());
+                    if (!refused.text().isBlank()) {
+                        live.note(RuleChangeLiveLines.refusal(key.ruleUid(), refused.text()));
+                    }
+                }
                 case Reply.Unclear<T> unclear -> {
                     unsettled = true;
                     ledger.complete(row, ChangeLedger.Outcome.UNCLEAR, unclear.reason());

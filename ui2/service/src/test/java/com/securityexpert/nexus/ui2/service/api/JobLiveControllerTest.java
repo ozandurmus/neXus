@@ -89,6 +89,17 @@ class JobLiveControllerTest {
     }
 
     @Test
+    void theManagersRefusalTextIsShownToNoMaskedPerson() {
+        String refusal = RuleChangeLiveLines.refusal("item-3", "SYNTH-OBJECT-2 uses the port");
+        when(events.jobState(JOB)).thenReturn(Optional.of("COMPLETED"));
+        when(events.after(JOB, 0, JobLiveController.PAGE + 1)).thenReturn(List.of(note(1, refusal)));
+        assertEquals(RuleChangeLiveLines.MANAGER_REFUSAL + "not shown in the masked view",
+                controller.live(JOB, 0, masked()).getBody().body().lines().get(0).text());
+        assertEquals(refusal,
+                controller.live(JOB, 0, new MockHttpServletRequest()).getBody().body().lines().get(0).text());
+    }
+
+    @Test
     void aValidationDetailLineIsShownToNoMaskedPersonAndTheJudgementIs() {
         String detail = RuleChangeLiveLines.VALIDATION_DETAIL + "rule SYNTH-RULE-1 was checked";
         String about = RuleChangeLiveLines.VALIDATION_WARNING_ABOUT + "1 of 1: it names a new rule of this job";

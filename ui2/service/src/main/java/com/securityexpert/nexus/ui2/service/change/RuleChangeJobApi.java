@@ -147,17 +147,22 @@ public final class RuleChangeJobApi {
     public record WriteCell(int count, List<WriteEntry> entries) {
     }
 
-    /** One new rule of the order with its stored state; SKIPPED rules already stand on the manager. */
+    /**
+     * One new rule of the order with its stored state; SKIPPED rules already stand on the manager. {@code managerWords}, here
+     * and in the records below: what the manager said when it refused the item, withheld from aiview; null when the item is
+     * not refused, the manager gave no text or the job's live lines are no longer kept.
+     */
     public record WriteRule(String name, String comment, String action, WriteCell source, WriteCell destination,
-            WriteCell service, String state, String note) {
+            WriteCell service, String state, String note, String managerWords) {
     }
 
     /** {@code usedName}: the existing object the run used in place of creating this one, else null. */
-    public record WriteObject(String name, String type, String value, String state, String note, String usedName) {
+    public record WriteObject(String name, String type, String value, String state, String note, String usedName,
+            String managerWords) {
     }
 
     /** The comment of the narrowed rule; {@code changed} false: the label already stands there. */
-    public record WriteLabel(String comment, boolean changed, String state, String note) {
+    public record WriteLabel(String comment, boolean changed, String state, String note, String managerWords) {
     }
 
     public record WriteWarning(String code, String text) {
@@ -248,10 +253,10 @@ public final class RuleChangeJobApi {
      * {@code kind}: RULE, or OBJECT or LABEL for those items of a job that writes new rules. {@code usedName}: the
      * existing object used in place of a new one, else null. {@code createdUid}: of a CREATE job only, the UID the manager
      * gave the rule it created again ({@code uid} stays the old, approved one); null when no accepted create answer holds
-     * one, and for every other action.
+     * one, and for every other action. {@code managerWords}: see {@link WriteRule}.
      */
     public record RuleStateView(int batch, int line, String uid, String name, String state, String note, String kind,
-            String usedName, String createdUid) {
+            String usedName, String createdUid, String managerWords) {
     }
 
     /**

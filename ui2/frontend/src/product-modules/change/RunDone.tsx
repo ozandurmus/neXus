@@ -19,7 +19,7 @@ import { StatePanel } from "../../ui-kit/States";
 import { formatStamp } from "../../ui-kit/time";
 import { cardSx } from "./RuleJobParts";
 import { errorText, plural, ruleJobPath } from "./ruleChangeModel";
-import { DONE_WORDS, RULE_STATE_WORDS, counted, explain, isRule, noteWords, rowName, useSecurityAdmin } from "./runWords";
+import { DONE_WORDS, RULE_STATE_WORDS, counted, explain, isRule, managerSaid, noteWords, rowName, useSecurityAdmin } from "./runWords";
 
 const NAMES_SHOWN = 10;
 const UIDS_SHOWN = 50;
@@ -44,6 +44,22 @@ export function RuleStates({ run }: { readonly run: RuleRunView }) {
           {rules.length > NAMES_SHOWN ? ` +${rules.length - NAMES_SHOWN} more` : ""}
         </Typography>
       ))}
+    </Box>
+  );
+}
+
+/** What the manager said to each refused item of this run. */
+export function ManagerWords({ run }: { readonly run: RuleRunView }) {
+  const refused = run.rules.filter((rule) => rule.managerWords);
+  if (refused.length === 0) return null;
+  return (
+    <Box aria-label="What the manager said" component="ul" sx={{ m: 0, pl: 2.5 }}>
+      {refused.slice(0, NAMES_SHOWN).map((rule) => (
+        <Typography component="li" key={`${rule.batch}-${rule.line}`} sx={{ ...TYPE.body, overflowWrap: "anywhere" }}>
+          {rowName(rule)}. {managerSaid(rule.managerWords ?? "")}
+        </Typography>
+      ))}
+      {refused.length > NAMES_SHOWN ? <Typography component="li" sx={{ ...TYPE.body }}>+{refused.length - NAMES_SHOWN} more</Typography> : null}
     </Box>
   );
 }
@@ -165,6 +181,7 @@ export function RunDone({ view, run, canPrepare }: { readonly view: RuleJobView;
         <KpiCard label="Not proven" value={run.rules.length - proven - counted(run, "SKIPPED") - counted(run, "REFUSED")} sentence="rules not sent, taken back or unclear" />
       </KpiRow>
       <RuleStates run={run} />
+      <ManagerWords run={run} />
       {run.deleteDay ? <Typography sx={{ ...TYPE.body }}>{deleteDayWords(run.deleteDay)}</Typography> : null}
       {created.length > 0 ? <NewUids rules={created} canCopy={canPrepare} /> : null}
       {canPrepare ? <>

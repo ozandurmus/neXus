@@ -47,7 +47,8 @@ public final class RehearsalProof {
         Map<String, String> needed = new LinkedHashMap<>();
         needed.put("T8 SESSIONS_UNDERSTOOD", "an earlier session of the account can be seen");
         for (RuleChangeDigest.WriteObject object : order.objects()) {
-            if (object.type() == null || seen.reusedObjects().contains(object.name())) {
+            // An existing object is not created, so nothing of its creation has to be seen.
+            if (object.type() == null || object.reusedUid() != null || seen.reusedObjects().contains(object.name())) {
                 continue;
             }
             String type = object.type().toUpperCase(Locale.ROOT).replace('-', '_');

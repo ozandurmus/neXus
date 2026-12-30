@@ -87,6 +87,7 @@ public final class JobLiveController {
                         ? RuleChangeLiveLines.MANAGER_WARNING
                         : text.startsWith(RuleChangeLiveLines.VALIDATION_DETAIL) ? RuleChangeLiveLines.VALIDATION_DETAIL
                         : text.startsWith(RuleChangeLiveLines.DECISION_REASON) ? RuleChangeLiveLines.DECISION_REASON
+                        : text.startsWith(RuleChangeLiveLines.MANAGER_REFUSAL) ? RuleChangeLiveLines.MANAGER_REFUSAL
                         : null;
                 text = managers != null ? managers + "not shown in the masked view"
                         : pseudonymizer.maskText(ipMasker.maskText(text));

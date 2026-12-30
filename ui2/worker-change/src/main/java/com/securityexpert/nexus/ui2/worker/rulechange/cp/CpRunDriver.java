@@ -680,7 +680,7 @@ public final class CpRunDriver implements VendorDriver {
                             warnings.addAll(done.value().warnings());
                             yield new Reply.Accepted<>(Optional.empty());
                         }
-                        case Reply.Refused<CpRuleChangeClient.Done> no -> new Reply.Refused<>(no.code());
+                        case Reply.Refused<CpRuleChangeClient.Done> no -> new Reply.Refused<>(no.code(), no.text());
                         case Reply.Unclear<CpRuleChangeClient.Done> lost -> new Reply.Unclear<>(lost.reason());
                         case Reply.NotSent<CpRuleChangeClient.Done> not -> new Reply.NotSent<>(not.reason());
                     };
@@ -1102,7 +1102,7 @@ public final class CpRunDriver implements VendorDriver {
                 warnings.addAll(accepted.value().warnings());
                 yield new Reply.Accepted<>(Optional.of(accepted.value().rule()));
             }
-            case Reply.Refused<CpRuleChangeClient.Changed> refused -> new Reply.Refused<>(refused.code());
+            case Reply.Refused<CpRuleChangeClient.Changed> refused -> new Reply.Refused<>(refused.code(), refused.text());
             case Reply.Unclear<CpRuleChangeClient.Changed> unclear -> new Reply.Unclear<>(unclear.reason());
             case Reply.NotSent<CpRuleChangeClient.Changed> notSent -> new Reply.NotSent<>(notSent.reason());
         };
@@ -1114,7 +1114,8 @@ public final class CpRunDriver implements VendorDriver {
             // A refusal of a value also says which field of our request it was, so that a person need not guess.
             case CpResult.Refused<T> refused -> refused.sent()
                     ? new Reply.Refused<>(refused.code().startsWith("generic_err_invalid_parameter")
-                            ? refused.code() + CpStoredRule.namedField(refused.message()) : refused.code()) : new Reply.NotSent<>(refused.code());
+                            ? refused.code() + CpStoredRule.namedField(refused.message()) : refused.code(),
+                            refused.message()) : new Reply.NotSent<>(refused.code());
             case CpResult.Unclear<T> unclear -> new Reply.Unclear<>(unclear.reason());
         };
     }

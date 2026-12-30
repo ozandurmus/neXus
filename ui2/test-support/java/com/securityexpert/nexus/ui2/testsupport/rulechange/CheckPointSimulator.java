@@ -113,6 +113,7 @@ public final class CheckPointSimulator extends SimulatedManager {
     private final Map<String, String> warned = new LinkedHashMap<>();
     /** By rule UID, the list its next delete answer carries beside {@code OK}. */
     private final Map<String, String> warnedChanges = new LinkedHashMap<>();
+    private final Map<String, Object> refusalsAlsoSay = new LinkedHashMap<>();
     /** By account, the name {@code show-sessions} reports it under. */
     private final Map<String, String> reportedAs = new LinkedHashMap<>();
     /** By rule UID, the fields an answer about that rule leaves out. */
@@ -217,6 +218,11 @@ public final class CheckPointSimulator extends SimulatedManager {
      */
     public synchronized void warnChangeOf(String ruleUid, String list) {
         warnedChanges.put(ruleUid, list);
+    }
+
+    /** Every ordered refusal ({@link SimFault#errorCode}) also carries this text in this list of its answer. */
+    public synchronized void refusalsAlsoSay(String list, String text) {
+        refusalsAlsoSay.put(list, List.of(map("message", text)));
     }
 
     /** An access layer of a domain; returns its UID. */
@@ -1099,7 +1105,11 @@ public final class CheckPointSimulator extends SimulatedManager {
 
     @Override
     Answer refusal(SimFault fault) {
-        return error(400, fault.code(), fault.message());
+        Map<String, Object> body = map("code", fault.code(), "message", fault.message());
+        synchronized (this) {
+            body.putAll(refusalsAlsoSay);
+        }
+        return new Answer(400, "application/json", SimJson.write(body));
     }
 
     @Override

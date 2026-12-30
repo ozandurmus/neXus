@@ -164,10 +164,11 @@ abstract class CpWriteFixture {
 
         List<WriteItem> items = new ArrayList<>();
         items.add(new WriteItem(1, "LABEL", "rule-wide"));
-        plan.objects.forEach(object -> items.add(new WriteItem(items.size() + 1, "OBJECT", object.name())));
+        List<RuleChangeDigest.WriteObject> created = plan.objects.stream().filter(o -> o.reusedUid() == null).toList();
+        created.forEach(object -> items.add(new WriteItem(items.size() + 1, "OBJECT", object.name())));
         plan.rules.forEach(rule -> items.add(new WriteItem(items.size() + 1, "RULE", rule.name())));
         RuleChangeDigest.Write order = new RuleChangeDigest.Write(MANAGER, DOMAIN, NUMBER, anchor, digest, plan.rules,
-                plan.objects, LABEL, LABEL, List.of(), plan.objects.size() + plan.rules.size() + 1);
+                plan.objects, LABEL, LABEL, List.of(), created.size() + plan.rules.size() + 1);
         List<RuleChangeRequestLine> lines = Stream.of(RuleChangeRequestLine.values())
                 .filter(line -> line.vendor() == RuleChangeVendor.CHECK_POINT)
                 .filter(line -> line.name().startsWith("W") || List.of("C1", "C2", "C7").contains(line.name()))

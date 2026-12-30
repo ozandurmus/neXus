@@ -19,11 +19,17 @@ import com.securityexpert.nexus.ui2.policy.RuleComparison;
  * existing object of a new rule is read from what is stored for it, never from the value it was looked up by: the object
  * list and, when the policy uses it, the policy; both readings have to be inside. A new object is read from the value it
  * would be created with.
+ *
+ * <p>An existing service that was chosen although it has a protocol handler counts as its port, in a new rule only and only
+ * when nothing else that is stored for it says more; what the handler lets through beyond the port is a warning of the plan.
+ * When the old rule holds the same service, it is inside by itself (Product Owner 2026-12-30).</p>
  */
 final class EditContainment {
 
     /** Nesting beyond this is not read. */
     private static final int DEPTH = 32;
+    /** What the stored lists keep of a service; anything else is not understood as a port with a handler. */
+    private static final Set<String> HANDLER_FIELDS = Set.of("port", "protocol", "source-port");
 
     private final PolicySnapshot snapshot;
     private final EditObjectIndex objects;
@@ -50,8 +56,12 @@ final class EditContainment {
      * A new rule: its three columns, and the anchor's action, track and install-on, as it would be written. It gets no VPN,
      * content or time condition.
      */
-    Containment.Rule planned(List<List<EditPlan.Entry>> columns, RuleComparison.Content anchor) {
-        return new Containment.Rule(column(columns.get(0)), column(columns.get(1)), column(columns.get(2)),
+    Containment.Rule planned(List<List<EditPlan.Entry>> columns, RuleComparison.Content anchor,
+            PolicySnapshot.Cell oldService) {
+        List<EditPlan.Entry> services = columns.get(2).stream()
+                .filter(entry -> entry.handler() == null || !holds(oldService, entry.uid())).toList();
+        return new Containment.Rule(column(columns.get(0)), column(columns.get(1)),
+                services.isEmpty() ? Containment.Cell.unchanged() : column(services),
                 new Containment.Conditions(List.of(), List.of(), List.of(), restrictions(anchor.appliesTo()),
                         anchor.action(), anchor.log()));
     }
@@ -88,6 +98,24 @@ final class EditContainment {
                 : stored(cell);
     }
 
+    /** Whether the cell names this object, itself or in a group. */
+    private boolean holds(PolicySnapshot.Cell cell, String uid) {
+        if (cell.negated()) return false;
+        String wanted = PolicySnapshot.ref(snapshot.metadata().id(), "object", uid);
+        var pending = new ArrayList<>(cell.refs());
+        Set<String> seen = new HashSet<>();
+        while (!pending.isEmpty()) {
+            String reference = pending.remove(pending.size() - 1);
+            if (!seen.add(reference)) continue;
+            if (reference.equals(wanted)) return true;
+            var object = snapshot.objects().get(reference);
+            if (object != null && "RESOLVED".equals(object.status()) && "service-group".equals(object.type())) {
+                pending.addAll(object.members());
+            }
+        }
+        return false;
+    }
+
     private Containment.Cell column(List<EditPlan.Entry> entries) {
         if (entries.stream().anyMatch(entry -> entry.state() == EditPlan.EntryState.SAME)) {
             return Containment.Cell.unchanged();
@@ -98,7 +126,7 @@ final class EditContainment {
                 case NEW -> out.add(created(entry));
                 case FOUND -> {
                     var item = objects.stored(entry.uid());
-                    out.add(item == null ? ResolvedObject.UNKNOWN : listed(item));
+                    out.add(item == null ? ResolvedObject.UNKNOWN : listed(item, entry.handler() != null));
                     String reference = PolicySnapshot.ref(snapshot.metadata().id(), "object", entry.uid());
                     if (snapshot.objects().containsKey(reference)) out.add(object(reference, new HashSet<>()));
                 }
@@ -117,13 +145,16 @@ final class EditContainment {
         return ResolvedObject.UNKNOWN;
     }
 
-    private static ResolvedObject listed(CpObjectInventory.Item item) {
+    /** {@code withHandler}: the plan chose this service with its protocol handler. */
+    private static ResolvedObject listed(CpObjectInventory.Item item, boolean withHandler) {
         if ("CpmiAnyObject".equals(item.type())) return ResolvedObject.ANY;
         Map<String, String> values = EditObjectIndex.values(item.values());
         for (EditObjectIndex.Kind kind : EditObjectIndex.Kind.values()) {
             if (!kind.type.equals(item.type())) continue;
             // A source port narrows the service and a protocol handler may open more than its port.
-            if (kind.service() && (values.containsKey("source-port") || values.containsKey("protocol"))) break;
+            if (kind.service() && (values.containsKey("source-port") || values.containsKey("protocol"))
+                    && !(withHandler && HANDLER_FIELDS.containsAll(values.keySet())
+                            && EditObjectIndex.handler(item) != null)) break;
             var key = EditObjectIndex.key(kind, values);
             return key == null ? ResolvedObject.UNKNOWN : valued(key);
         }

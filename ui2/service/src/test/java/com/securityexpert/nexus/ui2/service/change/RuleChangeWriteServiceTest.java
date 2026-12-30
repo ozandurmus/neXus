@@ -304,6 +304,61 @@ class RuleChangeWriteServiceTest {
         assertNotEquals(captured.getAllValues().get(0).digest(), captured.getAllValues().get(1).digest());
     }
 
+    /** The run compares a service chosen with its handler with this type and port; a plain one keeps its old writing. */
+    @Test
+    void aChosenServiceWithAHandlerIsOrderedWithItsTypeAndPortAndNotCreated() {
+        listed("s1", "https", "service-tcp", "port: 443", "protocol: HTTPS");
+        listed("h1", "some-client", "host", "ipv4-address: 198.51.100.10");
+
+        var answer = create(true, add(CLIENT, SERVER, HTTPS));
+
+        assertEquals(201, answer.status(), answer.body()::toString);
+        var stored = stored();
+        var order = RuleChangeWriteService.ordered(stored.write().header().planJson()).orElseThrow();
+        assertEquals(List.of(new RuleChangeDigest.WriteObject("host", "H_192.0.2.10", "192.0.2.10", null),
+                new RuleChangeDigest.WriteObject(null, null, null, "h1"),
+                new RuleChangeDigest.WriteObject("service-tcp", "https", "443", "s1")), order.write().objects());
+        assertEquals(List.of("uid:s1"), order.write().rules().get(0).service());
+        assertEquals(List.of("OBJECT", "RULE"), stored.write().items().stream()
+                .map(RuleChangeJobRepository.WriteItem::kind).toList());
+        assertEquals(stored.job().digest(), RuleChangeDigest.write(null, order.settings(),
+                stored.write().header().requestLines(), order.write()), "what is read back is what was approved");
+        var shown = reading(stored).read(stored.job().jobId(), false).write();
+        assertEquals(List.of(new RuleChangeJobApi.WriteEntry("https", true)), shown.rules().get(0).service().entries());
+        assertTrue(shown.warnings().stream().anyMatch(w -> w.text().contains("the existing service https is used")));
+    }
+
+    @Test
+    void theManagersWordsStandAtTheRefusedItemAndAreWithheldFromTheMaskedView() {
+        create(true, add(CLIENT, SERVER, HTTPS));
+        var planned = stored();
+        String id = planned.job().jobId();
+        var items = planned.write().items().stream().map(i -> new RuleChangeJobRepository.WriteItem(i.seq(), i.kind(),
+                i.name(), i.requestLine(), i.requestBodyJson(), i.seq() == 3 ? "REFUSED" : i.state(),
+                i.seq() == 3 ? "REFUSED_err_validation_failed" : i.note())).toList();
+        var stored = new Stored(planned.job(), planned.part(), new RuleChangeJobRepository.Write(true,
+                planned.write().header(), items));
+        when(jobs.liveNotes(id, RuleChangeLiveLines.MANAGER_REFUSAL)).thenReturn(List.of(
+                RuleChangeLiveLines.refusal("item-3", "an earlier answer"),
+                RuleChangeLiveLines.refusal("item-3", "Validation failed; warnings: [SYNTH] uses the port"),
+                RuleChangeLiveLines.refusal("", "publish refused")));
+        String words = "Validation failed; warnings: [SYNTH] uses the port";
+
+        var write = reading(stored).read(id, false).write();
+        assertEquals(java.util.Arrays.asList(null, null, words),
+                write.objects().stream().map(RuleChangeJobApi.WriteObject::managerWords).toList());
+        assertNull(write.rules().get(0).managerWords());
+        assertEquals("Withheld in AIView", reading(stored).read(id, true).write().objects().get(2).managerWords());
+
+        var runs = mock(RuleChangeRunRepository.class);
+        when(runs.writeItems(id)).thenReturn(List.of(
+                new RuleChangeRunRepository.WriteItem(3, "OBJECT", "TCP443", "REFUSED", "REFUSED_err_validation_failed",
+                        null, "W6", null)));
+        var run = running(stored, runs, "STOPPED");
+        assertEquals(words, run.run(id, false).rules().get(0).managerWords());
+        assertEquals("Withheld in AIView", run.run(id, true).rules().get(0).managerWords());
+    }
+
     @Test
     void whatCannotBeProvenMakesNoJob() {
         listStatus = "TYPE_INCOMPLETE";

@@ -29,7 +29,11 @@ public final class RuleChangeDigest {
             List<String> service, String action, List<String> track, List<String> installOn) {
     }
 
-    /** An object of a write: a new one has type, name and value; a reused one has its UID. */
+    /**
+     * An object of a write: a new one has type, name and value; a reused one has its UID. A reused object of a Panorama
+     * write, and a Check Point service that was chosen with its protocol handler, have all four: the run compares the
+     * object with the type and value the plan saw.
+     */
     public record WriteObject(String type, String name, String value, String reusedUid) {
     }
 

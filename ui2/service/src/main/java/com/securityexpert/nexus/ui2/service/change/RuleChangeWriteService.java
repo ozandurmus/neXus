@@ -334,8 +334,9 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
         toWrite.stream().flatMap(rule -> java.util.stream.Stream.of(rule.source(), rule.destination(), rule.service()))
                 .flatMap(List::stream).filter(e -> e.state() == EditPlan.EntryState.FOUND)
                 .forEach(e -> reused.putIfAbsent(e.uid(), e));
-        // Panorama names an object by its name, so the order carries what the name has to hold; Check Point by its UID.
-        reused.forEach((uid, entry) -> objects.add(panorama == null
+        // Panorama names an object by its name, so the order carries what the name has to hold; Check Point by its UID. A
+        // Check Point service chosen with a protocol handler carries both: the run compares it with this type and port.
+        reused.forEach((uid, entry) -> objects.add(panorama == null && entry.handler() == null
                 ? new RuleChangeDigest.WriteObject(null, null, null, uid)
                 : new RuleChangeDigest.WriteObject(entry.type(), entry.name(), entry.value(), uid)));
         var there = plan.rules().stream().filter(rule -> rule.state() == EditPlan.RuleState.ALREADY_THERE)
