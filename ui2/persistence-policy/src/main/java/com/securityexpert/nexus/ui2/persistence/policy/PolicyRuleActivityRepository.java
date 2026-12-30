@@ -54,7 +54,9 @@ public final class PolicyRuleActivityRepository {
             select t.total, t.excluded as excluded_count, h.*
             from (select count(*) filter (where not excluded)::int as total,
                          count(*) filter (where excluded)::int as excluded from hit) t
-            left join lateral (select * from hit where not excluded order by policy_id, section_n, rule_n limit {2}) h on true
+            left join lateral (select * from hit where not excluded
+                    order by case when enabled then 0 when enabled is null then 1 else 2 end, policy_id, section_n, rule_n
+                    limit {2}) h on true
             order by h.policy_id, h.section_n, h.rule_n
             """.replace("LETTERS", LETTERS);
 
@@ -64,7 +66,10 @@ public final class PolicyRuleActivityRepository {
         this.transactions = Objects.requireNonNull(transactions);
     }
 
-    /** {@code text} is plain text (no wildcard); {@code excludedWord} is given folded, in lower case ASCII. */
+    /**
+     * {@code text} is plain text (no wildcard); {@code excludedWord} is given folded, in lower case ASCII. Over the limit,
+     * enabled rules are kept first, then those of unknown state, then disabled ones; the rules stay in policy order.
+     */
     public Found search(String text, String excludedWord, int limit) {
         return transactions.inTransaction(db -> {
             var rules = new ArrayList<Rule>();

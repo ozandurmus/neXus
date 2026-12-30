@@ -70,10 +70,16 @@ public class PolicyLastInstall {
             // The time on a virtual system's row is not its own: it is never shown and never used.
             boolean virtual = PolicyInstallMonitoringService.REASON_NEEDS_UNAPPROVED_READ_GI1.equals(reason);
             Instant at = virtual ? null : instant(row.get("installed_at"));
-            boolean other = !virtual && runsAnotherPackage(text(row.get("policy_name")), text(row.get("package_name")));
+            String reported = text(row.get("policy_name")), packageName = text(row.get("package_name"));
+            boolean other = !virtual && runsAnotherPackage(reported, packageName);
             gateways.add(new Gateway(text(row.get("hostname")), at == null ? null : at.toString(), state, reason));
-            if (!virtual && !other && at != null && (PolicyInstallMonitoringService.STATE_INSTALLED.equals(state)
-                    || PolicyInstallMonitoringService.STATE_OUT_OF_DATE.equals(state))) {
+            // A Check Point gateway's own read that names the package gives the time, whatever the state says: its
+            // UNKNOWN there only means that the package's last change is not known.
+            boolean confirms = pan
+                    ? !other && (PolicyInstallMonitoringService.STATE_INSTALLED.equals(state)
+                            || PolicyInstallMonitoringService.STATE_OUT_OF_DATE.equals(state))
+                    : reported != null && !reported.isBlank() && reported.trim().equals(packageName);
+            if (!virtual && at != null && confirms) {
                 confirmed.add(at);
                 continue;
             }

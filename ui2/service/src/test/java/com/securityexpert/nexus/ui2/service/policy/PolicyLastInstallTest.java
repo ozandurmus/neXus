@@ -92,8 +92,18 @@ class PolicyLastInstallTest {
         assertEquals(INSTALLED, partly.lastInstall());
         assertEquals("1 of 2 firewalls do not confirm this time.", partly.warning());
 
-        // Check Point: a row that is UNKNOWN lends no time.
-        assertNull(PolicyLastInstall.derive(List.of(cp("UNKNOWN", INSTALLED, "Policy-A"))).lastInstall());
+        // Without the gateway's own word for the package its time is not this package's.
+        for (String reported : new String[] {null, "", "  "}) {
+            assertNull(PolicyLastInstall.derive(List.of(cp("UNKNOWN", INSTALLED, reported))).lastInstall());
+        }
+    }
+
+    @Test
+    void aGatewayThatNamesThePackageConfirmsWhenThePackageChangeTimeIsUnknown() {
+        var install = PolicyLastInstall.derive(List.of(cp("UNKNOWN", INSTALLED, " Policy-A ")));
+        assertEquals(INSTALLED, install.lastInstall());
+        assertTrue(install.crossChecked());
+        assertNull(install.warning());
     }
 
     @Test

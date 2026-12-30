@@ -81,8 +81,12 @@ class PolicyRuleActivityPostgresTest {
             assertEquals(List.of(), narrowed.rules());
             assertEquals(List.of(), narrowed.policies());
 
+            // Over the limit the enabled rules stay (uid-2, uid-p), then the unknown one (uid-8), the disabled one last.
             var capped = repository.search("isik", WORD, 2);
-            assertEquals(2, capped.rules().size());
+            assertEquals(List.of("uid-2", "uid-p"),
+                    capped.rules().stream().map(PolicyRuleActivityRepository.Rule::ruleId).toList());
+            assertEquals(List.of("uid-2", "uid-8", "uid-p"), repository.search("isik", WORD, 3).rules().stream()
+                    .map(PolicyRuleActivityRepository.Rule::ruleId).toList());
             assertEquals(4, capped.total());
             assertEquals(1, capped.excluded());
         }
