@@ -340,7 +340,13 @@ export function PolicyInsightsTab({
   onRuleKeyChange,
   onEnrollCleanupCampaign,
   onOpenRecertificationHistory,
+  storedAt,
+  onHold,
 }: {
+  /** The stored policy's collection time, for the insight detail. */
+  storedAt?: string;
+  /** Says that something is open here that a rebuild of the tab would lose. Must be stable. */
+  onHold?: (held: boolean) => void;
   policy: string;
   policyName?: string;
   /** Every stored policy, for the counts of the risky-rules label filter. */
@@ -453,6 +459,13 @@ export function PolicyInsightsTab({
   const rows = useRef(new Map<string, HTMLTableRowElement>()), changesButton = useRef<HTMLButtonElement | null>(null);
   const basketButton = useRef<HTMLButtonElement | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+  // An open drawer holds what the person did in it (a narrowing panel), and so does the cleanup run opened from it.
+  const held = panel !== null || (cleanupRunsOpen && runRequest !== null);
+  useEffect(() => {
+    if (!held) return;
+    onHold?.(true);
+    return () => onHold?.(false);
+  }, [held, onHold]);
   const fullReportKeyRef = useRef("");
 
   const roleAllowsAdmin = useRoleAllows(PLANE_ADMIN);
@@ -2716,7 +2729,7 @@ export function PolicyInsightsTab({
           <OpenCleanupRunContext.Provider value={runId => { returnFocus.current = null; close(); setRunRequest({ policy, runId }); setCleanupRunsOpen(true); }}>
           {panel === "detail" && selected && <InsightDetail key={selected} policy={policy} vendor={data.vendor} insightId={selected} days={days} openRule={openRule} openObject={openObject}
             planned={changes.find(c => c.insightId === selected)} changeCount={changes.length} addChange={addChange} removeChange={removeChange}
-            showChanges={() => setPanel("changes")} close={close}
+            showChanges={() => setPanel("changes")} close={close} storedAt={storedAt}
             basketItem={selectedDetailRuleKey ? basketByRuleKey.get(selectedDetailRuleKey) : undefined}
             linkedI7={selectedDetailSub ? linkedI7ByRuleId.get(selectedDetailSub.ruleId) ?? null : null}
             canPropose={canPropose}

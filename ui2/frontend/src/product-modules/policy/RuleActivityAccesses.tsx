@@ -164,8 +164,10 @@ const COLUMNS: ReadonlyArray<DataColumn<RuleAccessRow>> = [
 ];
 
 /** What the drawer of one rule shows: the period, the accesses that passed, and the way to ask again. */
-export function RuleAccesses({ view, onAskAgain, onCancel }: {
+export function RuleAccesses({ view, storedAt, onAskAgain, onCancel }: {
   readonly view: RuleAccessesView;
+  /** The collection time the list holds now; `view.policy` is from when the rule was opened. */
+  readonly storedAt?: string;
   readonly onAskAgain: (from?: string) => void;
   readonly onCancel: () => void;
 }) {
@@ -238,7 +240,7 @@ export function RuleAccesses({ view, onAskAgain, onCancel }: {
   return <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
     {accesses}
     {narrowable.current && <Box sx={{ minWidth: 0, "&:empty": { display: "none" } }}>
-      <PolicyRuleTightening key={ruleKey(rule)} policy={policy.policyId} vendor={policy.vendor} ruleId={rule.ruleId} ruleName={ruleLabel(rule.number, rule.name, undefined, { hash: true })}
+      <PolicyRuleTightening key={ruleKey(rule)} policy={policy.policyId} vendor={policy.vendor} storedAt={storedAt ?? policy.collectedAt ?? undefined} ruleId={rule.ruleId} ruleName={ruleLabel(rule.number, rule.name, undefined, { hash: true })}
         sinceInstall={{ from: run?.fromSource === "ENTERED" ? run.from : undefined, needFrom, blocked: running || busy === "ASKING" }} />
     </Box>}
   </Box>;
