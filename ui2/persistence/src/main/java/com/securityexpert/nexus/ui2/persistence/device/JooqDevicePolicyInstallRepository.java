@@ -69,10 +69,10 @@ public final class JooqDevicePolicyInstallRepository implements DevicePolicyInst
                         + "|| jsonb_build_array(jsonb_build_object('context', cast({1} as text), "
                         + "'policy_name', cast({2} as text), 'installed_at_text', cast({3} as text), "
                         + "'installed_at', cast({4} as timestamptz), 'unknown_reason', cast({5} as text), "
-                        + "'observed_at', now())) where device_id = {0}",
+                        + "'observed_at', now(), 'cut_policy_name', cast({6} as text))) where device_id = {0}",
                         deviceId, read.context(), read.policyName().orElse(null), read.installedAtText().orElse(null),
                         read.installedAt().map(i -> OffsetDateTime.ofInstant(i, ZoneOffset.UTC)).orElse(null),
-                        read.unknownReason().orElse(null));
+                        read.unknownReason().orElse(null), read.cutPolicyName().orElse(null));
             }
             return null;
         });
@@ -83,15 +83,16 @@ public final class JooqDevicePolicyInstallRepository implements DevicePolicyInst
         return transactionBoundary.inTransaction(dsl -> {
             Map<String, List<VirtualSystemPolicyInstall>> out = new LinkedHashMap<>();
             for (Record r : dsl.fetch("select d.device_id, v.context, v.policy_name, v.installed_at_text, v.installed_at, "
-                    + "v.unknown_reason, v.observed_at from device_policy_install d "
+                    + "v.unknown_reason, v.observed_at, v.cut_policy_name from device_policy_install d "
                     + "cross join lateral jsonb_to_recordset(d.virtual_system_policies) as v(context text, policy_name text, "
-                    + "installed_at_text text, installed_at timestamptz, unknown_reason text, observed_at timestamptz)")) {
+                    + "installed_at_text text, installed_at timestamptz, unknown_reason text, observed_at timestamptz, cut_policy_name text)")) {
                 out.computeIfAbsent(r.get("device_id", String.class), k -> new ArrayList<>()).add(new VirtualSystemPolicyInstall(
                         r.get("context", String.class), Optional.ofNullable(r.get("policy_name", String.class)),
                         Optional.ofNullable(r.get("installed_at_text", String.class)),
                         Optional.ofNullable(r.get("installed_at", OffsetDateTime.class)).map(OffsetDateTime::toInstant),
                         Optional.ofNullable(r.get("unknown_reason", String.class)),
-                        Optional.ofNullable(r.get("observed_at", OffsetDateTime.class)).map(OffsetDateTime::toInstant)));
+                        Optional.ofNullable(r.get("observed_at", OffsetDateTime.class)).map(OffsetDateTime::toInstant),
+                        Optional.ofNullable(r.get("cut_policy_name", String.class))));
             }
             return out;
         });

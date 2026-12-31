@@ -21,6 +21,8 @@ import com.securityexpert.nexus.ui2.jobs.transport.DeviceTransport;
  * One exec per virtual system, 30 s, no retry and no second channel. After {@link #STOP_AFTER_FAILURES} reads in a row
  * that did not run successfully the device is not asked again in this run, and every remaining virtual system says so.
  * One instance per device per run. Raw output is parsed in memory and dropped.
+ * When the row's policy name is cut off and the {@code cpstat} read gives none, the row's visible start and its parsed
+ * time are kept as a cut name, never as the policy name.
  */
 final class VirtualSystemPolicyReader {
 
@@ -61,17 +63,22 @@ final class VirtualSystemPolicyReader {
             keep(row.get(), "VSX_STAT", start);
             return;
         }
-        read(device.vsid(), device.policyName().filter(VirtualSystemPolicyReader::cutOff).isPresent());
+        read(device.vsid(), device.policyName().filter(VirtualSystemPolicyReader::cutOff).isPresent(), cutRow(device));
     }
 
     void read(String vsid) {
-        read(vsid, false);
+        read(vsid, false, Optional.empty());
     }
 
-    private void read(String vsid, boolean nameCutInTable) {
+    /** What a row with a cut name still says: the visible start of the name and the install time. */
+    private record CutRow(String visibleName, String installedAtText, Instant installedAt) {
+    }
+
+    private void read(String vsid, boolean nameCutInTable, Optional<CutRow> cutRow) {
         if (failuresInARow >= STOP_AFTER_FAILURES) {
             notAsked++;
-            reads.add(unknown(vsid, nameCutInTable ? REASON_NAME_CUT + "; " + REASON_NOT_ASKED : REASON_NOT_ASKED));
+            reads.add(withCutRow(unknown(vsid, nameCutInTable ? REASON_NAME_CUT + "; " + REASON_NOT_ASKED : REASON_NOT_ASKED),
+                    cutRow));
             return;
         }
         long start = System.currentTimeMillis();
@@ -102,7 +109,7 @@ final class VirtualSystemPolicyReader {
             read = parsed(vsid, CheckPointPolicyParser.parse(output));
         }
         if (nameCutInTable && read.policyName().isEmpty()) {
-            read = unknown(vsid, REASON_NAME_CUT + "; " + read.unknownReason().orElse(REASON_NO_NAME));
+            read = withCutRow(unknown(vsid, REASON_NAME_CUT + "; " + read.unknownReason().orElse(REASON_NO_NAME)), cutRow);
         }
         keep(read, "CPSTAT", start);
         if (failuresInARow == STOP_AFTER_FAILURES) {
@@ -139,6 +146,30 @@ final class VirtualSystemPolicyReader {
         }
         return Optional.of(new VirtualSystemPolicyInstall(device.vsid(), Optional.of(name), text, installedAt,
                 Optional.empty(), Optional.empty()));
+    }
+
+    /** Empty unless the name is cut, something of it is visible and the row's time parses. */
+    private static Optional<CutRow> cutRow(VsxDevice device) {
+        String name = device.policyName().orElse("");
+        if (!cutOff(name)) {
+            return Optional.empty();
+        }
+        while (cutOff(name)) {
+            name = name.substring(0, name.length() - (name.endsWith("\u2026") ? 1 : 3));
+        }
+        String visible = name.strip();
+        Optional<String> text = device.installedAtText().filter(t -> !t.isEmpty());
+        Optional<Instant> installedAt = text.flatMap(CheckPointPolicyParser::toInstant);
+        if (visible.isEmpty() || installedAt.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(new CutRow(visible, text.get(), installedAt.get()));
+    }
+
+    private static VirtualSystemPolicyInstall withCutRow(VirtualSystemPolicyInstall read, Optional<CutRow> cutRow) {
+        return cutRow.map(row -> new VirtualSystemPolicyInstall(read.context(), Optional.empty(),
+                Optional.of(row.installedAtText()), Optional.of(row.installedAt()), read.unknownReason(), Optional.empty(),
+                Optional.of(row.visibleName()))).orElse(read);
     }
 
     private static boolean cutOff(String name) {

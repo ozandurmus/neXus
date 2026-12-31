@@ -113,12 +113,16 @@ public class PolicyLastInstall implements RuleTrafficStart {
         return new Install(last, basis, crossChecked, warning, List.copyOf(gateways));
     }
 
-    /** The monitoring's reasons for a virtual system that has no value: not tied, not read, members differ, read failed. */
+    /**
+     * The monitoring's reasons for a virtual system that has no value: not tied, not read, members differ, read failed,
+     * or a cut policy name that no one package could be tied to.
+     */
     private static boolean virtualSystemWithoutValue(String reason) {
         return reason != null && (reason.equals(PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_NOT_TIED)
                 || reason.startsWith(PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_NOT_READ)
                 || reason.equals(PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_MEMBERS_DIFFER)
-                || reason.startsWith(PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_READ_FAILED));
+                || reason.startsWith(PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_READ_FAILED)
+                || reason.startsWith(PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_NAME_CUT));
     }
 
     private static boolean runsAnotherPackage(String reported, String packageName) {
