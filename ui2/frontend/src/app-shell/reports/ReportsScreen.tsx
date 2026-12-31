@@ -16,6 +16,7 @@ import { ReportRetentionControl } from "./ReportRetentionControl";
 import { FRAMEWORK_LABELS, ReportDocumentPanel, parameterLabel, parametersSummary, planeLine, toneOf } from "./ReportDocumentPanel";
 import { TufinQueryPanel } from "./tufin/TufinQueryPanel";
 import { SplunkSearchPanel } from "./splunk/SplunkSearchPanel";
+import { RiskyMonthsPanel } from "./risky/RiskyMonthsPanel";
 import { InsightsLabelFilter } from "../../shared-domain/InsightsLabelFilter";
 import { useApprovedLabels, useLabelFilter } from "../../shared-domain/LabelFilter";
 import { formatLabelFilter } from "../../shared-domain/labelModel";
@@ -32,6 +33,8 @@ export { ReportDocumentPanel, parameterLabel };
 const TUFIN_TAB = 3;
 /** The free read-only Splunk search (PO 2026-12-27), `?tab=splunk`. */
 const SPLUNK_TAB = 4;
+/** Monthly risky rules, `?tab=risky-months`; `month`, `policyId` and `policy_id` in the address belong to it while shown. */
+const RISKY_TAB = 5;
 /** ACC-01 and EXP-01 are made from a stored Tufin run, so they have no run form of their own. */
 const TUFIN_TEMPLATES: readonly string[] = ["ACC-01", "EXP-01"];
 
@@ -131,12 +134,16 @@ export function ReportsScreen() {
   const search = useLocationSearch();
   const tufinAddressed = new URLSearchParams(search).get("tab") === "tufin" || (urlTemplate !== null && TUFIN_TEMPLATES.includes(urlTemplate));
   const splunkAddressed = new URLSearchParams(search).get("tab") === "splunk";
-  const [tab, setTab] = useState(focusRun ? 2 : tufinAddressed ? TUFIN_TAB : splunkAddressed ? SPLUNK_TAB : urlTemplate ? 1 : 0);
+  const riskyAddressed = new URLSearchParams(search).get("tab") === "risky-months";
+  const [tab, setTab] = useState(focusRun ? 2 : tufinAddressed ? TUFIN_TAB : splunkAddressed ? SPLUNK_TAB : riskyAddressed ? RISKY_TAB : urlTemplate ? 1 : 0);
   // A link to the tab (the global search) opens it on a screen that is already shown.
   useEffect(() => { if (tufinAddressed) setTab(TUFIN_TAB); }, [tufinAddressed]);
   const changeTab = (next: number) => {
     setTab(next);
-    writeUrlParams({ tab: next === TUFIN_TAB ? "tufin" : next === SPLUNK_TAB ? "splunk" : null });
+    writeUrlParams({
+      tab: next === TUFIN_TAB ? "tufin" : next === SPLUNK_TAB ? "splunk" : next === RISKY_TAB ? "risky-months" : null,
+      ...(tab === RISKY_TAB && next !== RISKY_TAB ? { month: null, policyId: null, policy_id: null } : {}),
+    });
   };
   const [template, setTemplate] = useState(urlTemplate && !TUFIN_TEMPLATES.includes(urlTemplate) ? urlTemplate : "RPT-01");
   const [historyKey, setHistoryKey] = useState(0);
@@ -148,7 +155,9 @@ export function ReportsScreen() {
   return (
     <ScreenRoot screenType="summary">
       <ScreenHeader title="Reports"
-        subtitle={tab === SPLUNK_TAB
+        subtitle={tab === RISKY_TAB
+          ? "The risky rules of each policy per month, compared with the month before, from stored policy data: no device is contacted."
+          : tab === SPLUNK_TAB
           ? "A search you write, sent read-only to Splunk: no device is contacted. Rows are held for at most 10 minutes and are not stored."
           : tab === TUFIN_TAB
           ? "Ready-made questions to Tufin: no device is contacted. A result is what Tufin said at its read time, and UNKNOWN is shown as its own category."
@@ -163,6 +172,7 @@ export function ReportsScreen() {
           retentionDays={catalogue.data?.retention_days ?? null} onRetentionChanged={catalogue.refresh} /> },
         { label: "Tufin query", panel: <TufinQueryPanel rawAllowed={catalogue.data?.permissions.raw_view ?? false} /> },
         { label: "Splunk search", panel: <SplunkSearchPanel /> },
+        { label: "Monthly risky rules", panel: <RiskyMonthsPanel /> },
       ]} />
     </ScreenRoot>
   );
