@@ -10,7 +10,7 @@ import { DataTable, type DataColumn } from "../../ui-kit/DataTable";
 import { displayInputToIso, formatStamp } from "../../ui-kit/time";
 import { m3 } from "../../theme/m3Theme";
 import { mayNarrow } from "./narrowingEligibility";
-import { PolicyRuleTightening } from "./PolicyRuleTightening";
+import { PolicyRuleTightening, RuleLogNarrowing } from "./PolicyRuleTightening";
 import { ruleLabel } from "./ruleLabel";
 
 const POLL_MS = 2_000;
@@ -121,7 +121,8 @@ export function useRuleAccesses() {
       if (mine !== turn.current || !isOpen(key)) return;
       const held = state.run && (state.run.state === "RUNNING" || state.run.state === "DONE") && fits(state.run, target) ? state.run : null;
       patch(key, { availability: state.availability, byName: state.ruleKey === "NAME", run: held, busy: "" });
-      if (state.availability === "READY" && !held && !needFrom) await send(target.rule, typedStart(target));
+      // A rule with no hit since the install is asked only when the person says so.
+      if (state.availability === "READY" && !held && !needFrom && target.rule.usage !== "NO_HIT_SEEN") await send(target.rule, typedStart(target));
     } catch (failure) {
       if (mine === turn.current) patch(key, { busy: "", error: words(failure) });
     }
@@ -177,7 +178,7 @@ const COLUMNS: ReadonlyArray<DataColumn<RuleAccessRow>> = [
   { key: "last", header: "Last", width: 140, mono: true, wrap: true, render: row => formatStamp(row.last) },
 ];
 
-/** What the drawer of one rule shows: the period, the accesses that passed, and the way to ask again. */
+/** What the drawer of one rule shows: the period, the narrower rules, the accesses that passed, and the way to ask again. */
 export function RuleAccesses({ view, storedAt, onAskAgain, onCancel }: {
   readonly view: RuleAccessesView;
   /** The collection time the list holds now; `view.policy` is from when the rule was opened. */
@@ -191,10 +192,6 @@ export function RuleAccesses({ view, storedAt, onAskAgain, onCancel }: {
   const [fileError, setFileError] = useState("");
   const [fetching, setFetching] = useState(false);
   const runId = run?.runId;
-  // Kept once shown: "Ask again" empties the run for a moment, and the panel must keep what the person did in it.
-  const narrowable = useRef(false);
-  if (availability !== undefined && availability !== "UNSUPPORTED" && mayNarrow(policy.vendor, rule, rule.section)
-    && (rule.usage === "USED" || (run?.state === "DONE" && run.total > 0))) narrowable.current = true;
   useEffect(() => { setOffset(0); setFileError(""); }, [runId]);
 
   const running = run?.state === "RUNNING";
@@ -213,8 +210,28 @@ export function RuleAccesses({ view, storedAt, onAskAgain, onCancel }: {
   const line = (text: string) => <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{text}</Typography>;
   if (availability === "UNSUPPORTED") return line("Splunk cannot be asked for the rules of this policy.");
 
-  const accesses = availability === "NOT_SET_UP" ? line("Splunk is not set up. A Security Admin sets it up under Administration, Notifications and logging, Splunk integration.")
-    : <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+  const ruleName = ruleLabel(rule.number, rule.name, undefined, { hash: true });
+  const narrowable = mayNarrow(policy.vendor, rule, rule.section);
+  // With no Splunk the upload of a log is the only way to narrow.
+  if (availability === "NOT_SET_UP") return <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+    {line("Splunk is not set up. A Security Admin sets it up under Administration, Notifications and logging, Splunk integration.")}
+    {narrowable && rule.usage === "USED" && <Box sx={{ minWidth: 0, "&:empty": { display: "none" } }}>
+      <PolicyRuleTightening key={ruleKey(rule)} policy={policy.policyId} vendor={policy.vendor} storedAt={storedAt ?? policy.collectedAt ?? undefined} ruleId={rule.ruleId} ruleName={ruleName} />
+    </Box>}
+  </Box>;
+
+  const proposals = () => {
+    if (run?.state !== "DONE") return null;
+    const why = !narrowable ? "only an enabled rule that allows traffic can be narrowed."
+      : run.total === 0 ? "no traffic was found."
+        : run.logRows === null || run.logRows === undefined ? run.logNote ?? "the traffic per day is not available. Ask again."
+          : run.logRows === 0 ? "no tcp or udp traffic with a source, a destination and a port was found." : "";
+    if (why) return line(`No narrower rules are proposed: ${why}`);
+    return <RuleLogNarrowing key={run.runId} policy={policy.policyId} vendor={policy.vendor} storedAt={storedAt ?? policy.collectedAt ?? undefined}
+      ruleId={rule.ruleId} ruleName={ruleName} log={() => fetchRuleActivityCsv(rule.policyId, run.runId, "log")} />;
+  };
+
+  return <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
     {view.byName && line("Splunk is asked by the name of the rule. Traffic of another rule with the same name on another firewall is in the answer too; traffic from before the rule was renamed is not.")}
     {needFrom && availability === "READY" && <>
       <Alert severity="warning">The last install time of this policy is unknown. {policy.install.warning}</Alert>
@@ -238,7 +255,13 @@ export function RuleAccesses({ view, storedAt, onAskAgain, onCancel }: {
     {run?.state === "CANCELLED" && !run.message && <Alert severity="info">The question was cancelled.</Alert>}
     {run && !running && run.message && <Alert severity={run.state === "FAILED" ? "error" : "info"}>{run.message}</Alert>}
     {error && <Alert severity="error">{error}</Alert>}
+    {availability === "READY" && rule.usage === "NO_HIT_SEEN" && !needFrom && !run && !busy && !error && <>
+      {line("The firewall counted no hit on this rule since the last install, so Splunk was not asked.")}
+      <Button variant="outlined" size="small" sx={{ alignSelf: "flex-start" }} onClick={() => onAskAgain()}>Ask Splunk anyway</Button>
+    </>}
+    {proposals()}
     {run?.state === "DONE" && <>
+      <Typography variant="subtitle2" component="h3">Accesses that passed</Typography>
       {run.total > run.rows.length && <Typography variant="body2">{run.rows.length.toLocaleString("en-US")} of {run.total.toLocaleString("en-US")} rows shown, all are in the CSV file.</Typography>}
       <DataTable ariaLabel="Accesses that passed" columns={COLUMNS} rows={rows.slice(offset, offset + PAGE)}
         rowKey={(_row, index) => String(offset + index)} emptyText="No access passed on this rule in this period."
@@ -249,14 +272,5 @@ export function RuleAccesses({ view, storedAt, onAskAgain, onCancel }: {
       {run?.state === "DONE" && run.total > 0 && <Button variant="outlined" size="small" disabled={fetching} onClick={() => void download()}>Download CSV</Button>}
       {!needFrom && !busy && !running && (run || error) && <Button variant="outlined" size="small" onClick={() => onAskAgain()}>Ask again</Button>}
     </Box>
-  </Box>;
-
-  return <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-    {accesses}
-    {narrowable.current && <Box sx={{ minWidth: 0, "&:empty": { display: "none" } }}>
-      <PolicyRuleTightening key={ruleKey(rule)} policy={policy.policyId} vendor={policy.vendor} storedAt={storedAt ?? policy.collectedAt ?? undefined} ruleId={rule.ruleId} ruleName={ruleLabel(rule.number, rule.name, undefined, { hash: true })}
-        sinceInstall={{ from: typedStart(view) ?? (run?.fromSource === "ENTERED" ? run.from : undefined), typed: typedStart(view) !== undefined,
-          needFrom, blocked: running || busy === "ASKING" }} />
-    </Box>}
   </Box>;
 }
