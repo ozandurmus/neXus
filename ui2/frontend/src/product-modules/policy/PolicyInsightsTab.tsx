@@ -56,7 +56,7 @@ import {
   bulkSetBasketOption, changeItem, changeListCsv, changeListText,
   clearLegacyLocalProposals, convertLegacyLocalToBasketItems, defaultOptionForInsight, defaultSubFilter,
   deriveInvalidatedKeptRules, deriveKeptRules, disabledObservation, formatCappedItems, formatProposalFreeText,
-  allInsightsTotal, expiringChipLabel, expiredQueueScheduleText, extraCardCounts, formatProposalTitle, isObjectInsight, i9HorizonDays, i9SubKind, pageHorizonDays, scheduleBoundWord, scheduleUsedByWords, SCHEDULE_EXTENSION_NOTICE, shadowedButHit, unusedObservationSentence, unusedRowSentences, recentMarkWord, insightGradeColor, insightParties, insightSuggestion,
+  allInsightsTotal, expiringChipLabel, expiredQueueScheduleText, extraCardCounts, formatProposalTitle, isObjectInsight, i9HorizonDays, i9SubKind, pageHorizonDays, scheduleBoundWord, scheduleUsedByWords, SCHEDULE_EXTENSION_NOTICE, shadowedButHit, unusedObservationSentence, unusedRowSentences, recentMarkWord, insightGradeColor, insightParties, insightSuggestion, insightTypeLabel, isNarrowedInsight,
   invalidatedKeptRecordForInsight, isLegacyChangeListMigrated,
   keptRecordForInsight, loadBasket, loadChangeList, loadSavedProposals, matchesQueueSubFilter,
   matchesReviewFilter, UNOBSERVED_COMBINATIONS_WARNING, mayAllowUnobserved, observedNarrowerEntries, observedNarrowerSummary, offeredOptionsForInsight, parseProposalDriftError, primaryRuleRef, queueCardSummaries,
@@ -1403,9 +1403,10 @@ export function PolicyInsightsTab({
     handleInspectStoredProposal, fullInsights,
   ]);
 
+  // A narrowed pair is neither a move nor a merge: the reorder queue has nothing to tick for it (PO 2026-12-30).
   const selectableQueueInsights = useMemo(
-    () => matchingQueueInsights.filter(i => i.rules.length > 0),
-    [matchingQueueInsights],
+    () => matchingQueueInsights.filter(i => i.rules.length > 0 && !(activeQueueSlug === "reorder" && isNarrowedInsight(i))),
+    [matchingQueueInsights, activeQueueSlug],
   );
 
   const isReorderQueue = activeQueueSlug === "reorder";
@@ -1967,8 +1968,10 @@ export function PolicyInsightsTab({
       }
       case "reorder": {
         const parties = insightParties(insight);
+        const isNarrowed = isNarrowedInsight(insight);
         const isMerge = insight.insightType === "I5";
         const effectWord = insight.evidenceGrade !== "PROVEN" ? "Not proven (budget)"
+          : isNarrowed ? "Narrowed, not a merge"
           : isMerge ? "No behaviour change"
           : (REORDER_RESULT_WORDS[String(c.reorderResult ?? "")] ?? "Verdict-safe, inspection changes");
         const crossedCapped = formatCappedItems(parties.crossed, MAX_INLINE_PEERS, Number(c.moreCrossed ?? 0));
@@ -1976,7 +1979,7 @@ export function PolicyInsightsTab({
           <TableCell>
             {isMerge ? (
               <Typography variant="body2" sx={{ whiteSpace: "nowrap" }}>
-                <b>#{parties.subject?.number || "?"} {parties.subject?.name}</b> ← merge <b>#{parties.merged?.number || "?"} {parties.merged?.name}</b>
+                <b>#{parties.subject?.number || "?"} {parties.subject?.name}</b> {isNarrowed ? "inside wider" : "← merge"} <b>#{parties.merged?.number || "?"} {parties.merged?.name}</b>
               </Typography>
             ) : (
               <Typography variant="body2" sx={{ whiteSpace: "nowrap" }}>
@@ -2356,8 +2359,8 @@ export function PolicyInsightsTab({
                 inputProps={{ "aria-label": `Select all ${formatCount(selectableQueueInsights.length)} matching in queue` }} />
               <Button size="small" variant="text" data-select-all-queue onClick={toggleSelectAllInQueue} sx={{ textTransform: "none", fontWeight: 600, px: 0.5 }}>
                 {allMatchingSelected
-                  ? `Deselect all ${formatCount(selectableQueueInsights.length)} ${reportStatus === "incomplete" && !queueComplete ? "loaded " : ""}${activeSubFilterMeta?.whatItCounts ?? "matching rules"} in queue`
-                  : `Select all ${formatCount(selectableQueueInsights.length)} ${reportStatus === "incomplete" && !queueComplete ? "loaded " : ""}${activeSubFilterMeta?.whatItCounts ?? "matching rules"} in queue`}
+                  ? `Deselect all ${formatCount(selectableQueueInsights.length)} ${reportStatus === "incomplete" && !queueComplete ? "loaded " : ""}${activeSubFilterMeta?.selectWords ?? activeSubFilterMeta?.whatItCounts ?? "matching rules"} in queue`
+                  : `Select all ${formatCount(selectableQueueInsights.length)} ${reportStatus === "incomplete" && !queueComplete ? "loaded " : ""}${activeSubFilterMeta?.selectWords ?? activeSubFilterMeta?.whatItCounts ?? "matching rules"} in queue`}
               </Button>
               <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
                 {loadingRemainingPages
@@ -2410,7 +2413,7 @@ export function PolicyInsightsTab({
               onKeyDown={e => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openDetail(insight.insightId); } }}
               sx={{ cursor: "pointer", "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: "-2px" } }}>
               {canPropose && <TableCell onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()} sx={{ width: 44 }}>
-                {insight.rules.length > 0 && <Checkbox size="small" checked={rowChecked}
+                {insight.rules.length > 0 && !(isReorderQueue && isNarrowedInsight(insight)) && <Checkbox size="small" checked={rowChecked}
                   onChange={() => isReorderQueue ? toggleReorderPreviewInsight(insight) : toggleRowCheckbox(insight)}
                   inputProps={{
                     "aria-label": isReorderQueue && insight.insightType === "I5"
@@ -2505,7 +2508,7 @@ export function PolicyInsightsTab({
         </Box>
 
         <Stack direction="row" gap={1} flexWrap="wrap" sx={{ my: 2 }} aria-label="Insights by type">
-          {INSIGHT_TYPES.map(t => <Chip key={t} label={`${t} ${TYPE_LABEL[t]}: ${wholePackage.has(t) ? "not evaluated" : data.byType?.[t] ?? 0}`} title={wholePackage.has(t) ? "Not evaluated for this package; see the list below. This is not a count of zero." : undefined} color={type === t ? "primary" : "default"} onClick={() => { setType(type === t ? "" : t); setPage(0); }} />)}
+          {INSIGHT_TYPES.map(t => <Chip key={t} label={`${t} ${TYPE_LABEL[t]}: ${wholePackage.has(t) ? "not evaluated" : t === "I5" && data.merge?.narrowAboveWide ? `${(data.byType?.[t] ?? 0) - data.merge.narrowAboveWide} · narrowed, not a merge: ${data.merge.narrowAboveWide}` : data.byType?.[t] ?? 0}`} title={wholePackage.has(t) ? "Not evaluated for this package; see the list below. This is not a count of zero." : undefined} color={type === t ? "primary" : "default"} onClick={() => { setType(type === t ? "" : t); setPage(0); }} />)}
         </Stack>
         <Stack direction="row" gap={2} flexWrap="wrap" alignItems="flex-start" sx={{ mb: 2 }}>
           <TextField select size="small" label="Insight type" value={type} onChange={e => { setType(e.target.value); setPage(0); }} sx={{ minWidth: 260 }}>
@@ -2559,7 +2562,7 @@ export function PolicyInsightsTab({
                   inputProps={{ "aria-label": `Select rule #${sub?.number || "?"} ${sub?.name ?? insight.insightId}` }} />}
               </TableCell>}
               {/* The whole row opens the detail (click, Enter, Space); the button names the action for assistive technology and is not a second tab stop. */}
-              <TableCell><Button size="small" tabIndex={-1} aria-label={`Open ${insight.insightType} detail`}>{insight.insightType} · {TYPE_LABEL[insight.insightType] ?? "UNKNOWN"}</Button></TableCell>
+              <TableCell><Button size="small" tabIndex={-1} aria-label={`Open ${insight.insightType} detail`}>{insight.insightType} · {insightTypeLabel(insight)}</Button></TableCell>
               <TableCell>{insight.rules.length > 0
                 ? <>{cappedRules.shown.map(r => `#${r.number || "?"} ${r.name}`).join(" · ")}{cappedRules.moreLabel ? <Box component="span" data-more-count sx={{ ml: 0.75, fontSize: 12, color: m3.onSurfaceVar }}>{cappedRules.moreLabel}</Box> : null}
                   {renderRuleBadgesAndSeam(insight)}</>
@@ -2610,7 +2613,7 @@ export function PolicyInsightsTab({
           · {n(data.merge.alreadyShadowed)} already shadowed · {n(data.merge.differsInSeveralCells)} differ in two or more cells
           · {n(data.merge.differentEffect)} differ in effect or log setting · {n(data.merge.differentInstallOn)} differ in install-on
           · {n(data.merge.anchorBlocked)} blocked by an anchor (counted, no insight)
-          · {n(data.merge.notProven)} not proven (work budget){data.merge.notEvaluable.length > 0
+          · {n(data.merge.notProven)} not proven (work budget){data.merge.narrowAboveWide ? ` · ${n(data.merge.narrowAboveWide)} narrowed rules above their wider rule (shown, not merged)` : ""}{data.merge.notEvaluable.length > 0
             ? ` · not evaluated: ${data.merge.notEvaluable.map(r => `${n(r.rules)} ${r.mergeReason}`).join(", ")}` : ""}</Typography>}
         {data.safeReorder && <Typography variant="caption" display="block" aria-label="Reorder analysis" sx={{ color: m3.onSurfaceVar }}>
           I7 reorder (promote): {n(data.safeReorder.evaluated)} promote moves checked (one per I4 rule) · {n(data.safeReorder.safe)} no behaviour change

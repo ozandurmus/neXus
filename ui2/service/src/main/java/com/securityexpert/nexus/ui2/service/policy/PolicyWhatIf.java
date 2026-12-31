@@ -420,6 +420,7 @@ final class PolicyWhatIf {
     private static Map<String, Object> mergeAlternative(Analysis a, String cid, Map<String, Rule> baseRules) {
         Map<String, Object> out = new LinkedHashMap<>();
         var found = a.report().insights().stream().filter(i -> i.type().equals("I5")
+            && !PolicyMerge.NARROW_ABOVE_WIDE.equals(i.counter().get("mergeResult"))
             && i.rules().stream().anyMatch(r -> r.ruleId().equals(cid))).toList();
         var proven = found.stream().filter(i -> i.grade().equals(PolicyInsights.PROVEN)).findFirst();
         if (proven.isPresent()) {

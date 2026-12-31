@@ -30,10 +30,10 @@ final class PolicyMergeShape {
     static final String RULE_NOT_IN_SNAPSHOT = "RULE_NOT_IN_SNAPSHOT", NOT_AN_I5_PAIR = "NOT_AN_I5_PAIR",
         MEMBER_NOT_ENABLED = "MEMBER_NOT_ENABLED", NEGATED_CELL = "NEGATED_CELL", OTHER_CELL_DIFFERS = "OTHER_CELL_DIFFERS",
         ACTION_DIFFERS = "ACTION_DIFFERS", SETTING_NOT_COLLECTED = "SETTING_NOT_COLLECTED", SETTING_DIFFERS = "SETTING_DIFFERS",
-        CHAINED_MERGE = "CHAINED_MERGE";
+        CHAINED_MERGE = "CHAINED_MERGE", NARROW_ABOVE_WIDE = PolicyMerge.NARROW_ABOVE_WIDE;
     /** Every closed reason word a NOT_EVALUABLE shape can carry. */
     static final List<String> REASONS = List.of(RULE_NOT_IN_SNAPSHOT, NOT_AN_I5_PAIR, MEMBER_NOT_ENABLED, NEGATED_CELL,
-        OTHER_CELL_DIFFERS, ACTION_DIFFERS, SETTING_NOT_COLLECTED, SETTING_DIFFERS, CHAINED_MERGE);
+        OTHER_CELL_DIFFERS, ACTION_DIFFERS, SETTING_NOT_COLLECTED, SETTING_DIFFERS, CHAINED_MERGE, NARROW_ABOVE_WIDE);
     static final Set<String> METADATA_EXTRAS = Set.of("last-modified", "last-modifier", "description");
     static final String LIMIT_NOTE = "Vendor field limit not established (UNKNOWN); the full value is shown and never truncated.";
     static final String DESCRIPTION_NOTE = "Member descriptions are not collected; the carried description holds the member rule identifiers only.";

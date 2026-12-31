@@ -853,7 +853,7 @@ class PolicyPrivacyTreeOracleTest {
         c.put("unionReason", in(PolicyUnionCover.NOT_EVALUABLE_REASONS, PolicyUnionCover.BUDGET, "UNKNOWN"));
         c.put("partialReason", in(PolicyPartialShadow.NOT_EVALUABLE_REASONS, PolicyPartialShadow.BUDGET, "UNKNOWN"));
         c.put("mergeReason", in(PolicyMerge.NOT_EVALUABLE_REASONS, PolicyMerge.BUDGET, "UNKNOWN"));
-        c.put("mergeResult", in(PolicyMerge.OFFERED, "UNKNOWN"));
+        c.put("mergeResult", in(Set.of(PolicyMerge.MERGE_CANDIDATE, PolicyMerge.NARROW_ABOVE_WIDE), "UNKNOWN"));
         c.put("differingCell", in(PolicyMerge.CELLS, "UNKNOWN"));
         c.put("reorderReason", in(PolicyReorder.NOT_EVALUABLE_REASONS, PolicyReorder.BUDGET, "UNKNOWN"));
         c.put("reorderResult", in(PolicyReorder.OFFERED, "UNKNOWN"));

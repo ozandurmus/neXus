@@ -36,8 +36,11 @@ public final class PolicyInsightCounts {
      * shadowing counts of version 5 mean something else.
      * Version 7 (PO 2026-12-26): an allow rule with a large network in source and in destination is High, and a large IPv4
      * range counts as a large network, so the I6 counts of version 6 mean something else.
+     * Version 8 (PO 2026-12-30): a narrow rule directly above the wide rule that contains it is no merge, so the I5 merge
+     * counts of version 7 mean something else. Such a finding is stored as I5 with the sub-kind REDUNDANT (the sub-kinds are
+     * closed by a database check).
      */
-    public static final int DEFINITION_VERSION = 7;
+    public static final int DEFINITION_VERSION = 8;
 
     /** Engine sentence or word -> closed reason code; one constant (contract U3), enumerated from source. */
     static final Map<String, String> REASON_CODES = reasonCodes();
@@ -121,6 +124,7 @@ public final class PolicyInsightCounts {
                 return PolicyUnionCover.DIFFERENT.equals(action) || PolicyUnionCover.INLINE_LAYER.equals(action) ? CONFLICT : REDUNDANT;
             }
             case "I4": return PARTIAL;
+            case "I5": return insight.counter() != null && PolicyMerge.NARROW_ABOVE_WIDE.equals(insight.counter().get("mergeResult")) ? REDUNDANT : NONE;
             case "I10": {
                 Map<String, Object> counter = insight.counter() == null ? Map.of() : insight.counter();
                 Object hits = counter.get("hits");
@@ -290,14 +294,16 @@ public final class PolicyInsightCounts {
             out.add(new Card("broad", i6Whole && all == 0 ? null : all, all, i6Whole && neCount == 0 ? null : neCount, i6Whole,
                 Map.of("broad", i6, "unusedMembers", i13, "observedNarrower", i14)));
         }
-        // 6. Reorder & merge: I7 moves and I5 merges other than NOT_EVALUABLE.
+        // 6. Reorder & merge: I7 moves, I5 merges and I5 narrowed pairs (sub-kind REDUNDANT) other than NOT_EVALUABLE.
         {
             Set<String> types = QUEUE_TYPES.get("reorder");
             int moves = findings(rows, r -> "I7".equals(r.insightType()) && !ne(r));
-            int merges = findings(rows, r -> "I5".equals(r.insightType()) && !ne(r));
+            int merges = findings(rows, r -> "I5".equals(r.insightType()) && !ne(r) && !REDUNDANT.equals(r.subKind()));
+            int narrowed = findings(rows, r -> "I5".equals(r.insightType()) && !ne(r) && REDUNDANT.equals(r.subKind()));
             int neRows = findings(rows, r -> types.contains(r.insightType()) && ne(r));
             var pkg = packageNe(rows, types);
-            out.add(card("reorder", moves + merges, neRows + pkg.count(), pkg.wholePackage(), Map.of("moves", moves, "merges", merges)));
+            out.add(card("reorder", moves + merges + narrowed, neRows + pkg.count(), pkg.wholePackage(),
+                Map.of("moves", moves, "merges", merges, "narrowed", narrowed)));
         }
         return List.copyOf(out);
     }

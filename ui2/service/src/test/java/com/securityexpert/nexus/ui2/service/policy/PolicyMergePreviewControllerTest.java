@@ -162,6 +162,16 @@ class PolicyMergePreviewControllerTest {
     }
 
     @Test
+    void aNarrowRuleAboveItsWideRuleHasNoMergePreview() {
+        var base = snapshot("CP", "net-servers");
+        var objects = new LinkedHashMap<>(base.objects());
+        object(objects, "h5", "server-5", "address", "ipv4-address: 192.0.2.5");
+        stored(new PolicySnapshot(base.metadata(), List.of(new PolicySnapshot.Section("s1", "Network", "CP access layer", null,
+                List.of(rule("r1", FIRST, 1, "c1", "h5"), rule("r2", SECOND, 2, "c1", "net-servers")))), objects));
+        assertRefused(409, "INSIGHT_GONE", ask(body(insight(), "OCO123456"), false));
+    }
+
+    @Test
     void anotherVendorIsRefused() {
         stored(snapshot("PAN", "net-servers"));
         assertRefused(409, "NOT_CHECK_POINT", ask(body(insight(), "OCO123456"), false));

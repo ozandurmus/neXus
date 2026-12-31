@@ -72,6 +72,8 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
 
     private static final Map<String, String> QUEUE_LABEL = Map.of("objects", "Unused and duplicate objects", "expired", "Expired", "disabled", "Disabled",
             "shadowed", "Shadowed", "unused", "Unused", "broad", "Broad", "reorder", "Reorder and merge", "all", "All insights");
+    /** The I5 counter word of a narrow rule above its wide rule ({@code PolicyMerge}) and its name in the report: no merge. */
+    private static final String NARROWED_RESULT = "NARROW_ABOVE_WIDE", NARROWED_LABEL = "Narrowed rule above its wider rule (not a merge)";
     private static final Map<String, String> TYPE_LABEL = Map.ofEntries(Map.entry("I1", "Redundant (shadowed)"),
             Map.entry("I2", "Conflicting (shadowed)"), Map.entry("I3", "Covered by earlier rules together"),
             Map.entry("I4", "Partly shadowed"), Map.entry("I5", "Merge candidate"), Map.entry("I6", "Broad rule"),
@@ -459,12 +461,15 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             List<List<Cell>> byType = new ArrayList<>();
             for (String type : TYPE_LABEL.keySet().stream().sorted(java.util.Comparator.comparingInt(
                     t -> Integer.parseInt(t.substring(1)))).toList()) {
-                List<Row> ofType = rows.stream().filter(r -> type.equals(r.type)).toList();
-                if (ofType.isEmpty()) continue;
-                List<Cell> row = new ArrayList<>(List.of(Cell.text(type + " " + TYPE_LABEL.get(type))));
-                for (String grade : GRADES) row.add(Cell.number(ofType.stream().filter(r -> grade.equals(r.grade)).count()));
-                row.add(Cell.number(ofType.size()));
-                byType.add(row);
+                // A narrowed pair is its own row beside the merge candidates (PO 2026-12-30).
+                for (boolean narrowed : new boolean[] {false, true}) {
+                    List<Row> ofType = rows.stream().filter(r -> type.equals(r.type) && r.narrowed == narrowed).toList();
+                    if (ofType.isEmpty()) continue;
+                    List<Cell> row = new ArrayList<>(List.of(Cell.text(type + " " + (narrowed ? NARROWED_LABEL : TYPE_LABEL.get(type)))));
+                    for (String grade : GRADES) row.add(Cell.number(ofType.stream().filter(r -> grade.equals(r.grade)).count()));
+                    row.add(Cell.number(ofType.size()));
+                    byType.add(row);
+                }
             }
             List<ReportDocument.Column> cols = new ArrayList<>(ReportBuilder.columns("type", "Finding"));
             for (String g : GRADES) cols.add(new ReportDocument.Column(g, g));
@@ -610,6 +615,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         Map<String, Object> shape;
         boolean consolidationGroup;
         Map<String, Object> mergeObservation;
+        boolean narrowed;
     }
 
     @SuppressWarnings("unchecked")
@@ -681,7 +687,8 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             }
             r.section = "-";
             r.type = orUnknown(str(insight, "insightType"));
-            r.finding = r.type + " " + TYPE_LABEL.getOrDefault(r.type, UNKNOWN);
+            r.narrowed = "I5".equals(r.type) && insight.get("counter") instanceof Map<?, ?> c && NARROWED_RESULT.equals(c.get("mergeResult"));
+            r.finding = r.type + " " + (r.narrowed ? NARROWED_LABEL : TYPE_LABEL.getOrDefault(r.type, UNKNOWN));
             r.grade = orUnknown(str(insight, "evidenceGrade"));
             r.evidence = joined(insight.get("evidence")) + counterText(r.type, insight.get("counter"), f.oldestFirstHit());
             out.add(r);

@@ -459,6 +459,7 @@ public final class PolicyProposalView {
             row.put("placement", group.placement());
             row.put("crossedRules", group.crossedRules());
             row.put("droppedMembers", group.droppedMembers());
+            row.put("narrowedMembers", group.narrowedMembers());
             row.put("competingGroups", group.competing());
             if (group.shape() != null) row.put("shape", group.shape());
             groups.add(Collections.unmodifiableMap(row));

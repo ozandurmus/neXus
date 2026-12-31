@@ -3,8 +3,8 @@ import { Alert, Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead
 import { getPolicyInsight, type InsightChangeTrace, type InsightChangeTraceRule, type InsightCrossedProof, type InsightRuleRef, type InsightType, type PolicyInsight, type PolicyInsightDetail, type PolicyObject, type PolicyRule } from "../../auth/adminApi";
 import { CellEntries, ObjectChip, actionWord, policyFailureText, scheduleLabel } from "./PolicyRuleViewer";
 import { isZeroHit, zeroHitLastHitWords, zeroHitSentence } from "./policyZeroHitWords";
-import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CP_UNUSED_CAVEAT_SENTENCES, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, OPTION_SHORT_LABEL, OVERLAP_NOT_COMPUTED, OVERLAP_SCOPE_NOTE, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, UNOBSERVED_COMBINATIONS_WARNING, buildBasketItem, coverReasons,
-  i9ScheduleStateWords, i9SubKind, insightGradeColor, insightHeadline, insightSuggestion, mayAllowUnobserved, mergeCaveat, offeredOptionsForInsight, overlapRegionText, overlapRows, profileNote, raiseText, suggestedActions, summarizeBasket,
+import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CP_UNUSED_CAVEAT_SENTENCES, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, OPTION_SHORT_LABEL, OVERLAP_NOT_COMPUTED, OVERLAP_SCOPE_NOTE, REORDER_CAVEAT, REORDER_RESULT_WORDS, UNOBSERVED_COMBINATIONS_WARNING, buildBasketItem, coverReasons,
+  i9ScheduleStateWords, i9SubKind, insightGradeColor, insightHeadline, insightSuggestion, insightTypeLabel, isNarrowedInsight, mayAllowUnobserved, mergeCaveat, offeredOptionsForInsight, overlapRegionText, overlapRows, profileNote, raiseText, suggestedActions, summarizeBasket,
   type BasketItem, type ChangeItem, type OptionKind, type SuggestedAction } from "./policyInsightActions";
 import { StatusPill } from "../../ui-kit/StatusPill";
 import { formatCount } from "../../ui-kit/format";
@@ -74,6 +74,7 @@ const roleLabel = (insight: PolicyInsight, role: InsightRuleRef["insightRole"]) 
   if (role === "promoteAbove") return "Decides first today";
   if (role === "crossed") return "Crossed rule";
   if (insight.evidenceGrade === "NOT_EVALUABLE" && (insight.insightType === "I3" || insight.insightType === "I4" || insight.insightType === "I5" || insight.insightType === "I7")) return "Not proven";
+  if (isNarrowedInsight(insight)) return role === "merged" ? "Wider rule" : "Narrow rule";
   if (role === "merged") return "Second member";
   return ROLE_TAG[insight.insightType] || "Rule";
 };
@@ -229,7 +230,7 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
   const actions = suggestedActions(insight, detail, vendor);
   const basketOptions = canPropose && onChooseBasketOption ? offeredOptionsForInsight(insight) : [];
   return <>
-    {header(`${insight.insightType} · ${TYPE_LABEL[insight.insightType] ?? "UNKNOWN"}`,
+    {header(`${insight.insightType} · ${insightTypeLabel(insight)}`,
       <Chip size="small" color={insightGradeColor(insight.insightType, insight.evidenceGrade)} label={insight.evidenceGrade} title={GRADE_EXPLAIN[insight.evidenceGrade]} />)}
     <Typography data-insight-headline sx={{ mt: 1.5, fontSize: 15, fontWeight: 600, lineHeight: 1.45 }}>{insightHeadline(insight, detail, vendor)}</Typography>
     <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>{insight.evidenceGrade}: {GRADE_EXPLAIN[insight.evidenceGrade] ?? "UNKNOWN"} Raise to: {raiseText(insight)}.</Typography>
@@ -283,10 +284,10 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
         {actions.map(action => <ActionCard key={action.kind} action={action} insight={insight} chosen={planned?.kind === action.kind}
           add={() => addChange(insight, action, detail.collectedAt)} />)}
       </Box>
-      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }}>
+      {!isNarrowedInsight(insight) && <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }}>
         <Typography variant="caption" data-change-notice sx={{ color: m3.onSurfaceVar }}>Each button adds the change to this package's change list. {CHANGE_LIST_NOTICE}</Typography>
         {planned && <Button size="small" onClick={() => removeChange(insight.insightId)}>Remove from list</Button>}
-      </Stack>
+      </Stack>}
     </>}
     {!canPropose && actions.length === 0 && <Typography variant="body2" data-insight-suggestion sx={{ mt: 1.5 }}>{insightSuggestion(insight)}</Typography>}
 
@@ -407,6 +408,12 @@ function OverlapRegion({ insight, detail }: { insight: PolicyInsight; detail: Po
 function MergeEvidence({ insight, vendor }: { insight: PolicyInsight; vendor?: string }) {
   const counter = insight.counter ?? {};
   const cellLabel = DIFFERING_CELL_WORDS[String(counter.differingCell ?? "")] ?? "UNKNOWN";
+  if (isNarrowedInsight(insight)) {
+    return <Box aria-label="Narrowed pair evidence" sx={{ mt: 1 }}>
+      <Typography variant="body2" data-differing-cell={String(counter.differingCell ?? "")} sx={{ fontWeight: 600 }}>
+        Differing cell: {cellLabel}. The first rule lies entirely inside the second there; a merge would match what the second rule alone matches, so no merged rule is offered. Proven for stored management intent ({profileNote(vendor)}).</Typography>
+    </Box>;
+  }
   return <Box aria-label="Merge evidence" sx={{ mt: 1 }}>
     {counter.mergeReason !== undefined && <Typography variant="body2">Not proven: {String(counter.mergeReason)}. Whether these two adjacent rules can be merged is not proven; nothing is claimed.</Typography>}
     {counter.mergeResult === "MERGE_CANDIDATE" && <Typography variant="body2" data-differing-cell={String(counter.differingCell ?? "")} sx={{ fontWeight: 600 }}>

@@ -61,7 +61,8 @@ final class PolicyProposalMerges {
         PolicyMerge.DIFFERENT_INSTALL_ON,
         PolicyMerge.ANCHOR_BLOCKED,
         PolicyMerge.NOT_PROVEN,
-        NO_LONGER_A_CANDIDATE);
+        NO_LONGER_A_CANDIDATE,
+        PolicyMerge.NARROW_ABOVE_WIDE);
 
     /** A requested pair {@code (surviving, merged)} to try in order; if {@code surviving} was merged into an earlier rule, its survivor stands in. */
     record Candidate(String surviving, String merged) {}
@@ -345,18 +346,19 @@ final class PolicyProposalMerges {
             budget.rule(ruleLimit);
             try {
                 int differingDim = -1, differingCount = 0;
-                boolean aCoversB = true;
+                boolean aCoversB = true, bCoversA = true;
                 for (int i = 0; i < PolicyRegion.DIMENSIONS; i++) {
                     Dim da = a.box().dims().get(i), db = b.box().dims().get(i);
                     boolean bInA = PolicyRegion.minus(db, da, budget).empty();
                     boolean aInB = PolicyRegion.minus(da, db, budget).empty();
                     aCoversB &= bInA;
+                    bCoversA &= aInB;
                     if (!bInA || !aInB) {
                         differingDim = i;
                         differingCount++;
                     }
                 }
-                if (aCoversB || differingCount != 1) continue;
+                if (aCoversB || differingCount != 1 || bCoversA) continue;
                 Rule merged = PolicyMerge.mergedRule(vendor, a.rule(), b.rule(), differingDim);
                 Match mergedMatch = normalize(snapshot, a.section(), merged, resolver);
                 Box mergedBox = mergedMatch.problem() == null ? Box.of(mergedMatch.selectors()) : null;

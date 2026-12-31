@@ -29,6 +29,9 @@ import java.util.*;
  * proof for each enabled rule strictly between it and the top-most member: the crossed rule has the same full effect, or
  * its upper-bound box is disjoint from the member's. Anything else drops that member ({@link #CROSSING_NOT_PROVEN}); a
  * group left below two members is not offered.</li>
+ * <li><b>Narrowed member (PO 2026-12-30).</b> A member whose differing cell lies strictly inside the differing cell of a
+ * member below it is left out and counted ({@code narrowedMembers}): merging would bring the wide permission back. A group
+ * left below two members is not offered ({@link #NARROW_ABOVE_WIDE}).</li>
  * <li><b>Carried text (Q12, Q13, Q14, Q15).</b> Exact duplicates once, one space, never trimmed or cut; no
  * "Merged from rules" line; Palo Alto tags union; the name is collision-checked and an operator may rename it.</li>
  * </ul>
@@ -44,8 +47,8 @@ final class PolicyConsolidation {
     static final List<String> PLACEMENTS = List.of(ADJACENT, CROSSING_PROVEN);
     /** Closed reasons of a group that is not offered. */
     static final String CROSSING_NOT_PROVEN = "CROSSING_NOT_PROVEN", MEMBER_ALREADY_COVERED = "MEMBER_ALREADY_COVERED",
-        BUDGET = PolicyUnionCover.BUDGET;
-    static final List<String> GROUP_REASONS = List.of(CROSSING_NOT_PROVEN, MEMBER_ALREADY_COVERED, BUDGET);
+        BUDGET = PolicyUnionCover.BUDGET, NARROW_ABOVE_WIDE = PolicyMerge.NARROW_ABOVE_WIDE;
+    static final List<String> GROUP_REASONS = List.of(CROSSING_NOT_PROVEN, MEMBER_ALREADY_COVERED, BUDGET, NARROW_ABOVE_WIDE);
     /** Closed reasons a rule is not a member candidate at all (counted, never listed). */
     static final String TIMED_RULE = "TIMED_RULE", TIME_NOT_COLLECTED = "TIME_NOT_COLLECTED", NEGATED_CELL = "NEGATED_CELL",
         NOT_READABLE = "NOT_READABLE", EFFECT_NOT_ESTABLISHED = "EFFECT_NOT_ESTABLISHED", APPLY_LAYER = "APPLY_LAYER",
@@ -73,7 +76,7 @@ final class PolicyConsolidation {
      */
     record Group(String id, String sectionId, String differingCell, boolean identityBased, String status, String reason,
             List<Member> members, String placement, int crossedRules, int droppedMembers, int competing,
-            Map<String, Object> shape) {}
+            Map<String, Object> shape, int narrowedMembers) {}
 
     /**
      * The pass over a snapshot: {@code groups} (every kind), {@code excluded} (rules that are no candidates, by closed
@@ -251,10 +254,15 @@ final class PolicyConsolidation {
         List<Member> all = free.stream().map(c -> new Member(c.rule(), c.position())).toList();
         if (budgetStopped) return refusedGroup(id, section, dim, user, BUDGET, all, competing);
         if (coveredMember(free, dim)) return refusedGroup(id, section, dim, user, MEMBER_ALREADY_COVERED, all, competing);
-        List<Candidate> kept = new ArrayList<>(List.of(free.get(0)));
-        int dropped = 0, crossedTotal = 0;
+        List<Candidate> kept = new ArrayList<>();
+        int dropped = 0, crossedTotal = 0, narrowed;
         boolean adjacentOnly = true;
         try {
+            List<Candidate> mergeable = withoutNarrowed(snapshot, section, free, dim, resolver, budget, ruleLimit);
+            narrowed = free.size() - mergeable.size();
+            if (mergeable.size() < 2) return refusedGroup(id, section, dim, user, NARROW_ABOVE_WIDE, all, competing);
+            free = mergeable;
+            kept.add(free.get(0));
             for (int j = 1; j < free.size(); j++) {
                 Candidate member = free.get(j);
                 int crossed = crossingProof(snapshot, section, enabled, free.get(0).position(), member, free, vendor, resolver, budget, ruleLimit);
@@ -270,11 +278,28 @@ final class PolicyConsolidation {
         List<Member> members = kept.stream().map(c -> new Member(c.rule(), c.position())).toList();
         Map<String, Object> shape = shape(snapshot, vendor, members.stream().map(Member::rule).toList(), dim, allNames);
         return new Group(id, section.id(), dim, user, OFFERED, null, members, adjacentOnly ? ADJACENT : CROSSING_PROVEN,
-            crossedTotal, dropped, competing, shape);
+            crossedTotal, dropped, competing, shape, narrowed);
     }
 
     private static Group refusedGroup(String id, Section section, String dim, boolean user, String reason, List<Member> members, int competing) {
-        return new Group(id, section.id(), dim, user, NOT_EVALUABLE, reason, members, null, 0, 0, competing, null);
+        return new Group(id, section.id(), dim, user, NOT_EVALUABLE, reason, members, null, 0, 0, competing, null, 0);
+    }
+
+    /** {@code members} (in rule order) without every one whose differing cell lies strictly inside that of a member below it. */
+    private static List<Candidate> withoutNarrowed(PolicySnapshot snapshot, Section section, List<Candidate> members, String dim,
+            Resolver resolver, Budget budget, int ruleLimit) {
+        int cell = PolicyMerge.CELLS.indexOf(dim);
+        if (cell < 0) return members; // source-user: compared by reference only (coveredMember)
+        List<Candidate> out = new ArrayList<>();
+        for (int i = 0; i < members.size(); i++) {
+            boolean narrow = false;
+            for (int j = i + 1; !narrow && j < members.size(); j++) {
+                budget.rule(ruleLimit);
+                narrow = PolicyMerge.narrowInCell(snapshot, section, members.get(i).rule(), members.get(j).rule(), cell, resolver, budget);
+            }
+            if (!narrow) out.add(members.get(i));
+        }
+        return out;
     }
 
     /** A member whose differing cell is contained in another member's: it is a shadow/redundancy matter, not a merge. */

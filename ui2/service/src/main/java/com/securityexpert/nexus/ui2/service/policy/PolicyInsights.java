@@ -120,6 +120,8 @@ public final class PolicyInsights {
      */
     static final String I5_MERGE = "Merging these two adjacent rules by taking the union in their one differing cell is proven to change no verdict or log setting: no behaviour change for the verdict and the log setting of stored management intent (profile settings are not collected for Check Point).",
         I5_BUDGET = "Merge analysis ran out of its work budget; whether these two adjacent rules can be merged is not proven.";
+    /** The I5 evidence of a narrow rule directly above the wide rule that contains it (PO 2026-12-30): the containment only. */
+    static final String I5_NARROW = "The first rule lies entirely inside the second rule below it in every match cell, with the same effect and install-on: it is a narrowing of the wider rule, not a merge candidate, because a merge would bring the wider permission back. This proves the containment in stored management intent only.";
     /**
      * The fixed I7 evidence (design 6.1, 6.4; decision record Q2): only the SAFE move says "no behaviour change"; a move
      * whose verdicts agree but whose profile or log setting differs (or was not collected) is "verdict-safe, inspection
@@ -147,7 +149,7 @@ public final class PolicyInsights {
     /** The I10 named reason for a Palo Alto counter that some target of the device group did not answer; the hygiene evidence word. */
     static final String HITS_TARGET_MISSING = "Hit counts are missing for a target.";
     /** Every evidence string an insight carries besides {@link PolicyHygiene#EVIDENCE}; PolicyPrivacy passes these unchanged. */
-    public static final Set<String> EVIDENCE = Set.of(I3_SAME, I3_DIFFERENT, I3_INLINE, I3_BUDGET, I4_PARTIAL, I4_BUDGET, I5_MERGE, I5_BUDGET, I7_SAFE, I7_INSPECTION, I7_BUDGET,
+    public static final Set<String> EVIDENCE = Set.of(I3_SAME, I3_DIFFERENT, I3_INLINE, I3_BUDGET, I4_PARTIAL, I4_BUDGET, I5_MERGE, I5_BUDGET, I5_NARROW, I7_SAFE, I7_INSPECTION, I7_BUDGET,
         I5_MERGE_PAN, I7_SAFE_PAN, SHADOW_INCOMPLETE, UNUSED_UNDER_OBSERVATION, UNUSED_OBSERVATION_UNPROVEN,
         NOT_CANDIDATE_RECENT, CREATED_OR_EARLIER, NOT_CANDIDATE_HISTORY_UNREADABLE,
         UNUSED_BY_LAST_HIT, UNUSED_BY_CREATION, UNUSED_BY_MODIFICATION, UNUSED_BY_OBSERVATION, NO_HIT_NOT_PROVEN, NO_HIT_NOT_PROVEN_CP, TIMED_BOUNDED_EVIDENCE, TIMED_OPEN_EVIDENCE, I11_NOT_COLLECTED, I11_LEDGER_PAN, I12_NOT_COMPARABLE,
@@ -233,11 +235,12 @@ public final class PolicyInsights {
     /**
      * The I5 pass in numbers (design Q8): adjacent enabled pairs evaluated in proven sections, merge candidates, pairs
      * already shadowed by the first rule (I1), pairs differing in two or more cells, pairs differing in full effect
-     * signature or install-on, pairs touching an anchor, not proven for the budget (these seven sum to {@code evaluated}),
+     * signature or install-on, pairs touching an anchor, not proven for the budget, narrow rules directly above the wide rule
+     * that contains them (these eight sum to {@code evaluated}),
      * and not evaluable rules by reason.
      */
     record Merge(int evaluated, int candidates, int alreadyShadowed, int differsInSeveralCells, int differentEffect,
-            int differentInstallOn, int anchorBlocked, int notProven, List<Map<String, Object>> notEvaluable) {}
+            int differentInstallOn, int anchorBlocked, int notProven, int narrowAboveWide, List<Map<String, Object>> notEvaluable) {}
     /**
      * The I7 pass in numbers (design Q8): moves evaluated (one per I4 rule), safe, safe with inspection changes, unsafe for
      * a crossed rule of another verdict effect, blocked by an anchor, crossing a section (not offered in this step), not
@@ -481,7 +484,7 @@ public final class PolicyInsights {
         var partialShadow = new PartialShadow(partial.evaluated(), partial.partial(), partial.differentAction(), partial.notProven(), partial.notEvaluable().entrySet().stream()
             .map(e -> Map.<String, Object>of("partialReason", e.getKey(), "rules", e.getValue())).toList());
         var mergeReport = new Merge(merge.evaluated(), merge.candidates(), merge.alreadyShadowed(), merge.differsInSeveralCells(),
-            merge.differentEffect(), merge.differentInstallOn(), merge.anchorBlocked(), merge.notProven(), merge.notEvaluable().entrySet().stream()
+            merge.differentEffect(), merge.differentInstallOn(), merge.anchorBlocked(), merge.notProven(), merge.narrowAboveWide(), merge.notEvaluable().entrySet().stream()
             .map(e -> Map.<String, Object>of("mergeReason", e.getKey(), "rules", e.getValue())).toList());
         var safeReorder = new SafeReorder(reorder.evaluated(), reorder.safe(), reorder.safeInspectionChanges(), reorder.unsafeDifferentEffect(),
             reorder.anchorBlocked(), reorder.crossesSection(), reorder.notProven(), reorder.notEvaluable().entrySet().stream()
@@ -922,7 +925,8 @@ public final class PolicyInsights {
      * every dimension except one (design 4 row I5, 6.3), proven per pair by {@link PolicyMerge}. Rules: the surviving rule
      * {@code a} ({@code subject}: keeps its identity) followed by {@code b} ({@code merged}). Counter carries only closed
      * words ({@code mergeResult}, {@code differingCell}): no ranges, no addresses, no concatenated names or comments. An
-     * exhausted budget is NOT_EVALUABLE; refused pairs are counted, not shown.
+     * exhausted budget is NOT_EVALUABLE; a narrow rule above its wide rule is shown with {@code mergeResult} NARROW_ABOVE_WIDE
+     * and its own evidence, and is no merge (PO 2026-12-30); other refused pairs are counted, not shown.
      */
     private static void merge(Metadata meta, PolicyMerge.Pair pair, List<Insight> out) {
         if (pair == null) return;
@@ -934,12 +938,13 @@ public final class PolicyInsights {
                 List.of(I5_BUDGET), Map.of("mergeReason", PolicyMerge.BUDGET)));
             return;
         }
-        if (!PolicyMerge.OFFERED.contains(pair.result())) return;
+        boolean narrowed = PolicyMerge.NARROW_ABOVE_WIDE.equals(pair.result());
+        if (!narrowed && !PolicyMerge.OFFERED.contains(pair.result())) return;
         Map<String, Object> counter = new LinkedHashMap<>();
         counter.put("mergeResult", pair.result());
         counter.put("differingCell", pair.differingCell());
         out.add(new Insight(id, "I5", PROVEN, "package", refs, List.of(), PROVEN, NONE, List.of(INSTALL_STATE_NOT_VERIFIED),
-            List.of("PAN".equals(meta.vendor()) ? I5_MERGE_PAN : I5_MERGE), Collections.unmodifiableMap(counter)));
+            List.of(narrowed ? I5_NARROW : "PAN".equals(meta.vendor()) ? I5_MERGE_PAN : I5_MERGE), Collections.unmodifiableMap(counter)));
     }
 
     /**

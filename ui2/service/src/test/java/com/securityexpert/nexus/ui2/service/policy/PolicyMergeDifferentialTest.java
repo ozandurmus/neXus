@@ -186,7 +186,7 @@ class PolicyMergeDifferentialTest {
             && !"UNKNOWN".equals(a.rule().log()) && a.rule().log().equals(b.rule().log());
     }
 
-    int candidates, alreadyShadowed, multiCell, differentEffect, differentInstallOn, anchorBlocked;
+    int candidates, alreadyShadowed, multiCell, differentEffect, differentInstallOn, anchorBlocked, narrowed;
 
     void check(PolicySnapshot snapshot, List<Placed> rules, PolicyMerge.Result result, String label) {
         Map<String, Placed> byId = new HashMap<>();
@@ -248,6 +248,12 @@ class PolicyMergeDifferentialTest {
                 continue;
             }
             assertEquals(1, diff, label);
+            // The new word from the packet points alone: everything the first rule matches, the second matches too.
+            if (ptsB.containsAll(ptsA)) {
+                narrowed++;
+                assertEquals(PolicyMerge.NARROW_ABOVE_WIDE, pair.result(), label);
+                continue;
+            }
             candidates++;
             assertEquals(PolicyMerge.MERGE_CANDIDATE, pair.result(), label);
             String expectedCell = !srcA.equals(srcB) ? "source" : !dstA.equals(dstB) ? "destination" : "service";
@@ -305,7 +311,7 @@ class PolicyMergeDifferentialTest {
         }
         System.out.println("I5 differential: " + trials + " rulebases, candidates " + candidates + ", alreadyShadowed " + alreadyShadowed
             + ", multiCell " + multiCell + ", differentEffect " + differentEffect + ", differentInstallOn " + differentInstallOn
-            + ", anchorBlocked " + anchorBlocked);
+            + ", anchorBlocked " + anchorBlocked + ", narrowed " + narrowed);
         assertTrue(trials >= 1_000, "rulebases checked: " + trials);
         assertTrue(candidates >= 100, "merge candidates exercised: " + candidates);
         assertTrue(alreadyShadowed >= 50, "already-shadowed pairs exercised: " + alreadyShadowed);
@@ -313,6 +319,7 @@ class PolicyMergeDifferentialTest {
         assertTrue(differentEffect >= 50, "different-effect pairs exercised: " + differentEffect);
         assertTrue(differentInstallOn >= 30, "different-install-on pairs exercised: " + differentInstallOn);
         assertTrue(anchorBlocked >= 50, "anchor-blocked pairs exercised: " + anchorBlocked);
+        assertTrue(narrowed >= 30, "narrow-above-wide pairs exercised: " + narrowed);
     }
 
     @Test void smallBudgetsGiveNotEvaluableAndNeverACandidateTheFullBudgetDoesNotGive() {
@@ -350,7 +357,8 @@ class PolicyMergeDifferentialTest {
                         } else {
                             assertEquals("PROVEN", insight.grade());
                             var truth = full.pairs().get(insight.rules().get(0).ruleId());
-                            assertEquals(PolicyMerge.MERGE_CANDIDATE, truth.result());
+                            assertTrue(Set.of(PolicyMerge.MERGE_CANDIDATE, PolicyMerge.NARROW_ABOVE_WIDE).contains(truth.result()));
+                            assertEquals(truth.result(), insight.counter().get("mergeResult"));
                         }
                     }
                 }

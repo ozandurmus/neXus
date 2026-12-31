@@ -22,8 +22,8 @@ class PolicyMergePanDifferentialTest {
     @Test void everyMergeCandidateIsExactUnionAndFirstMatchSafeOnRandomPaloAltoRulebases() {
         var random = new Random(2026112903L);
         var universe = PolicyPanDifferentialSupport.universe();
-        int candidates = 0, effectDiffers = 0, anchors = 0, profileOnly = 0, stops = 0;
-        for (int index = 0; index < 400; index++) {
+        int candidates = 0, effectDiffers = 0, anchors = 0, profileOnly = 0, stops = 0, narrowed = 0;
+        for (int index = 0; index < 1_600; index++) {
             var t = PolicyPanDifferentialSupport.trial(random, index, index % 4 != 1);
             var merge = PolicyMerge.analyze(t.snapshot());
             PolicyMergeTest.assertPartsSumToEvaluated(merge);
@@ -66,6 +66,11 @@ class PolicyMergePanDifferentialTest {
                             assertTrue(PolicyEffectSignature.sameFull("PAN", before, decided), "a merge changed an effect: trial " + index);
                         }
                     }
+                    case PolicyMerge.NARROW_ABOVE_WIDE -> {
+                        narrowed++;
+                        assertTrue(t.pts().get(b.rule().id()).containsAll(t.pts().get(a.rule().id())), "the first lies inside the second: trial " + index);
+                        assertFalse(t.pts().get(a.rule().id()).containsAll(t.pts().get(b.rule().id())), "trial " + index);
+                    }
                     default -> { /* ALREADY_SHADOWED, DIFFERS_IN_SEVERAL_CELLS, DIFFERENT_INSTALL_ON: refusals, counted */ }
                 }
             }
@@ -80,6 +85,7 @@ class PolicyMergePanDifferentialTest {
             }
         }
         assertTrue(candidates >= 25, "merge candidates exercised: " + candidates);
+        assertTrue(narrowed >= 1, "narrow-above-wide pairs exercised: " + narrowed);
         assertTrue(effectDiffers >= 30, "different-effect pairs exercised: " + effectDiffers);
         assertTrue(anchors >= 30, "anchor-blocked pairs exercised: " + anchors);
         assertTrue(profileOnly >= 3, "candidates whose profile group is not the common one: " + profileOnly);

@@ -178,12 +178,15 @@ class PolicyProposalMergesTest {
         assertEquals(List.of("a", "c"), order(crossResult.snapshot()));
 
         // 3. Chain (a, b, c) where a=lo-a, b=lo-b, c=lo (lo-a U lo-b): after (a+b)=lo, c is ALREADY_SHADOWED!
+        // In the stored order b lies inside c directly below it, so (b, c) is no candidate of its own.
         var shadowedAfterFirst = snapshot(cpSection("s1", null,
             PolicyMergeTest.ruleWithCells("a", 1, "Accept", "lo-a", "other", "svc-http", "any"),
             PolicyMergeTest.ruleWithCells("b", 2, "Accept", "lo-b", "other", "svc-http", "any"),
             PolicyMergeTest.ruleWithCells("c", 3, "Accept", "lo", "other", "svc-http", "any")));
-        assertEquals(2, PolicyMerge.analyze(shadowedAfterFirst).candidates());
-        var shadowedResult = PolicyProposalMerges.allOfferedMerges(shadowedAfterFirst);
+        assertEquals(1, PolicyMerge.analyze(shadowedAfterFirst).candidates());
+        assertEquals(1, PolicyMerge.analyze(shadowedAfterFirst).narrowAboveWide());
+        assertEquals(List.of(PolicyMerge.MERGE_CANDIDATE), results(PolicyProposalMerges.allOfferedMerges(shadowedAfterFirst)));
+        var shadowedResult = PolicyProposalMerges.propose(shadowedAfterFirst, List.of(new Candidate("a", "b"), new Candidate("b", "c")));
         assertEquals(1, shadowedResult.accepted());
         assertEquals(List.of(PolicyMerge.MERGE_CANDIDATE, PolicyMerge.ALREADY_SHADOWED), results(shadowedResult));
         assertEquals(1, shadowedResult.refused().get(PolicyMerge.ALREADY_SHADOWED));
@@ -235,6 +238,9 @@ class PolicyProposalMergesTest {
         byRefusal.put(PolicyMerge.ALREADY_SHADOWED, snapshot(cpSection("s1", null,
             cp("r1", 1, "Accept", "net", "any"),
             cp("r2", 2, "Accept", "lo", "any"))));
+        byRefusal.put(PolicyMerge.NARROW_ABOVE_WIDE, snapshot(cpSection("s1", null,
+            cp("r1", 1, "Accept", "lo", "any"),
+            cp("r2", 2, "Accept", "net", "any"))));
 
         for (var entry : byRefusal.entrySet()) {
             String expectedReason = entry.getKey();
@@ -616,7 +622,7 @@ class PolicyProposalMergesTest {
             PolicyUnionCoverTest.PAN_WORLD_EXT, PolicyUnionCoverTest.PAN_WORLD_EXT));
 
         int acceptedMerges = 0, budgetStops = 0;
-        for (int trial = 0; trial < 220; trial++) {
+        for (int trial = 0; trial < 880; trial++) {
             var realized = PolicyUnionCoverTest.panRealize(
                 PolicyUnionCoverTest.randomPanRulebase(random, trial % 2 == 0, trial % 3 == 0));
             var items = realized.items();
