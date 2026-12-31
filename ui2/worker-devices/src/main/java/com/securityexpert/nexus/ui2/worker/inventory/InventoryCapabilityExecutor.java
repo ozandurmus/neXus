@@ -434,10 +434,10 @@ public final class InventoryCapabilityExecutor {
                     && clusteringAnswer.noClusteringHere(vipOutput, physicalVips.size(), noStoredClusterOrPeer));
             boolean virtualSystemWithoutInterfaces = false;
             // GI-1 (PO 2026-12-30): virtual systems only (types S/B, also printed VS/VB); a virtual router or switch holds no policy.
-            Set<String> virtualSystemIds = vsxStat.devices().stream()
+            Map<String, CheckPointVsxStatParser.VsxDevice> virtualSystemRows = vsxStat.devices().stream()
                     .filter(dev -> !"0".equals(dev.vsid()) && VIRTUAL_SYSTEM_TYPES.contains(dev.type().toUpperCase(java.util.Locale.ROOT)))
-                    .map(CheckPointVsxStatParser.VsxDevice::vsid)
-                    .collect(java.util.stream.Collectors.toSet());
+                    .collect(java.util.stream.Collectors.toMap(CheckPointVsxStatParser.VsxDevice::vsid, dev -> dev,
+                            (first, again) -> first));
             VirtualSystemPolicyReader virtualSystemPolicies = new VirtualSystemPolicyReader(transport, session);
             for (String vsid : vsids) {
                 // Deploy-freeze Phase 1: one virtual system is one unit; a drain stops the read here, nothing is written.
@@ -503,8 +503,8 @@ public final class InventoryCapabilityExecutor {
                     haFacts.add(new InventoryHaFact(UUID.randomUUID().toString(), vsid, vsidRole, Optional.empty(),
                             InventoryHaFact.SOURCE_CP_VSLS_TABLE));
                 }
-                if (virtualSystemIds.contains(vsid)) {
-                    virtualSystemPolicies.read(vsid);
+                if (virtualSystemRows.containsKey(vsid)) {
+                    virtualSystemPolicies.read(virtualSystemRows.get(vsid));
                 }
             }
             if (contexts.stream().allMatch(c -> c.interfaces().isEmpty() && c.routes().isEmpty())) {

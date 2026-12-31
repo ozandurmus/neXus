@@ -365,6 +365,45 @@ class InventoryJobExecutorEndToEndTest {
         assertEquals(InventoryAddress.ROLE_MEMBER, vsid3.interfaces().get(0).addresses().get(0).role());
     }
 
+    @Test
+    void theVsxStatTableGivesAVirtualSystemsPolicyAndInstallTimeWithoutACpstatRead() {
+        Map<String, String> outputByCommand = Map.ofEntries(
+                Map.entry(InventoryReadPlan.CP_VSX_STAT,
+                        "ID  | Type & Name | Access Control Policy | Installed at    | Threat Prevention Policy | SIC Stat\n"
+                                + "----+-------------+-----------------------+-----------------+--------------------------+-----\n"
+                                + "  3 | S VS-TANGO  | Policy-A              | 20Sep2019 22:07 | <No Policy>              | Trust\n"),
+                Map.entry(vsenvZero(InventoryReadPlan.CP_FW_GETIFS), "localhost eth0 192.0.2.20 255.255.255.0\n"),
+                Map.entry(vsenvZero(InventoryReadPlan.CP_IP_ROUTE_SHOW), "default via 192.0.2.1 dev eth0 proto 7\n"),
+                Map.entry(vsenvZero(InventoryReadPlan.CP_CPHAPROB_STAT), "Cluster is not enabled\n"),
+                Map.entry(vsenvZeroFaultTolerant(InventoryReadPlan.CP_CPHAPROB_CLUSTER_IF), ""),
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 3 && fw getifs", "localhost eth1 203.0.113.5 255.255.255.0\n"),
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 3 && ip -4 route show table all",
+                        "default via 203.0.113.1 dev eth1 proto 7\n"),
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 3 && cphaprob stat", "Cluster is not enabled\n"));
+        ScriptedCheckPointInventoryTransport transport = new ScriptedCheckPointInventoryTransport(outputByCommand);
+        CapturingPolicyInstalls policyInstalls = new CapturingPolicyInstalls();
+        InventoryJobExecutor executor = new InventoryJobExecutor(
+                new InventoryJobExecutorFakes.FakeLeaseRepository(JOB_ID, LEASE_EPOCH, JobState.CLAIMED),
+                new InventoryJobExecutorFakes.FakeStepAttemptRepository(),
+                new InventoryJobExecutorFakes.FakeDeviceEnrollmentReadPort(),
+                new InventoryJobExecutorFakes.FakeDeviceRepository(),
+                new InventoryJobExecutorFakes.FakeDeviceInventoryRepository(),
+                new InventoryCapabilityExecutor(transport, ref -> { throw new IllegalStateException("not used"); }))
+                .withPolicyInstallRepository(policyInstalls);
+
+        JobOutcome outcome = executor.execute(JOB_ID, LEASE_EPOCH, DEVICE_ID,
+                InventoryRequest.checkPoint(new ConnectionTarget("ep-1", "gw-a-host", 22), "cred-1", "trust-1"), false);
+
+        assertTrue(outcome instanceof JobOutcome.Completed, "expected Completed, got " + outcome);
+        var vs = policyInstalls.virtualSystems.get(DEVICE_ID).get(0);
+        assertEquals("3", vs.context());
+        assertEquals(Optional.of("Policy-A"), vs.policyName());
+        assertEquals(Optional.of("20Sep2019 22:07"), vs.installedAtText());
+        assertEquals(Optional.of(java.time.Instant.parse("2019-09-20T19:07:00Z")), vs.installedAt());
+        assertEquals(Optional.empty(), vs.unknownReason());
+        assertTrue(transport.commands.stream().noneMatch(c -> c.contains("vsenv 3") && c.contains("cpstat")));
+    }
+
     /** Product Owner, 2026-09-22: "Live gözüküyor ama cihazdan veri çekemiyorum" -- a Gaia
      * Embedded/Quantum Spark device rejects the exec channel outright for every command, so
      * inventory collection produced zero interface/route evidence despite a successful confirm
