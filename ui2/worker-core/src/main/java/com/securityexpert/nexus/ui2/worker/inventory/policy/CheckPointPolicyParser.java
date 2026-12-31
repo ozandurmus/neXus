@@ -26,7 +26,10 @@ public final class CheckPointPolicyParser {
             DateTimeFormatter.ofPattern("EEE MMM d HH:mm:ss yyyy", Locale.ENGLISH),
             DateTimeFormatter.ofPattern("EEE MMM  d HH:mm:ss yyyy", Locale.ENGLISH),
             DateTimeFormatter.ofPattern("d MMM yyyy HH:mm:ss", Locale.ENGLISH),
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ENGLISH));
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ENGLISH),
+            // the "Installed at" column of "vsx stat -v" (minutes only) and its form with seconds
+            DateTimeFormatter.ofPattern("dMMMyyyy HH:mm", Locale.ENGLISH),
+            DateTimeFormatter.ofPattern("dMMMyyyy HH:mm:ss", Locale.ENGLISH));
     /** The estate's gateways run Europe/Istanbul (measured in configuration: timezone setting); UNVERIFIED per device. */
     static final ZoneId GATEWAY_ZONE = ZoneId.of("Europe/Istanbul");
 
@@ -42,7 +45,8 @@ public final class CheckPointPolicyParser {
         return new PolicyInstallRead(name, text, text.flatMap(CheckPointPolicyParser::toInstant), "cp_cpstat_policy");
     }
 
-    static Optional<java.time.Instant> toInstant(String text) {
+    /** A gateway-local time text as an instant; empty for any other form. */
+    public static Optional<java.time.Instant> toInstant(String text) {
         for (DateTimeFormatter f : FORMATS) {
             try {
                 return Optional.of(LocalDateTime.parse(text.strip(), f).atZone(GATEWAY_ZONE).toInstant());

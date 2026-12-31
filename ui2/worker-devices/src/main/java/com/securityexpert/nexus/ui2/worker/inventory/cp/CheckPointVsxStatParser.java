@@ -2,6 +2,8 @@ package com.securityexpert.nexus.ui2.worker.inventory.cp;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -17,11 +19,25 @@ import java.util.regex.Pattern;
  * the type letter ({@code S} virtual system, {@code B} bridge mode,
  * {@code R} virtual router, {@code W} virtual switch) is kept alongside
  * it, and the caller (not this parser) decides not to re-enter VS0.
+ *
+ * <p>The policy name and install time of a row are taken only from the columns the table's own header line names
+ * ({@code Access Control Policy}, older {@code Security Policy}, and {@code Installed at}), never by position, so the
+ * {@code Threat Prevention Policy} column is never read. The {@code VSX Gateway Status} block above belongs to VS 0
+ * and has no such line.
  */
 public final class CheckPointVsxStatParser {
 
-    /** One {@code Virtual Devices Status} row: the VSID, kept type letter, and virtual system name. */
-    public record VsxDevice(String vsid, String type, String name) {
+    /**
+     * One {@code Virtual Devices Status} row: the VSID, kept type letter, virtual system name, and the cells of the policy
+     * and install time columns as printed (empty text for an empty cell). Both are empty optionals when the output has no
+     * recognised header or the row's cell count differs from the header's.
+     */
+    public record VsxDevice(String vsid, String type, String name, Optional<String> policyName,
+            Optional<String> installedAtText) {
+        public VsxDevice(String vsid, String type, String name) {
+            this(vsid, type, name, Optional.empty(), Optional.empty());
+        }
+
         public VsxDevice(String vsid, String type) {
             this(vsid, type, "");
         }
@@ -43,13 +59,23 @@ public final class CheckPointVsxStatParser {
             return new VsxStatResult(false, List.of());
         }
         List<VsxDevice> devices = new ArrayList<>();
+        Columns columns = null;
         for (String rawLine : output.split("\\R")) {
+            Columns header = Columns.of(rawLine.trim());
+            if (header != null) {
+                columns = header;
+                continue;
+            }
             Matcher row = DEVICE_ROW.matcher(rawLine.trim());
             if (row.find()) {
                 String vsid = row.group(1);
                 String type = row.group(2);
                 String name = row.group(3) != null ? row.group(3).trim() : "";
-                devices.add(new VsxDevice(vsid, type, name));
+                String[] cells = cells(rawLine.trim());
+                boolean aligned = columns != null && cells.length == columns.count();
+                devices.add(new VsxDevice(vsid, type, name,
+                        aligned ? Optional.of(cells[columns.policy()].strip()) : Optional.empty(),
+                        aligned ? Optional.of(cells[columns.installedAt()].strip()) : Optional.empty()));
             }
         }
         // A VSX gateway always lists at least VS0 in its Virtual Devices Status table, so output
@@ -58,6 +84,28 @@ public final class CheckPointVsxStatParser {
         // supported" text): treating that as vsx=true wrapped every later read in "vsenv 0 &&",
         // which that shell cannot run, so the whole collection returned junk.
         return new VsxStatResult(!devices.isEmpty(), devices);
+    }
+
+    private static String[] cells(String line) {
+        return line.split("\\|", -1);
+    }
+
+    /** Where the header line puts the two columns; null for any line that does not name both. */
+    private record Columns(int count, int policy, int installedAt) {
+        static Columns of(String line) {
+            String[] cells = cells(line);
+            int policy = -1;
+            int installedAt = -1;
+            for (int i = 0; i < cells.length; i++) {
+                String title = cells[i].replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+                if ("accesscontrolpolicy".equals(title) || "securitypolicy".equals(title)) {
+                    policy = i;
+                } else if ("installedat".equals(title)) {
+                    installedAt = i;
+                }
+            }
+            return policy < 0 || installedAt < 0 ? null : new Columns(cells.length, policy, installedAt);
+        }
     }
 
     /** The VSIDs alone, in row order, for callers that only need the id set (the executor's own use). */
