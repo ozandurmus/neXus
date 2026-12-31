@@ -16,7 +16,6 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.PolicyObject;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import jakarta.servlet.http.HttpServletRequest;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -30,7 +29,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.*;
-import java.util.zip.ZipInputStream;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterAll;
@@ -108,12 +106,19 @@ class PolicyRiskyMonthPostgresTest {
     private static int[] rows(ResponseEntity<?> response) throws IOException {
         assertEquals(200, response.getStatusCode().value());
         int[] out = new int[2];
-        try (var zip = new ZipInputStream(new ByteArrayInputStream((byte[]) response.getBody()))) {
-            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
-                if (!entry.getName().matches("xl/worksheets/sheet[12]\\.xml")) continue;
-                String xml = new String(zip.readAllBytes(), StandardCharsets.UTF_8);
-                out[entry.getName().endsWith("1.xml") ? 0 : 1] = xml.split("<row ", -1).length - 2;
+        // Read by the central directory, as Excel does: the streaming writer's entries cannot be read as a plain stream.
+        var file = java.nio.file.Files.createTempFile("risky-months-test", ".xlsx");
+        try {
+            java.nio.file.Files.write(file, (byte[]) response.getBody());
+            try (var zip = new java.util.zip.ZipFile(file.toFile())) {
+                for (int sheet = 1; sheet <= 2; sheet++) {
+                    var entry = zip.getEntry("xl/worksheets/sheet" + sheet + ".xml");
+                    String xml = new String(zip.getInputStream(entry).readAllBytes(), StandardCharsets.UTF_8);
+                    out[sheet - 1] = xml.split("<row ", -1).length - 2;
+                }
             }
+        } finally {
+            java.nio.file.Files.delete(file);
         }
         return out;
     }
