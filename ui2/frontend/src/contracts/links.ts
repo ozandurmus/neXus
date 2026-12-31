@@ -91,7 +91,7 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
     owner: "shell",
     canonicalPaths: ["/reports"],
     opaqueIdParams: ["run", "assessment_id", "policy_id", "proposal_id"],
-    subViewParams: ["tab", "template", "category", "finding_queue", "unused_days", "month", "policyId"],
+    subViewParams: ["tab", "template", "category", "finding_queue", "unused_days", "month", "policyId", "period", "day", "dateFrom", "dateTo"],
     legacyAddresses: ["?screen=reports"],
   },
   {

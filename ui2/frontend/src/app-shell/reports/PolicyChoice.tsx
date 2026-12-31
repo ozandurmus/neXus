@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Box, Button, Checkbox, FormControlLabel, Popover, Stack, TextField, Typography } from "@mui/material";
 
-import { m3 } from "../../../theme/m3Theme";
+import { m3 } from "../../theme/m3Theme";
 
 export interface PolicyOption {
   readonly policyId: string;

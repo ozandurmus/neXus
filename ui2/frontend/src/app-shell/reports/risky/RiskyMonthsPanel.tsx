@@ -12,7 +12,7 @@ import { RestrictedPanel, StatePanel, isRestricted } from "../../../ui-kit/State
 import { useTableSort } from "../../../ui-kit/tableSort";
 import { formatStamp } from "../../../ui-kit/time";
 import { URL_CHANGE_EVENT, urlParam, useLocationSearch, writeUrlParams } from "../../urlParams";
-import { PolicyChoice, type PolicyOption } from "./PolicyChoice";
+import { PolicyChoice, type PolicyOption } from "../PolicyChoice";
 import { RiskyMonthRulesPanel } from "./RiskyMonthRulesPanel";
 import { MONTH_ID, REASON_WORDS, changeWords, monthWords, riskyChange, riskyFailureText, totalsOf } from "./riskyMonthWords";
 
