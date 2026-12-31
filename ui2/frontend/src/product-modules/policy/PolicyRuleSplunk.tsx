@@ -14,8 +14,10 @@ const words = (failure: unknown) =>
 
 /** Ask from the last install until now instead of a number of days. */
 export interface SinceInstall {
-  /** The start the person entered; used by the server only when it does not know the install. */
+  /** The start the person entered; used by the server when it does not know the install or knows an earlier one. */
   readonly from?: string;
+  /** {@code from} is a typed install time: an answer held for another start is not this one. */
+  readonly typed?: boolean;
   readonly needFrom: boolean;
   /** Another question of this person runs, so this one would be refused. */
   readonly blocked: boolean;
@@ -39,6 +41,7 @@ export function PolicyRuleSplunk({ policy, ruleId, disabled, sinceInstall, onFil
   const alive = useRef(true), fetched = useRef(""), deliver = useRef(onFile);
   deliver.current = onFile;
   const since = sinceInstall !== undefined;
+  const typedFrom = sinceInstall?.typed ? sinceInstall.from : undefined;
   const running = run?.state === "RUNNING";
   const leave = useRef("");
   leave.current = since && running && run ? run.runId : "";
@@ -54,10 +57,13 @@ export function PolicyRuleSplunk({ policy, ruleId, disabled, sinceInstall, onFil
       setAvailability(data?.availability);
       setByName(data?.ruleKey === "NAME");
       // A held answer of the other kind of period is not this screen's answer.
-      setRun(data?.run && Boolean(data.run.fromSource) === since ? data.run : null);
+      const held = data?.run && Boolean(data.run.fromSource) === since ? data.run : null;
+      // Whole seconds, and a long period cut to its last days, as the server answers.
+      setRun(held && typedFrom && !(held.fromSource === "ENTERED" && (held.shortened
+        || Math.floor(Date.parse(held.from ?? "") / 1000) === Math.floor(Date.parse(typedFrom) / 1000))) ? null : held);
     }).catch(() => {});
     return () => { alive.current = false; };
-  }, [policy, ruleId, since]);
+  }, [policy, ruleId, since, typedFrom]);
 
   useEffect(() => {
     if (run?.state !== "RUNNING") return;

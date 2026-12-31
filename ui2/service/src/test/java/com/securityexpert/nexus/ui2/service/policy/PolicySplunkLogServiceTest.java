@@ -401,6 +401,27 @@ class PolicySplunkLogServiceTest {
     }
 
     @Test
+    void anEnteredStartCountsOnlyWhenItIsLaterThanTheKnownInstall() throws Exception {
+        var splunk = new Splunk();
+        install = Instant.parse("2026-12-27T14:00:00Z");
+        try (var service = sinceInstall(splunk)) {
+            assertEquals("FROM_IN_FUTURE",
+                    refused(() -> service.startSinceInstall("actor", checkPoint(), "r1", "2026-12-30T00:00:00Z")));
+            assertTrue(splunk.requests.isEmpty(), splunk.requests.toString());
+            for (String ignored : new String[] {"2026-12-27T14:00:00Z", "yesterday"}) {
+                var started = service.startSinceInstall("actor", checkPoint(), "r1", ignored);
+                assertEquals("LAST_INSTALL", started.get("fromSource"));
+                assertEquals("2026-12-27T14:00:00Z", started.get("from"));
+                finished(service, "actor");
+            }
+            var started = service.startSinceInstall("actor", checkPoint(), "r1", "2026-12-28T00:00:00Z");
+            assertEquals("ENTERED", started.get("fromSource"));
+            assertEquals("2026-12-28T00:00:00Z", started.get("from"));
+            finished(service, "actor");
+        }
+    }
+
+    @Test
     void anUnknownInstallNeedsAnEnteredStartInThePast() throws Exception {
         var splunk = new Splunk();
         try (var service = sinceInstall(splunk)) {
