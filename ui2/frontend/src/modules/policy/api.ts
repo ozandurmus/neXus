@@ -15,6 +15,8 @@ export interface PolicyFirewallRef { serial: string; deviceId: string; name: str
 export interface PolicyMetadata {
   id: string; sourceId: string; sourceName: string; vendor: string; containerId: string;
   containerName: string; name: string; collectedAt: string; artefactRef: string; targets: PolicyTarget[];
+  /** How the stored objects were completed from the Check Point object inventory; `tooOld*` only when an inventory too old to use left contents missing. */
+  inventoryProvenance?: { resolvedObjects: number; oldestCollectedAt: string | null; tooOldMissing?: number; tooOldCollectedAt?: string | null } | null;
   /** Every rule of every rulebase together: for code only, never shown (rule counts are by rulebase, PO 2026-12-09). */
   ruleCount?: number;
   /** Whether the manager still delivers the stored policy; absent for a firewall's own configuration. The note is set only for NOT_DELIVERED. */

@@ -65,6 +65,20 @@ class VirtualSystemPolicyInstallPostgresTest {
             var names = new JooqEstateNameRepository(tx).flatNames().stream().map(n -> n.category().name() + "|" + n.value()).toList();
             assertTrue(names.contains("POLICY|PKG-BRAVO"), "a virtual system's policy name is masked like any other");
 
+            repository.recordVirtualSystems("dev-vsx", List.of(new VirtualSystemPolicyInstall("2", Optional.empty(),
+                    Optional.of("as reported"), Optional.of(AT), Optional.of("cut"), Optional.empty(),
+                    Optional.of("PKG-LONG-TAN"))));
+            var cut = repository.findAllVirtualSystems().get("dev-vsx").get(0);
+            assertEquals(Optional.of("PKG-LONG-TAN"), cut.cutPolicyName());
+            assertEquals(Optional.empty(), cut.policyName());
+            assertEquals(Optional.of(AT), cut.installedAt());
+
+            tx.inTransaction(dsl -> dsl.execute("update device_policy_install set virtual_system_policies = "
+                    + "'[{\"context\":\"2\",\"policy_name\":\"PKG-TANGO\"}]'::jsonb where device_id = 'dev-vsx'"));
+            var old = repository.findAllVirtualSystems().get("dev-vsx").get(0);
+            assertEquals(Optional.of("PKG-TANGO"), old.policyName(), "a row written before the cut name still reads");
+            assertEquals(Optional.empty(), old.cutPolicyName());
+
             String key = tx.inTransaction(dsl -> dsl.fetchOne("select canonical_command_key from gate_registry "
                     + "where gate_id = 'cp_policy_install_cpstat_vsid_inventory'").get(0, String.class));
             assertEquals(". /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> >/dev/null "
