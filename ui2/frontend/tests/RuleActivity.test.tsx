@@ -312,7 +312,7 @@ describe("Rule activity: narrowing the opened rule", () => {
     expect(api.logs().map(call => call.url)).toEqual(["/api/v2/policy/policies/p1/rule-activity.csv?runId=run-1&kind=log"]);
     expect(analysis.sent).toHaveLength(1);
     expect(analysis.sent[0].mapping).toEqual({ source: "src", destination: "dest", port: "dest_port", protocol: "proto",
-      rule: "rule_uid", time: "time", action: "action", count: "count", practical: "true" });
+      rule: "rule_uid", time: "time", action: "action", count: "count", practical: "true", ruleId: "r1" });
     expect(analysis.sent[0].file.name).toBe("splunk-rule-log.csv");
     expect(screen.queryByRole("button", NARROW)).toBeNull();
     expect(screen.queryByRole("checkbox", { name: "I confirm the columns" })).toBeNull();
@@ -388,7 +388,9 @@ describe("Rule activity: narrowing the opened rule", () => {
     collectedAt = "2026-12-20T11:00:00Z";
     fireEvent.submit(screen.getByRole("search", { hidden: true }));
     expect(await screen.findByText("The stored policy was read again after this result.")).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Analyse again" }));
+    const again = await screen.findByRole("button", { name: "Analyse again" });
+    await waitFor(() => expect(again).toBeEnabled());
+    fireEvent.click(again);
     await waitFor(() => expect(analysis.sent).toHaveLength(2));
     expect(analysis.sent[1].file).toBe(analysis.sent[0].file);
     expect(api.posts()).toHaveLength(1);
@@ -399,7 +401,9 @@ describe("Rule activity: narrowing the opened rule", () => {
       reasons: ["RULE_EXPANSION_LIMIT_EXCEEDED"], proposedRules: [], practical: undefined }) });
     server();
     await open();
-    fireEvent.click(await screen.findByRole("button", { name: "Analyse again with this limit" }));
+    const longer = await screen.findByRole("button", { name: "Analyse again with this limit" });
+    await waitFor(() => expect(longer).toBeEnabled());
+    fireEvent.click(longer);
     await waitFor(() => expect(analysis.sent).toHaveLength(2));
     expect(analysis.sent[1].mapping.maxEntries).toBe("1000");
     await waitFor(() => expect(screen.queryByLabelText("Most entries in one list")).toBeNull());
