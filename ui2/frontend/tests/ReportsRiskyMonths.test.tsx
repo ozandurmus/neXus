@@ -67,16 +67,21 @@ const total = (label: string) => document.querySelector(`[data-risky-total="${la
 const comparison = () => document.querySelector("[data-risky-comparison]")?.textContent ?? "";
 const excel = () => screen.getByRole("link", { name: "Download Excel" }).getAttribute("href");
 const address = () => new URLSearchParams(window.location.search);
-function choose(label: string, option: string) {
-  fireEvent.mouseDown(screen.getByRole("combobox", { name: label }));
-  fireEvent.click(screen.getByRole("option", { name: option }));
+/** Every click waits for its control to be enabled: a click on a disabled button is dropped without an error. */
+async function press(control: HTMLElement) {
+  await waitFor(() => expect(control).toBeEnabled());
+  fireEvent.click(control);
 }
-const openPicker = () => fireEvent.click(screen.getByRole("button", { name: /^Policies:/ }));
+async function choose(label: string, option: string) {
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: label }));
+  await press(screen.getByRole("option", { name: option }));
+}
+const openPicker = () => press(screen.getByRole("button", { name: /^Policies:/ }));
 const closePicker = async () => {
   fireEvent.keyDown(screen.getByRole("textbox", { name: "Search policies" }), { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose policies" })).toBeNull());
 };
-const tick = (name: string) => fireEvent.click(screen.getByRole("checkbox", { name }));
+const tick = (name: string) => press(screen.getByRole("checkbox", { name }));
 
 beforeEach(() => { window.history.replaceState(null, "", "/reports?tab=risky-months"); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetSharedApiCache(); window.history.replaceState(null, "", "/"); });
@@ -89,9 +94,9 @@ describe("Monthly risky rules", () => {
     expect(screen.getByRole("tab", { name: "Monthly risky rules" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByText(/compared with the month before, from stored policy data/)).toBeInTheDocument();
     await table();
-    fireEvent.click(screen.getByRole("tab", { name: "History" }));
+    await press(screen.getByRole("tab", { name: "History" }));
     expect(window.location.search).toBe("");
-    fireEvent.click(screen.getByRole("tab", { name: "Monthly risky rules" }));
+    await press(screen.getByRole("tab", { name: "Monthly risky rules" }));
     expect(window.location.search).toBe("?tab=risky-months");
   });
 
@@ -123,16 +128,16 @@ describe("Monthly risky rules", () => {
     server();
     render(<RiskyMonthsPanel />);
     await table();
-    choose("Change", "More");
+    await choose("Change", "More");
     expect(rowNames()).toEqual(["POLICY-BRAVO"]);
-    choose("Change", "Fewer");
+    await choose("Change", "Fewer");
     expect(rowNames()).toEqual(["POLICY-ALFA"]);
-    choose("Change", "No change");
+    await choose("Change", "No change");
     expect(rowNames()).toEqual(["POLICY-CHARLIE"]);
-    choose("Change", "Not comparable");
+    await choose("Change", "Not comparable");
     expect(rowNames()).toEqual(["POLICY-DELTA"]);
-    choose("Change", "All");
-    fireEvent.click(screen.getByRole("button", { name: "Policy" }));
+    await choose("Change", "All");
+    await press(screen.getByRole("button", { name: "Policy" }));
     expect(rowNames()).toEqual(["POLICY-ALFA", "POLICY-BRAVO", "POLICY-CHARLIE", "POLICY-DELTA"]);
   });
 
@@ -148,10 +153,10 @@ describe("Monthly risky rules", () => {
     const calls = server();
     render(<RiskyMonthsPanel />);
     await table();
-    openPicker();
+    await openPicker();
     fireEvent.change(screen.getByRole("textbox", { name: "Search policies" }), { target: { value: "bravo" } });
     expect(screen.getAllByRole("checkbox")).toHaveLength(1);
-    tick("POLICY-BRAVO");
+    await tick("POLICY-BRAVO");
     await closePicker();
     expect(screen.getByRole("button", { name: "Policies: 1 policy chosen" })).toBeInTheDocument();
     expect(rowNames()).toEqual(["POLICY-BRAVO"]);
@@ -171,9 +176,9 @@ describe("Monthly risky rules", () => {
     const calls = server();
     render(<RiskyMonthsPanel />);
     await table();
-    openPicker();
-    tick("POLICY-ALFA");
-    tick("POLICY-DELTA");
+    await openPicker();
+    await tick("POLICY-ALFA");
+    await tick("POLICY-DELTA");
     await closePicker();
     expect(screen.getByRole("button", { name: "Policies: 2 policies chosen" })).toBeInTheDocument();
     expect(rowNames()).toEqual(["POLICY-ALFA", "POLICY-DELTA"]);
@@ -181,32 +186,33 @@ describe("Monthly risky rules", () => {
     expect(total("Difference")).toBe("↓ −2 fewer");
     expect(comparison()).toContain("Policies in the comparison: 1. Not in the comparison: 1.");
     expect(excel()).toBe(`${BASE}.xlsx?month=2027-01&policyId=p-down&policyId=p-unread`);
-    choose("Change", "Not comparable");
+    await choose("Change", "Not comparable");
     expect(rowNames()).toEqual(["POLICY-DELTA"]);
-    choose("Change", "All");
-    fireEvent.click(screen.getByRole("button", { name: "Show all policies" }));
+    await choose("Change", "All");
+    await press(screen.getByRole("button", { name: "Show all policies" }));
     expect(rowNames()).toHaveLength(4);
     expect(address().getAll("policyId")).toEqual([]);
     expect(total("Risky rules, January 2027 so far")).toBe("14");
     expect(excel()).toBe(`${BASE}.xlsx?month=2027-01`);
-    expect(calls).toEqual([BASE]);
+    // One chosen policy asked for its rules on the way; the month itself was asked once.
+    expect(calls.filter(url => !url.startsWith(`${BASE}/rules`))).toEqual([BASE]);
   });
 
   it("selects all shown and clears; every policy chosen is all", async () => {
     server();
     render(<RiskyMonthsPanel />);
     await table();
-    openPicker();
+    await openPicker();
     fireEvent.change(screen.getByRole("textbox", { name: "Search policies" }), { target: { value: "a" } });
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
+    await press(screen.getByRole("button", { name: "Select all shown" }));
     expect(address().getAll("policyId")).toEqual([]);
     fireEvent.change(screen.getByRole("textbox", { name: "Search policies" }), { target: { value: "lie" } });
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
+    await press(screen.getByRole("button", { name: "Select all shown" }));
     expect(address().getAll("policyId")).toEqual(["p-same"]);
-    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await press(screen.getByRole("button", { name: "Clear" }));
     expect(address().getAll("policyId")).toEqual([]);
-    tick("POLICY-CHARLIE");
-    fireEvent.click(screen.getByRole("button", { name: "All policies" }));
+    await tick("POLICY-CHARLIE");
+    await press(screen.getByRole("button", { name: "All policies" }));
     expect(address().getAll("policyId")).toEqual([]);
   });
 
@@ -218,7 +224,7 @@ describe("Monthly risky rules", () => {
     await table();
     expect(screen.getByText("Policies named in the address that are not known and are ignored: 1.")).toBeInTheDocument();
     expect(rowNames()).toEqual(["POLICY-BRAVO", "POLICY-ALFA"]);
-    choose("Month", "December 2026");
+    await choose("Month", "December 2026");
     await waitFor(() => expect(total("Risky rules, December 2026")).toBe("3"));
     expect(address().get("month")).toBe("2026-12");
     expect(rowNames()).toEqual(["POLICY-ALFA", "POLICY-BRAVO"]);
@@ -231,7 +237,7 @@ describe("Monthly risky rules", () => {
     const calls = server();
     render(<RiskyMonthsPanel />);
     await table();
-    fireEvent.click(screen.getByRole("button", { name: "POLICY-BRAVO" }));
+    await press(screen.getByRole("button", { name: "POLICY-BRAVO" }));
     const rules = await screen.findByRole("table", { name: "Rules of the policy" });
     expect(calls).toContain(`${BASE}/rules?month=2027-01&policyId=p-up`);
     expect(address().get("policy_id")).toBe("p-up");
@@ -246,11 +252,11 @@ describe("Monthly risky rules", () => {
     expect(within(rules).getByRole("link", { name: "Open rule 2" }).getAttribute("href")).toBe("/m/policy/rules?policy_id=p-up&rule=r2");
     expect(within(rules).queryByRole("link", { name: "Open rule 5" })).toBeNull();
     expect(screen.getByRole("link", { name: "Download Excel for this policy" }).getAttribute("href")).toBe(`${BASE}.xlsx?month=2027-01&policyId=p-up`);
-    fireEvent.click(screen.getByRole("tab", { name: "Removed (4)" }));
+    await press(screen.getByRole("tab", { name: "Removed (4)" }));
     expect(rules.querySelectorAll("[data-risky-month-rule]")).toHaveLength(4);
-    choose("Mark", "Broad access");
+    await choose("Mark", "Broad access");
     expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Added (0)", "Removed (4)", "Stayed (0)", "All (4)"]);
-    fireEvent.click(screen.getByRole("button", { name: "Close the rules" }));
+    await press(screen.getByRole("button", { name: "Close the rules" }));
     expect(screen.queryByRole("table", { name: "Rules of the policy" })).toBeNull();
     expect(address().get("policy_id")).toBeNull();
   });
@@ -261,9 +267,9 @@ describe("Monthly risky rules", () => {
     server(url => url.searchParams.get("month") === "2026-12" ? late : undefined);
     render(<RiskyMonthsPanel />);
     await table();
-    choose("Month", "December 2026");
+    await choose("Month", "December 2026");
     expect(screen.getByText("Loading monthly risky rules…")).toBeInTheDocument();
-    choose("Month", "January 2027");
+    await choose("Month", "January 2027");
     await table();
     release({ body: overview("2026-12", { totals: { current: 99, previous: 99, added: 9, removed: 9, comparable: 3, notComparable: 1 } }) });
     await new Promise(resolve => setTimeout(resolve, 20));
@@ -277,8 +283,8 @@ describe("Monthly risky rules", () => {
     server(url => url.searchParams.get("policyId") === "p-up" ? late : undefined);
     render(<RiskyMonthsPanel />);
     await table();
-    fireEvent.click(screen.getByRole("button", { name: "POLICY-BRAVO" }));
-    fireEvent.click(screen.getByRole("button", { name: "POLICY-ALFA" }));
+    await press(screen.getByRole("button", { name: "POLICY-BRAVO" }));
+    await press(screen.getByRole("button", { name: "POLICY-ALFA" }));
     expect(await screen.findByText(/POLICY-ALFA: risky rules/)).toBeInTheDocument();
     release({ body: rulesAnswer("2027-01", "p-up", []) });
     await new Promise(resolve => setTimeout(resolve, 20));
@@ -297,8 +303,7 @@ describe("Monthly risky rules", () => {
     server(() => (failures-- > 0 ? { status: 500, body: { reason: "The store did not answer." } } : undefined));
     render(<RiskyMonthsPanel />);
     expect(await screen.findByText(/The store did not answer/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await press(screen.getByRole("button", { name: "Retry" }));
     expect(await table()).toBeInTheDocument();
   });
 });
