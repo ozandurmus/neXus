@@ -52,6 +52,11 @@ final class CpPolicyParallelCollection {
     private final long checkpointInterval = configuredCheckpointInterval().toNanos();
     /** Dictionary misses resolved from the stored object inventory; read lazily, once per domain for this run. */
     private final CpInventoryObjects inventory;
+    /** Object reads that go ahead of a domain's policies, and the policies waiting for them. */
+    private final CpInventoryFirst first;
+    private final Map<PackagePages, Early> early = new HashMap<>();
+    private final Map<String, Batch> batches = new HashMap<>();
+    private final Set<String> globals = new HashSet<>();
 
     CpPolicyParallelCollection(CheckPointPolicyCollector collector, PolicyCollectionRepository repository,
             int maximum, LongSupplier clock, DiscoveryRun run, PolicyCollectionRepository.Request request,
@@ -60,6 +65,7 @@ final class CpPolicyParallelCollection {
         this.reuse = reuse; this.reads = reads; this.hitDates = hitDates; this.collector = collector; this.repository = repository; this.clock = clock; this.run = run;
         this.request = request; this.deadline = deadline; this.lease = lease; this.publish = publish; this.domainFailure = domainFailure;
         safety = new Safety(maximum);
+        first = new CpInventoryFirst(collector.jobTimeout);
         inventory = CpInventoryObjects.enabled() ? new CpInventoryObjects(repository, request.sourceId()) : null;
         // Never more reads at once than the limit, so sessions above four are only opened once it first goes above four.
         int threads = Math.min(maximum, Safety.BASE);
@@ -71,16 +77,20 @@ final class CpPolicyParallelCollection {
     List<PolicySnapshot> collect() {
         int active = 0;
         boolean stopped = false, objectsPhase = false;
+        PackagePages handled = null;
         PolicyCollectionTrace.concurrency(1, safety.limit, "RAMP");
         pending.add(new Work(MgmtCliCommands.domainList(), -1, null, 0, 0, 0, this::domains));
         try {
             while (true) {
+                if (handled != null && !stopped) settle(handled);
+                handled = null;
                 if (pending.isEmpty() && active == 0) {
                     if (stopped || objectsPhase) break;
                     objectsPhase = true;
                     // A one-policy read takes the objects its rulebases carry, not the domain-wide inventory.
                     if (request.onePolicy()) objectDomains.clear();
                     collector.checkActive(deadline, lease);
+                    first.finish();
                     for (String type : CpPolicyGates.OBJECT_TYPES)
                         objectDomains.forEach((container, domain) -> {
                             try { enqueueObjects(domain, container, type); }
@@ -101,12 +111,22 @@ final class CpPolicyParallelCollection {
                     Work work = pending.removeFirst();
                     if (work.layer != null && (work.layer.failure != null || stale(work))) continue;
                     if (cancelled.getAsBoolean()) { stopped = true; pending.clear(); break; }
+                    Early ahead = work.inventory == null ? null : early.get(work.inventory);
+                    if (ahead != null && work.inventory.started == null && !first.open()) {
+                        // No time left ahead of the policies: this type is read after them.
+                        first.release(ahead.container, ahead.type);
+                        settle(work.inventory);
+                        continue;
+                    }
                     collector.checkActive(deadline, lease);
                     int allowed = safety.limit;
                     completions.submit(PolicyCollectionTrace.worker(() -> execute(work, allowed)));
                     highestInFlight = Math.max(highestInFlight, ++active);
                 }
-                if (active == 0) break;
+                if (active == 0) {
+                    if (!stopped && !objectsPhase && pending.isEmpty()) continue;
+                    break;
+                }
                 Result result = completions.take().get(); active--;
                 Work work = result.work;
                 if (result.error instanceof EndpointRuntime.AdmissionWait) {
@@ -115,7 +135,11 @@ final class CpPolicyParallelCollection {
                     pending.addFirst(work);
                     continue;
                 }
-                if (work.inventory != null) work.inventory.elapsed = clock.getAsLong() - work.inventory.started;
+                if (work.inventory != null) {
+                    work.inventory.elapsed = clock.getAsLong() - work.inventory.started;
+                    handled = work.inventory;
+                    if (early.containsKey(work.inventory)) first.spent(result.elapsed);
+                }
                 if (work.layer != null && stale(work)) {
                     if (result.error != null && PolicyCollectionTrace.fatal(result.error)) throw result.error;
                     continue;
@@ -218,6 +242,55 @@ final class CpPolicyParallelCollection {
         }
     }
 
+    /** One object type read ahead: its page listing says when it is over (no page of it waits or is in flight). */
+    private void settle(PackagePages listing) {
+        if (pending.stream().anyMatch(work -> work.inventory == listing)) return;
+        Early done = early.remove(listing);
+        if (done == null || --done.batch.remaining > 0) return;
+        List<Runnable> waiting = List.copyOf(done.batch.waiting);
+        done.batch.waiting.clear();
+        waiting.forEach(Runnable::run);
+    }
+
+    /** The domain's stale object lists, queued before its policies; what needs no request waits for the pass after them. */
+    private void readObjectsFirst(String domain, String container) {
+        if (request.onePolicy() || !CheckPointPolicyCollector.collectObjectsEnabled() || batches.containsKey(container)) return;
+        Batch batch = new Batch();
+        batches.put(container, batch);
+        for (String type : CpPolicyGates.OBJECT_TYPES) {
+            if (type.equals("gateways-and-servers") && CheckPointPolicyCollector.isGlobalDomain(domain)) continue;
+            if (!first.open() || !first.claim(container, type)) continue;
+            try {
+                if (collector.reuseObjects(request.sourceId(), container, type)) continue;
+            } catch (com.securityexpert.nexus.ui2.persistence.policy.PolicyDatabaseFailure unavailable) {
+                domainFailure.accept(new CollectionFailure(container, "POLICY_DB_INVENTORY_WRITE_FAILED"));
+                continue;
+            }
+            PackagePages listing = new PackagePages(50, "objects").begin(clock.getAsLong());
+            batch.remaining++;
+            early.put(listing, new Early(batch, container, type));
+            enqueueObjectPage(domain, container, type, listing, 0);
+        }
+    }
+
+    /** True while the domain's own objects, or the Global domain's, are still being read. */
+    private boolean objectsPending(String container) { return pendingBatch(container) != null; }
+
+    private Batch pendingBatch(String container) {
+        for (String global : globals) {
+            Batch batch = batches.get(global);
+            if (batch != null && batch.remaining > 0) return batch;
+        }
+        Batch own = batches.get(container);
+        return own != null && own.remaining > 0 ? own : null;
+    }
+
+    private void afterObjects(String container, Runnable then) {
+        Batch batch = pendingBatch(container);
+        if (batch == null) then.run();
+        else batch.waiting.add(() -> afterObjects(container, then));
+    }
+
     private void failed(Work work, RuntimeException error) {
         try { work.failed.accept(error); }
         catch (com.securityexpert.nexus.ui2.persistence.policy.PolicyDatabaseFailure unavailable) {
@@ -307,6 +380,11 @@ final class CpPolicyParallelCollection {
             domainOrder.putIfAbsent(container, domainOrder.size());
             if (repository.beginDomain(request, container)) {
                 reuse.begin(container, name);
+                // The Global domain's objects go first: every customer domain's mapping may read them.
+                if (CheckPointPolicyCollector.isGlobalDomain(name)) {
+                    globals.add(container);
+                    readObjectsFirst(name, container);
+                }
                 // The layer settings come first: a domain whose snapshots are reused takes them too.
                 Runnable next = () -> {
                     if (request.mode() == PolicyCollectionRepository.Mode.FULL && request.jobId().isEmpty()) domainSignal(uid, name, container, null);
@@ -352,20 +430,38 @@ final class CpPolicyParallelCollection {
     private void enqueuePackages(String uid, String domain, String container, PackagePages listing, int offset, int limit) {
         pending.add(new Work(MgmtCliCommands.showPackages(domain, offset, limit), limit == 50 ? CpPolicyGates.PACKAGES_50 : 0, null, offset, 0, 0,
             page -> {
-                if (listing.add(page, offset)) packages(uid, domain, container, listing.items);
+                if (listing.add(page, offset)) packages(uid, domain, container, listing.items,
+                    error -> packagesFailed(uid, domain, container, offset, limit, error));
                 else enqueuePackages(uid, domain, container, listing, listing.to, limit);
-            }, error -> {
-                collector.checkPublication(deadline, lease);
-                if (limit == 50) enqueuePackages(uid, domain, container, new PackagePages(20), 0, 20);
-                else domainFailure.accept(new CollectionFailure(container, PolicyCollectionTrace.reason(error), "Packages", offset));
-            }));
+            }, error -> packagesFailed(uid, domain, container, offset, limit, error)));
     }
 
-    private void packages(String domainUid, String domain, String container, List<JsonNode> items) {
+    private void packagesFailed(String uid, String domain, String container, int offset, int limit, RuntimeException error) {
+        collector.checkPublication(deadline, lease);
+        if (limit == 50) enqueuePackages(uid, domain, container, new PackagePages(20), 0, 20);
+        else domainFailure.accept(new CollectionFailure(container, PolicyCollectionTrace.reason(error), "Packages", offset));
+    }
+
+    private void packages(String domainUid, String domain, String container, List<JsonNode> items,
+            Consumer<RuntimeException> failed) {
         objectDomains.put(container, domain);
         List<JsonNode> chosen = chosenPackages(request, domainUid, items, domainFailure);
         reuse.planned(container, chosen.size());
         PolicyCollectionTrace.packages(chosen.size());
+        if (!chosen.isEmpty()) readObjectsFirst(domain, container);
+        Runnable policiesOfDomain = () -> policies(domainUid, domain, container, items, chosen);
+        if (!objectsPending(container)) policiesOfDomain.run();
+        else afterObjects(container, () -> {
+            try { policiesOfDomain.run(); }
+            catch (RuntimeException invalid) {
+                EndpointRuntime.rethrow(invalid);
+                if (PolicyCollectionTrace.fatal(invalid)) throw invalid;
+                failed.accept(invalid);
+            }
+        });
+    }
+
+    private void policies(String domainUid, String domain, String container, List<JsonNode> items, List<JsonNode> chosen) {
         Set<String> seen = new HashSet<>();
         for (JsonNode node : chosen) {
             String uid = required(node, "uid"), name = required(node, "name");
@@ -496,6 +592,7 @@ final class CpPolicyParallelCollection {
     }
 
     private void enqueueObjects(String domain, String container, String type) {
+        if (first.claimed(container, type)) return;
         if (collector.reuseObjects(request.sourceId(), container, type)) return;
         if (!CheckPointPolicyCollector.collectObjectsEnabled() || type.equals("gateways-and-servers") && CheckPointPolicyCollector.isGlobalDomain(domain)) {
             collector.storeObjects(request.sourceId(), container, type, List.of(), 0, 0,
@@ -518,8 +615,19 @@ final class CpPolicyParallelCollection {
                 if (done) collector.storeObjects(request.sourceId(), container, type,
                     listing.items, listing.pagesRead(), listing.elapsed, "RESOLVED", "", deadline, lease);
                 else enqueueObjectPage(domain, container, type, listing, listing.to);
-            }, error -> collector.storeIncompleteObjects(request.sourceId(), container, type, listing,
-                listing.elapsed, error, deadline, lease), listing));
+            }, error -> {
+                if (!early.containsKey(listing)) {
+                    collector.storeIncompleteObjects(request.sourceId(), container, type, listing, listing.elapsed, error, deadline, lease);
+                    return;
+                }
+                long elapsed = listing.elapsed;
+                first.record(() -> {
+                    try { collector.storeIncompleteObjects(request.sourceId(), container, type, listing, elapsed, error, deadline, lease); }
+                    catch (com.securityexpert.nexus.ui2.persistence.policy.PolicyDatabaseFailure unavailable) {
+                        domainFailure.accept(new CollectionFailure(container, "POLICY_DB_INVENTORY_WRITE_FAILED"));
+                    }
+                });
+            }, listing));
     }
 
     private void fail(Layer layer, RuntimeException error, int offset) {
@@ -686,6 +794,11 @@ final class CpPolicyParallelCollection {
         Work retry() { return new Work(command, gate, layer, offset, end, 1, accept, failed, inventory, generation); }
     }
     private record Result(Work work, JsonNode page, RuntimeException error, long elapsed, int bytes, long readNanos, int allowed) {}
+    private static final class Batch {
+        int remaining;
+        final List<Runnable> waiting = new ArrayList<>();
+    }
+    private record Early(Batch batch, String container, String type) {}
     private static final class Policy {
         final Metadata metadata;
         final String domain;
