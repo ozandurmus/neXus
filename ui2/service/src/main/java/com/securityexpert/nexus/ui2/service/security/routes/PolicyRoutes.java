@@ -133,6 +133,10 @@ public final class PolicyRoutes {
             Map.entry("GET /api/v2/policy/policies/*/insights.csv", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/risky-rules", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/risky-rules.csv", ActionRegistry.POLICY_READ),
+            // Reports > Rule cleanup (2027-01-01): disabled and deleted rules of a period, read-only.
+            Map.entry("GET /api/v2/policy/rule-cleanup", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/rule-cleanup/rules", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/rule-cleanup.xlsx", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/rule-decisions", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/rule-decisions.csv", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/insight", ActionRegistry.POLICY_READ),
