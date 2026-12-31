@@ -36,6 +36,9 @@ final class PolicyCli {
     /** The one command whose first argument is a local file path, not an identifier: the ZIP is binary and is saved. */
     private static final String EXPORT_ZIP = "policy-export-zip";
     private static final String RULES_XLSX = "policy-rules-xlsx";
+    /** The export of the monthly risky rules: a file path, a month, then any number of policy ids (each sent as {@code policyId}). */
+    private static final String MONTHS_XLSX = "policy-risky-months-xlsx";
+    private static final int MONTHS_XLSX_MAX_POLICIES = 200;
     private static final String[] WHAT_IF_ARGS = {"placement", "anchorRule", "action", "source", "destination", "service", "application", "fromZones", "toZones"};
 
     /**
@@ -95,6 +98,10 @@ final class PolicyCli {
             new Command("policy-insights-csv", "/policies/{id}/insights.csv", "policyId", 0, new String[] {"type", "grade", "days"}, "the insight list as CSV, all pages (printed as received)"),
             new Command("policy-risky-rules", "/policies/{id}/risky-rules", "policyId", 0, new String[] {"list", "state", "page", "q", "days"}, "the risky-rules counts and one page of one list: list ANY_SOURCE (default), ANY_DESTINATION, ANY_SERVICE, ANY_ALL, BROAD_ACCESS or HIGH_RISK_SERVICE; state MEMBERS (default) or NOT_EVALUABLE"),
             new Command("policy-risky-rules-csv", "/policies/{id}/risky-rules.csv", "policyId", 0, new String[] {"list", "state", "q", "days"}, "one risky-rules list as CSV, all pages (printed as received)"),
+            new Command("policy-risky-months", "/risky-months", null, 0, new String[] {"month"}, "monthly risky rules (Reports): per policy the risky rules of a month (YYYY-MM, default the newest stored) against the month before"),
+            new Command("policy-risky-months-rules", "/risky-months/rules", null, 1, new String[] {"policyId", "month"}, "the risky rules of one policy in a month: added, removed and stayed, with the reason"),
+            new Command(MONTHS_XLSX, "/risky-months.xlsx", null, "destPath", 0, new String[] {"month", "policyId"},
+                    "monthly risky rules saved as an Excel file at destPath; further arguments are more policy ids (none: every policy, rules sheet with added and removed only)"),
             new Command("policy-rule-decisions", "/policies/{id}/rule-decisions", "policyId", 0, new String[] {"decision", "page", "q", "days"}, "one decision per rule (Check Point / Palo Alto): the count of each decision and one page of one list: decision DISABLE, NARROW, CHANGE_SERVICE, TURN_ON_LOG, WAIT, KEEP_PROTECTED, KEEP or CANNOT_TELL ('-' for the server's default); a proposal for a person, nothing is changed"),
             new Command("policy-rule-decisions-csv", "/policies/{id}/rule-decisions.csv", "policyId", 0, new String[] {"decision", "q", "days"}, "one decision list, or every assessed rule with '-', as CSV (printed as received)"),
             new Command("policy-insight", "/policies/{id}/insight", "policyId", 1, new String[] {"insightId", "days"}, "one insight"),
@@ -177,6 +184,13 @@ final class PolicyCli {
                 if (kept.contains(ORDER_FLAG)) throw new IllegalArgumentException("usage: " + command.usage());
                 args = kept.toArray(new String[0]);
             }
+        }
+        if (command.name().equals(MONTHS_XLSX)) {
+            if (args.length < 2 || args.length > 3 + MONTHS_XLSX_MAX_POLICIES) throw new IllegalArgumentException("usage: " + command.usage() + " [policyId ...]");
+            List<String> query = new ArrayList<>();
+            if (args.length > 2 && !args[2].equals("-")) query.add("month=" + URLEncoder.encode(args[2], StandardCharsets.UTF_8));
+            for (int i = 3; i < args.length; i++) query.add("policyId=" + SanitizerCli.id(args[i]));
+            return NexusSessionCli.saveTo(cli.call("GET", BASE + command.route() + (query.isEmpty() ? "" : "?" + String.join("&", query)), null), Path.of(args[1]));
         }
         if (args.length < command.minArgs() || args.length > command.maxArgs()) throw new IllegalArgumentException("usage: " + command.usage());
         if (command.name().equals(WHAT_IF)) {

@@ -133,6 +133,10 @@ public final class PolicyRoutes {
             Map.entry("GET /api/v2/policy/policies/*/insights.csv", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/risky-rules", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/risky-rules.csv", ActionRegistry.POLICY_READ),
+            // Reports: monthly risky rules (the stored month tables), the same read right as one policy's risky rules.
+            Map.entry("GET /api/v2/policy/risky-months", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/risky-months/rules", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/risky-months.xlsx", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/rule-decisions", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/rule-decisions.csv", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/insight", ActionRegistry.POLICY_READ),

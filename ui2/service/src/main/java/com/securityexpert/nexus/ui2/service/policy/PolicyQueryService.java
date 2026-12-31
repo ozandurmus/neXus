@@ -1874,14 +1874,26 @@ public final class PolicyQueryService {
      */
     private Risky risky(PolicySnapshot snapshot) {
         String vendor = snapshot.metadata().vendor();
-        var joined = new PolicySnapshot(snapshot.metadata(), snapshot.sections(),
-            breadthObjects(snapshot, evidenceIndex(snapshot), scheduleZone(snapshot)), snapshot.failures());
+        var joined = joinedForRisk(snapshot);
         // The ranking points order rules with the same number of marks; only a ranked (I6) rule of CP or PAN has them.
         var zone = PolicyInsights.VENDORS.contains(vendor) ? latestZoneEvidence(snapshot) : null;
         return new Risky(joined, PolicyRiskyRules.evaluate(joined,
-            rule -> PolicyRuleMetrics.permissiveness(rule, joined.objects(), new int[]{PolicyRuleMetrics.RULE_BUDGET}, vendor),
+            rule -> riskVerdict(joined, rule),
             (rule, verdict) -> zone == null || !"High".equals(PolicyInsights.permissivenessLevel(verdict)) ? -1
                 : PolicyBroadRisk.points(snapshot, zone, rule, verdict.get("reasons") instanceof List<?> reasons ? reasons : List.of())));
+    }
+    /** One stored policy's risk marks for the monthly report: the lists' own pass, without the ranking points they order by. */
+    record MonthlyRisk(PolicySnapshot snapshot, PolicyRiskyRules.Result result) {}
+    MonthlyRisk monthlyRisk(PolicySnapshot snapshot) {
+        var joined = joinedForRisk(snapshot);
+        return new MonthlyRisk(joined, PolicyRiskyRules.evaluate(joined, rule -> riskVerdict(joined, rule), (rule, verdict) -> -1));
+    }
+    private PolicySnapshot joinedForRisk(PolicySnapshot snapshot) {
+        return new PolicySnapshot(snapshot.metadata(), snapshot.sections(),
+            breadthObjects(snapshot, evidenceIndex(snapshot), scheduleZone(snapshot)), snapshot.failures());
+    }
+    private static Map<String, Object> riskVerdict(PolicySnapshot joined, Rule rule) {
+        return PolicyRuleMetrics.permissiveness(rule, joined.objects(), new int[]{PolicyRuleMetrics.RULE_BUDGET}, joined.metadata().vendor());
     }
     private List<PolicyRiskyRules.Entry> riskyRows(Risky risky, String list, String state, String query, boolean masked) {
         var entries = risky.result().list(list, state);

@@ -233,6 +233,8 @@ public final class PolicyPrivacy {
         }
         if (key.equals("refused") && value instanceof Map<?, ?> refused) return PolicyProposalView.maskRefused(refused);
         if (key.equals("order") && value instanceof List<?> sections) return PolicyProposalView.maskOrder(sections);
+        // Monthly risky rules (PolicyRiskyMonthReader): the whole answer is rebuilt by its own closed projection.
+        if (value instanceof Map<?, ?> row && PolicyRiskyMonthPrivacy.applies(row)) return PolicyRiskyMonthPrivacy.mask(row, names);
         if (value instanceof Map<?, ?> row && row.containsKey("blockedRules") && row.containsKey("partialPrior")) return blockerSplitRow(row);
         if (value instanceof Map<?, ?> map) {
             Set<String> known = withObjectIds(map, objectIds);
@@ -992,6 +994,19 @@ public final class PolicyPrivacy {
         return ENUMS.contains(token) || "NONE".equals(token) || "UNKNOWN".equals(token)
             || token.matches("Cpmi[A-Za-z]{1,36}") || token.matches("[a-z]{1,20}(?:-[a-z]{1,20}){0,3}");
     }
+    static String maskedRuleName(String name, TopologyNamePseudonymizer names) {
+        return name.isEmpty() ? name : names.maskPolicyName("rule", name);
+    }
+    static String maskedSectionName(String section, TopologyNamePseudonymizer names) {
+        return section.isEmpty() || FIXED_SECTION_NAMES.contains(section) ? section : names.maskPolicyName("section", section);
+    }
+    /** The pseudonym the policy screens give the same object, "not " before it for a negated cell. */
+    static String maskedObjectName(PolicyRiskyMonthName object, TopologyNamePseudonymizer names) {
+        String name = "any".equals(object.kind()) ? "ANY" : "UNKNOWN".equals(object.name()) ? "UNKNOWN"
+            : names.maskPolicyName(objectNameType(object.kind()), object.name());
+        return object.negated() ? "not " + name : name;
+    }
+
     private static String objectNameType(String type) {
         return switch (type) {
             case "host", "network", "address-range" -> "address";

@@ -92,7 +92,11 @@ class PolicyCliParityTest {
             "/api/v2/policy/policies/{id}/rule-usage-ledger/rules"),
             new Extra(new String[] {"policy-rule-usage-ledger-rule", POLICY, RULE}, "RuleUsageLedgerRuleController.java",
                 "/api/v2/policy/policies/{id}/rule-usage-ledger/rule-detail"),
-            new Extra(new String[] {"policy-local-gateway-coverage"}, "PolicyGatewayCoverageController.java", "/api/v2/policy/local-gateways/coverage"));
+            new Extra(new String[] {"policy-local-gateway-coverage"}, "PolicyGatewayCoverageController.java", "/api/v2/policy/local-gateways/coverage"),
+            new Extra(new String[] {"policy-risky-months"}, "PolicyRiskyMonthController.java", "/api/v2/policy/risky-months"),
+            new Extra(new String[] {"policy-risky-months-rules", POLICY}, "PolicyRiskyMonthController.java", "/api/v2/policy/risky-months/rules"),
+            new Extra(new String[] {"policy-risky-months-xlsx", Path.of(System.getProperty("java.io.tmpdir"), "risky-months-parity-test.xlsx").toString()},
+                "PolicyRiskyMonthController.java", "/api/v2/policy/risky-months.xlsx"));
     }
 
     @Test
@@ -108,6 +112,18 @@ class PolicyCliParityTest {
         withServer(home, "{\"state\":\"NOT_READ_YET\",\"vendors\":{}}", (cli, seen) -> {
             assertNull(one(cli, seen, "policy-local-gateway-coverage").query());
             assertEquals("GET /local-gateways/coverage", seen.get(0).route());
+        });
+    }
+
+    @Test
+    @DisplayName("the monthly risky rules export sends the month and every policy id, none, one or several")
+    void monthlyRiskyExportSendsThePolicyIds(@TempDir Path home) throws Exception {
+        String file = home.resolve("months.xlsx").toString();
+        withServer(home, "x", (cli, seen) -> {
+            assertNull(one(cli, seen, "policy-risky-months-xlsx", file).query());
+            assertEquals("month=2027-01&policyId=" + POLICY, one(cli, seen, "policy-risky-months-xlsx", file, "2027-01", POLICY).query());
+            assertEquals("policyId=" + POLICY + "&policyId=" + DEVICE, one(cli, seen, "policy-risky-months-xlsx", file, "-", POLICY, DEVICE).query());
+            assertEquals("policyId=" + POLICY + "&month=2027-01", one(cli, seen, "policy-risky-months-rules", POLICY, "2027-01").query());
         });
     }
 

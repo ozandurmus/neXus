@@ -164,6 +164,8 @@ class AiviewRawVersusMaskedSweepTest {
             Map.entry("GET /api/v2/cutover/assessments/*", Set.of("cutover-segment", "cutover-assessment")),
             Map.entry("GET /api/v2/cutover/assessments/*/flows", Set.of("cutover-assessment", "cutover-flow")),
             Map.entry("GET /api/v2/policy/ha-pairs", Set.of("asa-unit")),
+            Map.entry("GET /api/v2/policy/risky-months", Set.of("policy")),
+            Map.entry("GET /api/v2/policy/risky-months/rules", Set.of("policy", "rule")),
             Map.entry("GET /api/v2/jobs/export.csv", Set.of("failed-job")),
             Map.entry("GET /api/v2/policy/changes.csv", Set.of("device")),
             Map.entry("GET /api/v2/policy/policies/*/hygiene", Set.of("hygiene-finding")),
@@ -209,6 +211,7 @@ class AiviewRawVersusMaskedSweepTest {
     @BeforeAll
     static void bootAndSeed() throws Exception {
         fixture = Ui2PostgresFixture.createAndMigrate("aiview_sweep");
+        com.securityexpert.nexus.ui2.integration.support.RiskyMonthSchema.apply(fixture);
         work = Files.createTempDirectory("ui2-aiview-sweep-");
         byte[] storeKey = new byte[32];
         RANDOM.nextBytes(storeKey);
@@ -655,7 +658,26 @@ class AiviewRawVersusMaskedSweepTest {
             seedPacketAnalysis(c, e);
             seedZoneMatrixRuns(c, e);
             seedFailoverHistory(c, e, credential);
+            seedRiskyMonth(c, e);
         }
+    }
+
+    /** One stored month of the seeded policy (monthly risky rules), with the raw rule, section and object names. */
+    private static void seedRiskyMonth(Connection c, Estate e) throws Exception {
+        audited(c, () -> {
+            exec(c, "insert into policy_risky_month(policy_id, month, collected_at, basis, definition_version, assessed, not_assessed, risky, "
+                    + "not_evaluable, any_source, any_destination, any_service, any_all, broad_access, high_risk_service) values "
+                    + "(?, '2026-11-01', '2026-11-20T10:00:00Z'::timestamptz, 'READ', 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0)", e.policyId());
+            String[] object = {e.objectName()};
+            String[] kind = {"host"};
+            exec(c, "insert into policy_risky_month_rule(policy_id, month, match_key, rule_key, rule_id, rule_uid, rule_number, rule_name, "
+                    + "section_name, marks, unknown_marks, source_names, source_kinds, destination_names, destination_kinds, service_names, "
+                    + "service_kinds, source_more, destination_more, service_more, negated_cells) values (?, '2026-11-01', ?, ?, ?, ?, 1, ?, ?, "
+                    + "'{ANY_SOURCE}', '{}', ?, ?, ?, ?, '{}', '{}', 0, 0, 0, '{}')",
+                    e.policyId(), "uuid:" + e.ruleId(), "uuid:" + e.ruleId(), e.ruleId(), e.ruleId(), e.ruleName(), e.sectionName(),
+                    c.createArrayOf("text", object), c.createArrayOf("text", kind), c.createArrayOf("text", object),
+                    c.createArrayOf("text", kind));
+        });
     }
 
     /**
@@ -1379,6 +1401,7 @@ class AiviewRawVersusMaskedSweepTest {
     private static final Map<String, String> QUERY = Map.ofEntries(
             Map.entry("/api/v2/policy/policies/{id}/rules", "ruleId={rule}"),
             Map.entry("/api/v2/policy/policies/{id}/history", "rule={rule}"),
+            Map.entry("/api/v2/policy/risky-months/rules", "policyId={policy}"),
             Map.entry("/api/v2/policy/objects/{id}", "device={device}&policy={policy}"),
             Map.entry("/api/v2/policy/domains/{id}/objects", "source={source}"),
             Map.entry("/api/v2/policy/domains/{id}/object-usage", "source={source}&uid={object}"),
@@ -1481,6 +1504,15 @@ class AiviewRawVersusMaskedSweepTest {
     }
 
     // ------------------------------------------------------------------ the sweep
+
+    /** The export takes a policy id per chosen policy: the address of 120 of them is accepted under the present header limit. */
+    @Test
+    void theRiskyMonthsExportAcceptsTheAddressOfAHundredAndTwentyPolicyIds() throws Exception {
+        String target = "/api/v2/policy/risky-months.xlsx?month=2026-11"
+                + ("&policyId=" + java.net.URLEncoder.encode(estate.policyId(), StandardCharsets.UTF_8)).repeat(120);
+        assertTrue(target.length() > 5_500, "the address is as long as 120 distinct policy ids make it");
+        assertEquals(200, get(target, loginAsAiview()).status());
+    }
 
     @Test
     void noSeededRawValueSurvivesInAnyAiviewGetBody() throws Exception {
