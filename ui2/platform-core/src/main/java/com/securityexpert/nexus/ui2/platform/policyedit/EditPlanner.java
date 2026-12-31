@@ -29,7 +29,7 @@ public interface EditPlanner {
 
     /**
      * The merged rule of one finding of the merge analysis, the old rules it would replace, its place and both proofs. It only
-     * plans: writing a merge has no approved request list.
+     * plans; {@link RuleWriteJobs#createMerge} makes a job from the same plan.
      *
      * @return the plan as plain values: {@code state}, {@code rule}, {@code oldRules}, {@code place}, {@code notWider},
      *         {@code nothingLost}, {@code warnings}, {@code refusals} and the two ages

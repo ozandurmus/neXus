@@ -98,8 +98,12 @@ public final class CpRunDriver implements VendorDriver {
             if (writes == null) {
                 throw new IllegalStateException("no records for a job that writes new rules");
             }
-            return frame.job().write().isPresent() ? new CpWriteRun(connector, writes, frame)
-                    : new CpTakeBackRun(connector, writes, frame);
+            if (frame.job().write().isPresent()) {
+                return frame.job().write().get().order().merge() == null ? new CpWriteRun(connector, writes, frame)
+                        : new CpMergeRun(connector, writes, frame);
+            }
+            return frame.job().takeBack().get().order().merge() == null ? new CpTakeBackRun(connector, writes, frame)
+                    : new CpMergeTakeBackRun(connector, writes, frame);
         }
         return new Run(frame, connector);
     }

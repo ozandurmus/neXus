@@ -53,6 +53,7 @@ const NOTE_WORDS: Readonly<Record<string, string>> = {
   COMMENT_CHANGED: "the comment changed since the write", DISABLED: "it was disabled since the write",
   CONTENT_CHANGED: "it changed since the write", OLD_RULE_GONE: "the narrowed rule is gone",
   REMOVED_BY_TAKE_BACK: "removed by a take back",
+  ENABLED_AGAIN: "enabled again with its old comment", ENABLED_BY_TAKE_BACK: "enabled again by a take back",
   LOCKED_BY_ANOTHER_SESSION: "another session holds a lock on it",
 };
 
@@ -100,5 +101,6 @@ export function rowName(row: RuleRunRule): string {
   const name = row.name ?? row.uid ?? `line ${row.line}`;
   if (isRule(row)) return name;
   const used = row.usedName ? ` (existing: ${row.usedName})` : "";
-  return `${row.kind === "LABEL" ? "label of" : "object"} ${name}${used}`;
+  const kind = row.kind === "LABEL" ? "label of" : row.kind === "OLD_RULE" ? "old rule" : "object";
+  return `${kind} ${name}${used}`;
 }

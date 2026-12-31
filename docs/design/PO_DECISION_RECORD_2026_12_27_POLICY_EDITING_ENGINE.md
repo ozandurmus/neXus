@@ -90,3 +90,27 @@ What this means:
 - The frozen contract for that use is `RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md`.
 - A permission is not a proof. A command is sent only when its line is approved, its gate row exists and the tests of the
   contract are passed. This amendment adds no gate row and lifts no stop of manager reads.
+
+### Amendment 2026-12-30: writing a merge
+
+The Product Owner was shown in chat the request list of section 7 of `RULE_MERGE_WRITE_CONTRACT_DRAFT_2026_12_30.md` and answered:
+"Evet, onaylıyorum" (yes, I approve).
+
+Approved for one use, merging rules of one Policy Insights finding on Check Point management:
+
+- session: `login`, `logout` (C1), `show-sessions` (W10);
+- reading: `show-package`, `show-access-rulebase`, `show-access-rule`, `show-task` (C2), `show-object` (W2);
+- writing: `add-access-rule` for the merged rule (W8), `set-access-rule` to disable the old rules (C3);
+- end: `publish`; `discard` at every stop (C7);
+- take back: `set-access-rule` to enable the old rules (C4), `delete-access-rule` for the merged rule (C5).
+
+Told to him with it: no policy install, the old rules are not deleted, the first try is on test rules, the hit count of the merged
+rule starts at zero.
+
+What this means:
+
+- The frozen contract for that use is `RULE_MERGE_WRITE_CONTRACT_2026_12_30.md`. Nothing outside the list is sent: no object is
+  created or changed, and `ignore-warnings` and `ignore-errors` are never sent.
+- He did not answer the ten open questions of the draft. The contract holds working answers of the Product Owner seat; he can
+  change each of them.
+- Palo Alto, the Global domain, install and push stay as they were: not written.

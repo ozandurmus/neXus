@@ -4,7 +4,7 @@ import java.util.List;
 
 /**
  * What merging the rules of one finding would write, as {@link MergeCompiler} computed it from stored data. Nothing in it was
- * read from a manager now and nothing in it is stored or sent. It holds object names and addresses as the policy has them: a
+ * read from a manager now and nothing in it is sent; a merge job keeps it as its plan. It holds object names and addresses as the policy has them: a
  * caller that shows it has to mask it.
  *
  * @param objectsCollectedAt the oldest stored object list of the policy's own domain that was read; null when there is none
@@ -62,11 +62,13 @@ record MergePlan(String policyCollectedAt, String objectsCollectedAt, State stat
      *
      * @param rulesBetween how many rules that are not disabled stand between the first and the last old rule
      * @param inTheWay     those of them that make the place unsafe or undecided
+     * @param betweenUids  the UIDs of all of them, in policy order
      */
     record Place(String anchorUid, Integer number, String name, String layer, PlaceState state, int rulesBetween,
-            List<InTheWay> inTheWay) {
+            List<InTheWay> inTheWay, List<String> betweenUids) {
         Place {
             inTheWay = List.copyOf(inTheWay);
+            betweenUids = List.copyOf(betweenUids);
         }
     }
 

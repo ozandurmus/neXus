@@ -12,6 +12,7 @@ import java.util.UUID;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeRunRepository;
@@ -39,7 +40,7 @@ final class RuleChangeTakeBack {
     private RuleChangeTakeBack() {
     }
 
-    /** A rule or an object this write job itself created: proven, with the UID the manager gave. */
+    /** A rule or an object this write job itself created, or an old rule it disabled: proven, with its UID on the manager. */
     static boolean created(RuleChangeRunRepository.WriteItem item) {
         return !"LABEL".equals(item.kind()) && "PROVEN".equals(item.state()) && item.managerUid() != null
                 && !"ALREADY_THERE".equals(item.note());
@@ -61,6 +62,9 @@ final class RuleChangeTakeBack {
             throw new Refusal(409, "NO_CREATED_RULE", null,
                     "No rule this job created is left on the manager to take back.");
         }
+        if (ordered.write().merge() != null) {
+            return makeMerge(source, header, ordered.write().merge(), items, name, now);
+        }
         String written = ordered.write().anchorComment();
         boolean label = written != null && items.stream()
                 .anyMatch(item -> "LABEL".equals(item.kind()) && "PROVEN".equals(item.state()));
@@ -80,20 +84,55 @@ final class RuleChangeTakeBack {
             if (item.managerUid() != null) uids.put(item.seq(), item.managerUid());
         }
 
+        return made(source, header, takeBack, lines, rules.size() + (label ? 1 : 0), own, uids, name, now);
+    }
+
+    /**
+     * The take back of a merge (RULE_MERGE_WRITE_CONTRACT section 5): the old rules are enabled again, then the merged rule
+     * is deleted. All or nothing, so every rule of the merge has to be proven still.
+     */
+    private static Made makeMerge(RuleChangeJobRepository.Stored source, RuleChangeJobRepository.WriteHeader header,
+            RuleChangeDigest.Merge merge, List<RuleChangeRunRepository.WriteItem> items, String name, Instant now) {
+        if (!items.stream().allMatch(RuleChangeTakeBack::created)
+                || items.stream().filter(item -> "OLD_RULE".equals(item.kind())).count() != merge.oldRules().size()) {
+            throw new Refusal(409, "NO_CREATED_RULE", null,
+                    "Not every rule of this merge is proven as the job wrote it, so it is not taken back from here.");
+        }
+        var part = source.parts().get(0);
+        var takeBack = new RuleChangeDigest.TakeBack(part.managerId(), part.target(), source.job().jobId(),
+                source.job().digest(), header.anchorUid(), null, items.stream().filter(item -> "RULE".equals(item.kind()))
+                        .map(item -> new RuleChangeDigest.CreatedRule(item.managerUid(), item.name())).toList(), merge);
+        List<RuleChangeJobRepository.WriteItem> own = new ArrayList<>();
+        Map<Integer, String> uids = new LinkedHashMap<>();
+        for (var item : items) {
+            own.add(new RuleChangeJobRepository.WriteItem(item.seq(), item.kind(), item.name(), null, null, "PLANNED", ""));
+            uids.put(item.seq(), item.managerUid());
+        }
+        return made(source, header, takeBack, RuleChangeRequestLines.mergeTakeBack(), takeBack.touchedRules(), own, uids,
+                name, now);
+    }
+
+    private static Made made(RuleChangeJobRepository.Stored source, RuleChangeJobRepository.WriteHeader header,
+            RuleChangeDigest.TakeBack takeBack, List<String> lines, int changes,
+            List<RuleChangeJobRepository.WriteItem> own, Map<Integer, String> uids, String name, Instant now) {
+        var old = source.job();
         String planJson;
         try {
-            planJson = JSON.writeValueAsString(Map.of("takeBack", takeBack));
+            ObjectNode stored = JSON.valueToTree(takeBack);
+            if (takeBack.merge() == null) stored.remove("merge");
+            planJson = JSON.writeValueAsString(Map.of("takeBack", stored));
         } catch (JsonProcessingException failed) {
             throw new IllegalStateException("rule change order not writable", failed);
         }
+        int rules = takeBack.touchedRules();
         String at = now.toString();
         var job = new RuleChangeJobRepository.Job(UUID.randomUUID().toString(), name, "DELETE", "CHECKED", 1, null, null,
                 List.of(), old.firstBatch(), old.rulesPerCommit(), old.description(), old.afterBatch(),
                 old.commitWaitMinutes(), old.stopAfterFailures(), null, RuleChangeDigest.takeBack(null, lines, takeBack),
-                rules.size(), rules.size(), 1, old.candidatesJson(), at, at, at, null);
-        return new Made(job, part, new RuleChangeJobRepository.Write(false, new RuleChangeJobRepository.WriteHeader(
+                rules, rules, 1, old.candidatesJson(), at, at, at, null);
+        return new Made(job, source.parts().get(0), new RuleChangeJobRepository.Write(false, new RuleChangeJobRepository.WriteHeader(
                 header.requestNumber(), header.level(), header.layer(), header.anchorUid(), header.anchorName(),
-                header.anchorDigest(), header.labelText(), rules.size() + (label ? 1 : 0), lines, planJson), own), uids);
+                header.anchorDigest(), header.labelText(), changes, lines, planJson), own), uids);
     }
 
     /** What the digest of a stored take back covers; empty when the plan is not one. */
@@ -152,6 +191,55 @@ final class RuleChangeTakeBack {
     }
 
     /**
+     * What the stored policy says of the old rules of a merge. Each has to stand as the job left it, disabled with the
+     * comment the job wrote, or the run stops; the merged rule is deleted only after they are enabled.
+     */
+    static List<RuleChangeJobApi.WriteWarning> mergeWarnings(Optional<PolicySnapshot> policy, RuleChangeDigest.Merge merge,
+            String label, Instant ended) {
+        String stops = " The take back stops when this is so on the manager.";
+        if (policy.isEmpty()) {
+            return List.of(warning("OLD_RULE_NOT_KNOWN", "The stored policy could not be read: whether the old rules are "
+                    + "still there and as the merge left them is not known." + stops));
+        }
+        PolicySnapshot snapshot = policy.get();
+        String at = snapshot.metadata().collectedAt();
+        Instant collected = RuleChangeCheck.instant(at);
+        if (collected == null || ended == null || !collected.isAfter(ended)) {
+            // What it holds is older than the merge, so it says nothing of what became of the old rules.
+            return List.of(warning("OLD_RULE_NOT_SEEN_SINCE_THE_WRITE", "The stored policy was collected at "
+                    + Objects.requireNonNullElse(at, "an unknown time")
+                    + " and does not show the old rules after the merge."));
+        }
+        List<RuleChangeJobApi.WriteWarning> warnings = new ArrayList<>();
+        for (var old : merge.oldRules()) {
+            var rule = snapshot.sections().stream()
+                    .filter(section -> !PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), section))
+                    .flatMap(section -> section.rules().stream()).filter(found -> old.uid().equals(found.uuid())).findFirst();
+            String as = "In the policy collected at " + at + " the old rule " + old.name() + " ";
+            if (rule.isEmpty()) {
+                warnings.add(warning("OLD_RULE_GONE", as + "is not there, so it cannot be enabled again." + stops));
+                continue;
+            }
+            var content = StoredRuleContent.of(snapshot, rule.get());
+            if (content.isEmpty()) {
+                warnings.add(warning("OLD_RULE_NOT_KNOWN", as + "cannot be compared." + stops));
+            } else if (!Boolean.FALSE.equals(rule.get().enabled()) || !content.get().comment().equals(old.comment())
+                    || commentBefore(old.comment(), label).map(before -> !digest(content.get(), before)
+                            .equals(old.contentDigest())).orElse(true)) {
+                warnings.add(warning("OLD_RULE_CHANGED", as + "is not as the merge left it." + stops));
+            }
+        }
+        return warnings;
+    }
+
+    /** The digest of the rule as it was when it was enabled and had this comment. */
+    private static String digest(RuleComparison.Content now, String comment) {
+        return RuleComparison.digest(new RuleComparison.Content(now.uid(), now.name(), true, now.action(), now.source(),
+                now.destination(), now.service(), now.application(), now.from(), now.to(), comment, now.log(),
+                now.appliesTo(), now.time()));
+    }
+
+    /**
      * Equal to the narrowed rule, apart from the label the write job put into its comment and a disable, which has its
      * own warning.
      */
@@ -161,9 +249,7 @@ final class RuleChangeTakeBack {
         if (written != null && now.comment().equals(written)) {
             commentBefore(written, header.labelText()).ifPresent(comments::add);
         }
-        return comments.stream().anyMatch(comment -> RuleComparison.digest(new RuleComparison.Content(now.uid(),
-                now.name(), true, now.action(), now.source(), now.destination(), now.service(), now.application(),
-                now.from(), now.to(), comment, now.log(), now.appliesTo(), now.time())).equals(header.anchorDigest()));
+        return comments.stream().anyMatch(comment -> digest(now, comment).equals(header.anchorDigest()));
     }
 
     /** The comment before the write job added its label to it; empty when {@code written} does not end with it. */

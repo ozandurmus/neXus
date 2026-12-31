@@ -56,10 +56,10 @@ final class CpWriteRun implements VendorDriver.VendorRun {
 
     /** Contract section 4 step 11. */
     private static final Duration TASK_POLL = Duration.ofSeconds(2);
-    private static final String NOT_FOUND = "generic_err_object_not_found";
-    private static final String ANY_TYPE = "CpmiAnyObject";
+    static final String NOT_FOUND = "generic_err_object_not_found";
+    static final String ANY_TYPE = "CpmiAnyObject";
     private static final int BATCH = 1;
-    private static final List<String> COLUMNS = List.of("source", "destination", "service");
+    static final List<String> COLUMNS = List.of("source", "destination", "service");
 
     private final CpConnector connector;
     private final WriteRecords records;
@@ -124,19 +124,18 @@ final class CpWriteRun implements VendorDriver.VendorRun {
         sessionHolds = false;
         noDiscard = false;
         answerLost = null;
-        foundByRehearsal = Set.of();
-        admitted();
+        foundByRehearsal = admitted(frame, records).map(RehearsalProof.Rehearsal::reusedObjects).orElse(Set.of());
         Signed signed = signIn(batch, false, false);
         Before before = null;
         try {
             status(BatchStatus.WRITING);
-            earlierSessions(signed);
+            earlierSessions(frame, signed.client(), signed.session(), signed.account(), write.rehearsal(), this::fact);
             before = look(signed);
             if (alreadyThere(signed, before)) {
                 signOut(signed);
                 return;
             }
-            Reader reader = new Reader(signed, false);
+            CpObjectReader reader = reader(signed, false);
             chosenServices(reader);
             Verdict proof = contained(reader, before);
             proof.require();
@@ -175,9 +174,12 @@ final class CpWriteRun implements VendorDriver.VendorRun {
     }
 
     /** What refuses a real run before anything is sent: its rehearsal. The job number and the day number only warn. */
-    private void admitted() {
-        if (write.rehearsal()) {
-            return;
+    static Optional<RehearsalProof.Rehearsal> admitted(RunFrame frame, WriteRecords records) {
+        ApprovedJobs.ApprovedJob job = frame.job();
+        RuleChangeDigest.Write order = job.write().orElseThrow().order();
+        String jobId = job.jobId();
+        if (job.write().orElseThrow().rehearsal()) {
+            return Optional.empty();
         }
         RehearsalProof.Rehearsal seen = records.rehearsal(jobId)
                 .orElseThrow(() -> RunStop.stopped("REHEARSAL_REQUIRED"));
@@ -186,7 +188,6 @@ final class CpWriteRun implements VendorDriver.VendorRun {
             open.forEach(frame::note);
             throw RunStop.stopped("REHEARSAL_FACT_OPEN");
         }
-        foundByRehearsal = seen.reusedObjects();
         int step = records.jobLimit(job.managerDeviceId());
         if (order.rules().size() > step) {
             frame.warning("the number of " + step + " new rules one job writes on this manager is passed: this order "
@@ -201,39 +202,41 @@ final class CpWriteRun implements VendorDriver.VendorRun {
                     + " are already written today and this order adds " + order.rules().size()
                     + ". This is a warning, the run goes on");
         }
+        return Optional.of(seen);
     }
 
     /** Step 2, W10: an account that still holds unpublished changes is left as it is for a person. */
-    private void earlierSessions(Signed signed) {
+    static void earlierSessions(RunFrame frame, CpRuleChangeClient client, CpSession own, String account,
+            boolean rehearsal, CpObjectReader.Facts facts) {
         Reply<List<CpRuleChangeClient.SessionSeen>> reply = frame.read("look for an earlier session of this account", "",
-                () -> reply(signed.client().showSessions(signed.session())));
-        if (write.rehearsal() && reply instanceof Reply.Unclear<List<CpRuleChangeClient.SessionSeen>> lost
+                () -> reply(client.showSessions(own)));
+        if (rehearsal && reply instanceof Reply.Unclear<List<CpRuleChangeClient.SessionSeen>> lost
                 && "ANSWER_NOT_UNDERSTOOD".equals(lost.reason())) {
-            fact("T8", "SESSIONS_UNDERSTOOD", "NO");
+            facts.add("T8", "SESSIONS_UNDERSTOOD", "NO");
             frame.note("the list of sessions was not understood; the rehearsal goes on without it");
             return;
         }
         List<CpRuleChangeClient.SessionSeen> seen = need(reply);
         // The manager may write the account its own way: our own session says which way.
         Optional<String> reported = seen.stream()
-                .filter(session -> session.uid() != null && session.uid().equals(signed.session().uid()))
+                .filter(session -> session.uid() != null && session.uid().equals(own.uid()))
                 .map(CpRuleChangeClient.SessionSeen::userName).findFirst();
-        List<CpRuleChangeClient.SessionSeen> own = seen.stream()
-                .filter(session -> session.userName().equalsIgnoreCase(signed.account())
+        List<CpRuleChangeClient.SessionSeen> ours = seen.stream()
+                .filter(session -> session.userName().equalsIgnoreCase(account)
                         || reported.filter(session.userName()::equals).isPresent())
                 .toList();
-        if (own.isEmpty()) {
+        if (ours.isEmpty()) {
             // The session asking is one of the list, so finding none means ours cannot be told apart.
-            if (!write.rehearsal()) {
+            if (!rehearsal) {
                 throw RunStop.stopped("OWN_SESSION_NOT_TOLD_APART");
             }
-            fact("T8", "SESSIONS_UNDERSTOOD", "NO");
+            facts.add("T8", "SESSIONS_UNDERSTOOD", "NO");
             frame.note("our own session could not be told apart; the rehearsal goes on without the list");
             return;
         }
-        fact("T8", "SESSIONS_UNDERSTOOD", "YES");
-        fact("T8", "OWN_SESSIONS", Integer.toString(own.size()));
-        int changes = own.stream().mapToInt(CpRuleChangeClient.SessionSeen::changes).sum();
+        facts.add("T8", "SESSIONS_UNDERSTOOD", "YES");
+        facts.add("T8", "OWN_SESSIONS", Integer.toString(ours.size()));
+        int changes = ours.stream().mapToInt(CpRuleChangeClient.SessionSeen::changes).sum();
         if (changes > 0) {
             frame.note("An earlier session of this account holds " + changes
                     + " changes. Publish or discard it on the manager.");
@@ -312,6 +315,14 @@ final class CpWriteRun implements VendorDriver.VendorRun {
 
     /** Contract section 2: what a rule must be to be narrowed; also what the digest does not cover. */
     private void narrowable(CpRule anchor, ObjectNode json) {
+        refusal(anchor, json, negatedForGood(json)).ifPresent(refusal -> {
+            frame.tell("check that the rule can be narrowed", write.anchorName(), refusal);
+            throw RunStop.stopped(refusal);
+        });
+    }
+
+    /** Why a rule cannot be narrowed or merged; {@code negated}: it holds a NOT that this order cannot take over. */
+    static Optional<String> refusal(CpRule anchor, ObjectNode json, boolean negated) {
         String refusal = null;
         if (!anchor.enabled()) {
             refusal = "OLD_RULE_DISABLED";
@@ -321,7 +332,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
             refusal = "OLD_RULE_OPENS_INLINE_LAYER";
         } else if (!showsConditions(json)) {
             refusal = "OLD_RULE_CONDITION_NOT_SHOWN";
-        } else if (negatedForGood(json)) {
+        } else if (negated) {
             refusal = "OLD_RULE_NEGATED";
         } else if (!onlyAny(json.path("vpn")) || !onlyAny(json.path("content")) || !onlyAny(json.path("time"))) {
             refusal = "OLD_RULE_HAS_A_CONDITION";
@@ -329,10 +340,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
                 || anchor.stored().addFields().isEmpty()) {
             refusal = "OLD_RULE_HOLDS_AN_UNKNOWN_FIELD";
         }
-        if (refusal != null) {
-            frame.tell("check that the rule can be narrowed", write.anchorName(), refusal);
-            throw RunStop.stopped(refusal);
-        }
+        return Optional.ofNullable(refusal);
     }
 
     /**
@@ -368,7 +376,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
             if (others.size() != order.rules().size()) {
                 throw planChanged();
             }
-            Reader reader = new Reader(signed, false);
+            CpObjectReader reader = reader(signed, false);
             for (RuleChangeDigest.NewRule planned : order.rules()) {
                 CpRule match = others.stream().filter(rule -> planned.name().equals(rule.name()))
                         .filter(rule -> same(reader, planned, rule, before)).findFirst().orElseThrow(this::planChanged);
@@ -406,7 +414,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
     }
 
     /** Same cells, action, track, install-on and enabled, and nothing that restricts or widens it. */
-    private boolean same(Reader reader, RuleChangeDigest.NewRule planned, CpRule rule, Before before) {
+    private boolean same(CpObjectReader reader, RuleChangeDigest.NewRule planned, CpRule rule, Before before) {
         ObjectNode json = json(rule);
         if (!rule.enabled() || rule.inlineLayer().isPresent() || !showsConditions(json) || negated(json)
                 || !onlyAny(json.path("vpn"))
@@ -462,7 +470,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
      * An old rule with service Any holds whatever stands in the new one, so the proof alone would not see that a chosen
      * service is another port by now. The proof reads the same objects, each once.
      */
-    private void chosenServices(Reader reader) {
+    private void chosenServices(CpObjectReader reader) {
         for (RuleChangeDigest.WriteObject object : order.objects()) {
             if (object.type() != null && object.reusedUid() != null
                     && !asPlanned(reader.object(object.reusedUid()), object)) {
@@ -474,7 +482,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
     }
 
     /** Whether a service cell of the narrowed rule names this service, itself or in a group. */
-    private static boolean inCell(Reader reader, JsonNode cell, String uid) {
+    private static boolean inCell(CpObjectReader reader, JsonNode cell, String uid) {
         if (uids(cell).contains(uid)) {
             return true;
         }
@@ -517,7 +525,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
      * No planned rule wider than the narrowed one, both sides read from the manager now. A chosen service with a protocol
      * handler that the narrowed rule holds itself is inside without a look at what it is.
      */
-    private Verdict contained(Reader reader, Before before) {
+    private Verdict contained(CpObjectReader reader, Before before) {
         Set<String> held = new HashSet<>();
         for (RuleChangeDigest.WriteObject object : order.objects()) {
             if (object.type() != null && object.reusedUid() != null && !negate(before.json(), "service")
@@ -558,13 +566,13 @@ final class CpWriteRun implements VendorDriver.VendorRun {
             Containment.Verdict verdict = proof
                     .prove(new Containment.Rule(cells.get(0), cells.get(1), cells.get(2), conditions));
             if (verdict.state() != Containment.State.INSIDE) {
-                return new Verdict(verdict, reader.unreadable, frame);
+                return new Verdict(verdict, reader.unreadable(), frame);
             }
         }
         return new Verdict(new Containment.Verdict(Containment.State.INSIDE, null, ""), "", frame);
     }
 
-    private static ResolvedObject planned(RuleChangeDigest.WriteObject object) {
+    static ResolvedObject planned(RuleChangeDigest.WriteObject object) {
         String value = object.value();
         return switch (object.type()) {
             case "host" -> ResolvedObject.host(value);
@@ -577,100 +585,15 @@ final class CpWriteRun implements VendorDriver.VendorRun {
         };
     }
 
-    /** W2, each object once per pass of the run. */
-    private final class Reader {
-
-        private final Signed signed;
-        private final boolean followUp;
-        private final Map<String, CpObject> read = new HashMap<>();
-        /** The name of the first object whose content could not be read. */
-        private String unreadable = "";
-
-        private Reader(Signed signed, boolean followUp) {
-            this.signed = signed;
-            this.followUp = followUp;
-        }
-
-        private CpObject object(String uid) {
-            CpObject known = read.get(uid);
-            if (known != null) {
-                return known;
-            }
-            Supplier<Reply<CpObject>> call = () -> reply(signed.client().showObject(signed.session(), uid));
-            CpObject object = need(followUp ? frame.followUp("read an object", "", call)
-                    : frame.read("read an object", "", call));
-            read.put(uid, object);
-            return object;
-        }
-
-        private ResolvedObject resolve(String uid) {
-            return resolve(uid, new HashSet<>());
-        }
-
-        /**
-         * A service the plan chose with its protocol handler, in a new rule: its port, when nothing but the handler says
-         * more. When something does, the proof cannot tell, unless the narrowed rule holds every service.
-         */
-        private ResolvedObject withHandler(String uid) {
-            CpObject object = object(uid);
-            Optional<String> more = CpParsers.notPlainBesideHandler(object.json());
-            String port = text(object.json(), "port");
-            ResolvedObject out = more.isPresent() || port == null ? ResolvedObject.UNKNOWN
-                    : planned(new RuleChangeDigest.WriteObject(object.type(), object.name(), port, uid));
-            more.ifPresent(field -> frame.note("a chosen service holds a field beside its port and handler: " + field));
-            if (out instanceof ResolvedObject.Unknown) {
-                if (unreadable.isEmpty()) {
-                    unreadable = object.name();
-                }
-            } else {
-                fact("T2", "READ_" + object.type().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "_"), "YES");
-            }
-            return out;
-        }
-
-        /** An object of a rule as the rule answer shows it: the manager's Any needs no read. */
-        private ResolvedObject resolve(JsonNode element) {
-            return ANY_TYPE.equals(element.path("type").asText()) ? ResolvedObject.ANY
-                    : resolve(CpParsers.reference(element), new HashSet<>());
-        }
-
-        /** As the plan's proof reads an object: what is not an address or a plain port is unknown. */
-        private ResolvedObject resolve(String uid, Set<String> open) {
-            CpObject object = object(uid);
-            ResolvedObject out = ResolvedObject.UNKNOWN;
-            JsonNode json = object.json();
-            if (ANY_TYPE.equals(object.type())) {
-                out = ResolvedObject.ANY;
-            } else if ("group".equals(object.type()) || "service-group".equals(object.type())) {
-                List<String> members = uids(json.path("members"));
-                if (!members.isEmpty() && open.size() < 16 && open.add(uid)) {
-                    out = new ResolvedObject.Group(members.stream().map(member -> resolve(member, open)).toList());
-                    open.remove(uid);
-                }
-            } else {
-                String value = value(object);
-                if (value != null) {
-                    out = planned(new RuleChangeDigest.WriteObject(object.type(), object.name(), value, null));
-                }
-            }
-            if (object.type().startsWith("service-")) {
-                CpParsers.notPlain(json).ifPresent(field -> frame.note(
-                        "a service holds a field that is not understood as a plain port: " + field));
-            }
-            if (out instanceof ResolvedObject.Unknown && unreadable.isEmpty()) {
-                unreadable = object.name();
-            }
-            fact("T2", "READ_" + object.type().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "_"),
-                    out instanceof ResolvedObject.Unknown ? "NO" : "YES");
-            return out;
-        }
+    private CpObjectReader reader(Signed signed, boolean followUp) {
+        return new CpObjectReader(frame, signed.client(), signed.session(), followUp, this::fact);
     }
 
     // ---- step 7: the new objects --------------------------------------------------------------------------------
 
     /** W1: an existing object with the planned value is used; a name that stands for something else stops the job. */
     private void findObjects(Signed signed) {
-        Reader reader = new Reader(signed, false);
+        CpObjectReader reader = reader(signed, false);
         for (RuleChangeDigest.WriteObject object : newObjects()) {
             int seq = seq("OBJECT", object.name());
             if ("host".equals(object.type()) || "network".equals(object.type())) {
@@ -876,7 +799,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
         CpRuleChangeClient.Found named = need(frame.read("look for the object to settle the answer", object.name(),
                 () -> reply(signed.client().showObjectsNamed(signed.session(), object.name()))));
         List<CpObject> exact = named.objects().stream().filter(found -> found.name().equals(object.name())).toList();
-        if (exact.size() != 1 || !holds(new Reader(signed, false).object(exact.get(0).uid()), object)) {
+        if (exact.size() != 1 || !holds(reader(signed, false).object(exact.get(0).uid()), object)) {
             return Optional.empty();
         }
         return Optional.of(new CpRuleChangeClient.Created(exact.get(0).uid(), false));
@@ -902,7 +825,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
      * planned values, and no new rule wider than the narrowed one.
      */
     private void prove(Signed signed, Before before, boolean published) {
-        Reader reader = new Reader(signed, published);
+        CpObjectReader reader = reader(signed, published);
         List<String> failed = new ArrayList<>();
         Map<String, Boolean> facts = new LinkedHashMap<>();
         CpRule anchor = readRule(signed, before.layer(), order.anchorUid(), published);
@@ -1420,7 +1343,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
     }
 
     /** The value of a new object's kind as the plan writes it; {@code null} when the object holds more or less. */
-    private static String value(CpObject object) {
+    static String value(CpObject object) {
         JsonNode json = object.json();
         return switch (object.type()) {
             case "host" -> filled(json, "ipv6-address") ? null : text(json, "ipv4-address");
@@ -1440,7 +1363,7 @@ final class CpWriteRun implements VendorDriver.VendorRun {
         return object.type().equals(wanted.type()) && wanted.value().equals(value(object));
     }
 
-    private static String text(JsonNode node, String field) {
+    static String text(JsonNode node, String field) {
         JsonNode value = node.path(field);
         return value.isTextual() && !value.asText().isEmpty() ? value.asText() : null;
     }
@@ -1449,11 +1372,11 @@ final class CpWriteRun implements VendorDriver.VendorRun {
         return text(node, field) != null;
     }
 
-    private static boolean negated(JsonNode rule) {
+    static boolean negated(JsonNode rule) {
         return Stream.of("source", "destination", "service", "content").anyMatch(column -> negate(rule, column));
     }
 
-    private static boolean negate(JsonNode rule, String column) {
+    static boolean negate(JsonNode rule, String column) {
         return rule.path(column + "-negate").asBoolean(false);
     }
 
@@ -1465,12 +1388,12 @@ final class CpWriteRun implements VendorDriver.VendorRun {
     }
 
     /** Unrestricted: the manager's own Any alone. */
-    private static boolean onlyAny(JsonNode value) {
+    static boolean onlyAny(JsonNode value) {
         List<JsonNode> elements = elements(value);
         return elements.size() == 1 && ANY_TYPE.equals(elements.get(0).path("type").asText());
     }
 
-    private static List<JsonNode> elements(JsonNode value) {
+    static List<JsonNode> elements(JsonNode value) {
         List<JsonNode> elements = new ArrayList<>();
         if (value.isArray()) {
             value.forEach(elements::add);
@@ -1480,12 +1403,12 @@ final class CpWriteRun implements VendorDriver.VendorRun {
         return elements;
     }
 
-    private static List<String> uids(JsonNode cell) {
+    static List<String> uids(JsonNode cell) {
         return elements(cell).stream().map(element -> Objects.requireNonNullElse(CpParsers.reference(element), ""))
                 .toList();
     }
 
-    private static boolean sameSet(List<String> one, List<String> other) {
+    static boolean sameSet(List<String> one, List<String> other) {
         return new HashSet<>(one).equals(new HashSet<>(other));
     }
 

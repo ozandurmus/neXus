@@ -10,6 +10,7 @@ import java.util.Set;
 
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLiveLines;
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
+import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
 /**
@@ -106,7 +107,72 @@ final class RuleChangeJobView {
                         .map(w -> new RuleChangeJobApi.WriteWarning(w.code(), withheld(w.text()))).toList(),
                 rehearsalFacts, validationLines(liveNotes), answer == null ? null
                         : new RuleChangeJobApi.ValidationAnswer(answer.goOn(), withheld(answer.by()),
-                                withheld(answer.reason()), answer.at()));
+                                withheld(answer.reason()), answer.at()), null);
+    }
+
+    /**
+     * The order of a merge job: the merged rule is its one rule, the old rules stand in the merge part. The items were stored
+     * in run order: the merged rule, then the old rules in policy order.
+     */
+    RuleChangeJobApi.WriteView merge(RuleChangeJobRepository.Write order, MergePlan plan, List<String> openFacts,
+            List<String> liveNotes) {
+        var header = order.header();
+        var item = order.items().stream().filter(i -> "RULE".equals(i.kind())).findFirst().orElseThrow();
+        Map<String, String> words = managerWords(liveNotes);
+        var merged = plan.rule();
+        String action = names == null || ACTIONS.contains(merged.action()) ? merged.action() : WITHHELD;
+        return new RuleChangeJobApi.WriteView(order.rehearsal(), openFacts.isEmpty(), openFacts, withheld(header.requestNumber()),
+                section(plan.place().layer()), plan.place().number(), anchorName(header), header.changeCount(),
+                List.of(new RuleChangeJobApi.WriteRule(ruleName(merged.name()), withheld(merged.comment()), action,
+                        entries(merged.source()), entries(merged.destination()), entries(merged.service()), item.state(),
+                        item.note(), said(words, item))),
+                List.of(), null, plan.warnings().stream()
+                        .map(w -> new RuleChangeJobApi.WriteWarning(w.code(), withheld(w.text()))).toList(),
+                List.of(), List.of(), null, mergePart(order, plan,
+                        RuleChangeWriteService.ordered(header.planJson()).orElseThrow().write().merge(), words, false));
+    }
+
+    /** The order of the take back of a merge. {@code plan}: the merge job's, or null when it cannot be read. */
+    RuleChangeJobApi.TakeBackView takeBackMerge(RuleChangeJobRepository.Write order, RuleChangeDigest.TakeBack covered,
+            MergePlan plan, List<String> liveNotes) {
+        var header = order.header();
+        return new RuleChangeJobApi.TakeBackView(covered.sourceJobId(), withheld(header.requestNumber()),
+                plan == null ? null : section(plan.place().layer()), plan == null ? null : plan.place().number(),
+                anchorName(header), order.items().stream().filter(i -> "RULE".equals(i.kind()))
+                        .map(i -> new RuleChangeJobApi.TakeBackRule(ruleName(i.name()), i.state(), i.note())).toList(),
+                null, List.of(), mergePart(order, plan, covered.merge(), managerWords(liveNotes), true));
+    }
+
+    private RuleChangeJobApi.MergeView mergePart(RuleChangeJobRepository.Write order, MergePlan plan,
+            RuleChangeDigest.Merge merge, Map<String, String> words, boolean takeBack) {
+        var items = order.items().stream().filter(i -> "OLD_RULE".equals(i.kind())).toList();
+        List<RuleChangeJobApi.MergeOldRule> old = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            var item = items.get(i);
+            var ordered = merge.oldRules().get(i);
+            var planned = plan == null ? null : plan.oldRules().get(i);
+            String comment = takeBack
+                    ? RuleChangeTakeBack.commentBefore(ordered.comment(), order.header().labelText()).orElse(null)
+                    : ordered.comment();
+            old.add(new RuleChangeJobApi.MergeOldRule(ordered.uid(), planned == null ? null : planned.number(),
+                    ruleName(ordered.name()), withheld(comment), planned == null ? null : entries(planned.source()),
+                    planned == null ? null : entries(planned.destination()),
+                    planned == null ? null : entries(planned.service()), item.state(), item.note(), said(words, item)));
+        }
+        return new RuleChangeJobApi.MergeView(merge.unionCell(), merge.between().size(), old);
+    }
+
+    private RuleChangeJobApi.WriteCell entries(List<MergePlan.Entry> cell) {
+        return new RuleChangeJobApi.WriteCell(cell.size(), names != null ? null : cell.stream()
+                .map(entry -> new RuleChangeJobApi.WriteEntry(entry.name(), true)).toList());
+    }
+
+    private String section(String layer) {
+        return names == null || layer == null ? layer : names.maskPolicyName("section", layer);
+    }
+
+    private String anchorName(RuleChangeJobRepository.WriteHeader header) {
+        return header.anchorName() == null || header.anchorName().isBlank() ? null : ruleName(header.anchorName());
     }
 
     /**
@@ -136,7 +202,7 @@ final class RuleChangeJobView {
                 names == null || layer == null ? layer : names.maskPolicyName("section", layer),
                 anchor == null ? null : anchor.number(),
                 header.anchorName() == null || header.anchorName().isBlank() ? null : ruleName(header.anchorName()),
-                rules, comment, objects);
+                rules, comment, objects, null);
     }
 
     /** What the manager said to each refused request, by its ledger subject; the last answer counts. */

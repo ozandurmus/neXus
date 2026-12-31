@@ -115,7 +115,14 @@ public final class RuleChangeJobService {
             Supplier<Map<String, String>> delivery, Function<String, Optional<PolicySnapshot>> policies,
             TopologyNamePseudonymizer names, Supplier<Map<String, String>> hostnames,
             Supplier<List<IpamNetworkRepository.Network>> siteNetworks, ProtectedSiteSettingsRepository extras) {
-        return new RuleChangeJobService(jobs, index, delivery, policies, names, hostnames, () -> {
+        return new RuleChangeJobService(jobs, index, delivery, policies, names, hostnames,
+                currentSites(siteNetworks, extras));
+    }
+
+    /** The protected sites as they are when asked; a {@link Refusal} when they cannot be read. */
+    static Supplier<ProtectedSites> currentSites(Supplier<List<IpamNetworkRepository.Network>> siteNetworks,
+            ProtectedSiteSettingsRepository extras) {
+        return () -> {
             try {
                 return ProtectedSites.of(siteNetworks.get(), extras.current()
                         .map(ProtectedSiteSettingsRepository.Stored::extraNetworks).orElse(List.of()));
@@ -123,7 +130,12 @@ public final class RuleChangeJobService {
                 throw new Refusal(503, "PROTECTED_SITES_NOT_READABLE", null,
                         "The protected sites could not be read, so the rules were not checked. Try again.");
             }
-        });
+        };
+    }
+
+    /** What a disabled rule gets at the end of its comment when nobody chose another text. */
+    static String disableText(String jobName) {
+        return "Disabled by Overwatch job " + jobName;
     }
 
     public RuleChangeJobApi.JobList list(boolean masked) {
@@ -443,12 +455,19 @@ public final class RuleChangeJobService {
                 : RuleChangeWriteService.openFacts(jobs, "PAN".equals(part.vendor()), part.managerId(),
                         order.header().layer(), order.header().requestLines(), order.header().planJson());
         var answer = "PAN".equals(part.vendor()) ? jobs.validationAnswer(stored.job().jobId()).orElse(null) : null;
+        if (RuleChangeWriteService.merge(order.header().planJson())) {
+            return view.merge(order, mergePlan(order), open, refusals(stored.job().jobId(), order));
+        }
         return view.write(order, plan(order), open, "PAN".equals(part.vendor())
                 ? rehearsalFacts(stored.job().jobId(), part.managerId(), order, view, answer) : List.of(),
                 "PAN".equals(part.vendor()) ? jobs.liveNotes(stored.job().jobId())
-                        : order.items().stream().anyMatch(item -> "REFUSED".equals(item.state()))
-                                ? jobs.liveNotes(stored.job().jobId(), RuleChangeLiveLines.MANAGER_REFUSAL) : List.of(),
-                answer);
+                        : refusals(stored.job().jobId(), order), answer);
+    }
+
+    /** What the manager said to refused requests; read only when an item is refused. */
+    private List<String> refusals(String jobId, RuleChangeJobRepository.Write order) {
+        return order.items().stream().anyMatch(item -> "REFUSED".equals(item.state()))
+                ? jobs.liveNotes(jobId, RuleChangeLiveLines.MANAGER_REFUSAL) : List.of();
     }
 
     /**
@@ -479,6 +498,10 @@ public final class RuleChangeJobService {
         if (order == null) return null;
         var covered = RuleChangeTakeBack.ordered(order.header().planJson())
                 .orElseThrow(() -> new IllegalStateException("stored rule change record not readable"));
+        if (covered.merge() != null) {
+            return view.takeBackMerge(order, covered, jobs.findWrite(covered.sourceJobId()).map(this::mergePlan).orElse(null),
+                    refusals(jobId, order));
+        }
         EditPlan plan = jobs.findWrite(covered.sourceJobId()).map(this::plan).orElse(null);
         String written = covered.writtenComment();
         String restored = written == null ? null
@@ -487,8 +510,16 @@ public final class RuleChangeJobService {
     }
 
     private EditPlan plan(RuleChangeJobRepository.Write order) {
+        return plan(order, EditPlan.class);
+    }
+
+    private MergePlan mergePlan(RuleChangeJobRepository.Write order) {
+        return plan(order, MergePlan.class);
+    }
+
+    private <T> T plan(RuleChangeJobRepository.Write order, Class<T> type) {
         try {
-            return json.treeToValue(json.readTree(order.header().planJson()).get("plan"), EditPlan.class);
+            return json.treeToValue(json.readTree(order.header().planJson()).get("plan"), type);
         } catch (JsonProcessingException failed) {
             throw new IllegalStateException("stored rule change record not readable", failed);
         }
@@ -584,7 +615,7 @@ public final class RuleChangeJobService {
         int failures = number(asked.stopAfterFailures(), stored == null ? 5 : stored.stopAfterFailures(), 1, 50,
                 "stopAfterFailures");
         String description = asked.description() != null ? asked.description()
-                : stored != null ? stored.description() : "Disabled by Overwatch job " + name;
+                : stored != null ? stored.description() : disableText(name);
         if (description.length() > DESCRIPTION_MAX || description.indexOf(0) >= 0) {
             throw new Refusal(400, "SETTING_OUT_OF_RANGE", "description");
         }

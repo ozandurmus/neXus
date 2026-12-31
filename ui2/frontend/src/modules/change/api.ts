@@ -207,7 +207,7 @@ export interface RuleRunRule {
   readonly batch: number; readonly line: number; readonly uid: string | null; readonly name: string | null;
   readonly state: string; readonly note: string | null;
   /** RULE, or OBJECT or LABEL for those items of a job that writes new rules; absent means RULE. */
-  readonly kind?: "RULE" | "OBJECT" | "LABEL";
+  readonly kind?: "RULE" | "OBJECT" | "LABEL" | "OLD_RULE";
   /** The existing object used in place of creating a new one. */
   readonly usedName?: string | null;
   /** Of a CREATE job only: the UID the manager gave the rule it created again; `uid` stays the old one. */

@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -49,6 +50,7 @@ import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import com.securityexpert.nexus.ui2.platform.policyedit.CellTerm;
 import com.securityexpert.nexus.ui2.platform.policyedit.EditOperation;
 import com.securityexpert.nexus.ui2.platform.policyedit.EditOrder;
+import com.securityexpert.nexus.ui2.platform.policyedit.MergeOrder;
 import com.securityexpert.nexus.ui2.platform.policyedit.NameFormats;
 import com.securityexpert.nexus.ui2.platform.policyedit.Place;
 import com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs;
@@ -163,13 +165,79 @@ class RuleWritingEndToEndTest {
         assertEquals(List.of("rule-above", rule, "rule-wide", "rule-below"), names());
     }
 
+    /**
+     * docs/design/RULE_MERGE_WRITE_CONTRACT_2026_12_30.md from end to end: the rehearsal leaves nothing, the real run writes
+     * the merged rule and disables the old ones, and the take back puts everything back.
+     */
+    @Test
+    void aMergeIsRehearsedPublishedAndTakenBack() {
+        world();
+        String below = manager.running(layer).get(2).uid();
+        String hostA = manager.host("host-tango-a", "192.0.2.11");
+        String hostB = manager.host("host-tango-b", "192.0.2.12");
+        for (var cells : Map.of(anchor, hostA, below, hostB).entrySet()) {
+            manager.references(layer, cells.getKey(), "source", cells.getValue());
+            manager.references(layer, cells.getKey(), "destination", destinationNet);
+            manager.references(layer, cells.getKey(), "service", https);
+        }
+        manager.comment(layer, below, "opened for juliet");
+        var stored = mergeSnapshot(below, hostA, hostB);
+        var write = new RuleChangeWriteService(stores.jobs, stores.settings, () -> Map.of(POLICY, "DELIVERED"),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        var jobs = new RuleChangeJobService(stores.jobs, mock(PolicyRuleIndexRepository.class), Map::of,
+                id -> Optional.empty(), new TopologyNamePseudonymizer(new byte[32]));
+        var service = new RuleChangeRunService(jobs, stores.jobs, stores.runs, stores.settings, null,
+                packages -> List.of(), new TopologyNamePseudonymizer(new byte[32]),
+                new JobWindowPolicy(Clock.fixed(NOW, ZoneOffset.UTC), 360), new RuleChangeLock(true));
+        List<String> before = names();
+        assertEquals("REHEARSAL_REQUIRED", merge(write, stored, false).body().get("code"));
+
+        String rehearsal = made(merge(write, stored, true));
+        var ended = approveAndRun(service, rehearsal);
+        assertEquals("REHEARSAL_NOT_PUBLISHED", ended.reason(), ended.toString());
+        assertEquals(0, count(RuleChangeRequestKind.CP_PUBLISH));
+        assertEquals(before, names());
+        assertEquals(before.size(), manager.candidate(layer).size());
+        assertTrue(running("rule-wide").enabled() && running("rule-below").enabled());
+
+        String real = made(merge(write, stored, false));
+        var published = approveAndRun(service, real);
+        assertEquals("PUBLISHED_NOT_INSTALLED", published.reason(), published.toString());
+        assertEquals(1, count(RuleChangeRequestKind.CP_PUBLISH));
+        assertTrue(published.rules().stream().allMatch(row -> "PROVEN".equals(row.state())), published.rules().toString());
+        String merged = published.rules().get(0).name();
+        assertEquals(List.of("rule-above", merged, "rule-wide", "rule-below"), names());
+        assertEquals(Set.of(hostA, hostB), Set.copyOf(running(merged).source()));
+        assertFalse(running("rule-wide").enabled() || running("rule-below").enabled());
+        assertEquals("opened for juliet Disabled by Overwatch job Merge rules OCO123456", running("rule-below").comments());
+
+        String back = service.followUp(real, new RuleChangeJobApi.FollowUpRequest("TAKE_BACK", null), PERSON).jobId();
+        var returned = approveAndRun(service, back, "not wanted");
+        assertEquals("DONE", returned.state(), returned.toString());
+        assertEquals(before, names());
+        assertTrue(running("rule-wide").enabled() && running("rule-below").enabled());
+        assertEquals("", running("rule-wide").comments());
+        assertEquals("opened for juliet", running("rule-below").comments());
+        assertTrue(service.run(real, false).rules().stream().allMatch(row -> "TAKEN_BACK".equals(row.state())));
+        assertEquals(0, count(RuleChangeRequestKind.CP_SHOW_OBJECTS), "a merge searches no object by name");
+    }
+
+    private static RuleWriteJobs.Answer merge(RuleChangeWriteService write, PolicySnapshot stored, boolean rehearsal) {
+        return write.createMerge(new MergeOrder(List.of("rule-2", "rule-3"), "source", "OCO123456"), stored, List.of(),
+                NameFormats.DEFAULTS, new RuleWriteJobs.Settings(null, null, rehearsal, PERSON));
+    }
+
     // ---- the job ------------------------------------------------------------------------------------------------
 
     private RuleChangeJobApi.RunView approveAndRun(RuleChangeRunService service, String jobId) {
+        return approveAndRun(service, jobId, null);
+    }
+
+    private RuleChangeJobApi.RunView approveAndRun(RuleChangeRunService service, String jobId, String reason) {
         var preview = service.preview(jobId, CREDENTIAL);
         assertFalse(preview.blockers().contains("REHEARSAL_REQUIRED"), preview.blockers().toString());
         var approved = service.approve(jobId, new RuleChangeJobApi.ApproveRequest(preview.digest(), preview.ruleCount(),
-                CREDENTIAL, false, null), PERSON);
+                CREDENTIAL, false, reason), PERSON);
         assertEquals("APPROVED", approved.state());
         execute(approved.engineJobId());
         return service.run(jobId, false);
@@ -258,6 +326,26 @@ class RuleWritingEndToEndTest {
         return new PolicySnapshot(metadata,
                 List.of(new PolicySnapshot.Section("section-1", "Network", "CP access layer", null, List.of(rule))),
                 objects);
+    }
+
+    /** The stored policy with the two rules of the merge as they stand on the manager. */
+    private PolicySnapshot mergeSnapshot(String below, String hostA, String hostB) {
+        var stored = snapshot();
+        var objects = new LinkedHashMap<>(stored.objects());
+        object(objects, hostA, "host-tango-a", "address", "ipv4-address: 192.0.2.11");
+        object(objects, hostB, "host-tango-b", "address", "ipv4-address: 192.0.2.12");
+        var section = stored.sections().get(0);
+        var wide = section.rules().get(0);
+        return new PolicySnapshot(stored.metadata(), List.of(new PolicySnapshot.Section(section.id(), section.name(),
+                section.source(), section.parentRuleId(), List.of(
+                        merging(wide, "rule-2", anchor, 2, "rule-wide", hostA, ""),
+                        merging(wide, "rule-3", below, 3, "rule-below", hostB, "opened for juliet")))), objects);
+    }
+
+    private PolicySnapshot.Rule merging(PolicySnapshot.Rule like, String id, String uid, int number, String name,
+            String source, String comment) {
+        return new PolicySnapshot.Rule(id, uid, number, name, true, cell(source), cell(destinationNet), cell(https),
+                like.application(), like.action(), like.log(), comment, like.extras());
     }
 
     private static void object(Map<String, PolicySnapshot.PolicyObject> objects, String uid, String name, String type,
@@ -378,6 +466,8 @@ class RuleWritingEndToEndTest {
         private final Map<Integer, RuleChangeRunRepository.WriteItem> items = new LinkedHashMap<>();
         private RuleChangeRunRepository.NewApproval approval;
         private boolean used;
+        /** Of a take back: the write job it is made from. */
+        private String source;
     }
 
     private static final class Stores {
@@ -414,6 +504,20 @@ class RuleWritingEndToEndTest {
                 held.put(one.job.jobId(), one);
                 return null;
             }).when(jobs).createWrite(any(), any(), any(), anyString());
+            doAnswer(call -> {
+                Held one = new Held();
+                one.job = call.getArgument(0);
+                one.part = call.getArgument(1);
+                one.write = call.getArgument(2);
+                one.source = call.getArgument(3);
+                Map<Integer, String> uids = call.getArgument(4);
+                for (var item : one.write.items()) {
+                    one.items.put(item.seq(), new RuleChangeRunRepository.WriteItem(item.seq(), item.kind(), item.name(),
+                            item.state(), item.note(), uids.get(item.seq()), item.requestLine(), null));
+                }
+                held.put(one.job.jobId(), one);
+                return null;
+            }).when(jobs).createTakeBack(any(), any(), any(), anyString(), any(), anyString());
             when(jobs.find(anyString())).thenAnswer(call -> Optional.ofNullable(held.get(call.<String>getArgument(0)))
                     .map(one -> new RuleChangeJobRepository.Stored(current(one), List.of(one.part), List.of())));
             when(jobs.findWrite(anyString())).thenAnswer(call -> Optional.ofNullable(held.get(call.<String>getArgument(0)))
@@ -430,9 +534,9 @@ class RuleWritingEndToEndTest {
 
         private void run() {
             when(runs.job(anyString())).thenAnswer(call -> Optional.ofNullable(held.get(call.<String>getArgument(0)))
-                    .map(one -> new RuleChangeRunRepository.RunJob(one.job.jobId(), "WRITE", one.state, 1,
-                            one.job.digest(), 0, 100, "", "GO_ON", 30, 1, null, one.job.selectedRules(), MANAGER, null,
-                            false, one.reason)));
+                    .map(one -> new RuleChangeRunRepository.RunJob(one.job.jobId(), one.job.action(), one.state, 1,
+                            one.job.digest(), 0, 100, "", "GO_ON", 30, 1, null, one.job.selectedRules(), MANAGER,
+                            one.source, false, one.reason)));
             when(runs.approveWrite(any(), any(), anyString(), anyString(), anyString())).thenAnswer(call -> {
                 Held one = held.get(call.<RuleChangeRunRepository.RunJob>getArgument(0).jobId());
                 one.approval = call.getArgument(1);
@@ -467,6 +571,10 @@ class RuleWritingEndToEndTest {
                         call.getArgument(4));
                 return null;
             }).when(runs).reuseWriteItem(anyString(), anyInt(), anyString(), anyString(), anyString());
+            doAnswer(call -> {
+                item(call.getArgument(0), call.getArgument(1), "TAKEN_BACK", call.getArgument(2), null, null);
+                return null;
+            }).when(runs).takenBack(anyString(), anyInt(), anyString());
             when(runs.moveJob(anyString(), anyString(), anyString(), any(), anyString())).thenAnswer(call -> {
                 Held one = held.get(call.<String>getArgument(0));
                 if (!one.state.equals(call.getArgument(1))) {
@@ -521,6 +629,8 @@ class RuleWritingEndToEndTest {
             }).when(copies).store(anyString(), anyInt(), any());
             when(copies.read(anyString(), anyInt())).thenAnswer(call -> Optional
                     .ofNullable(stored.get(call.getArgument(0) + "/" + call.getArgument(1))));
+            when(copies.batchNumbers(anyString())).thenAnswer(call -> stored.containsKey(call.getArgument(0) + "/1")
+                    ? List.of(1) : List.of());
         }
 
         /** As the SQL reads it: the rehearsal of the same order on the manager that ended DONE without a publish. */

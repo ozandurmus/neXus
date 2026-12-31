@@ -174,7 +174,8 @@ public final class RuleChangeJobApi {
      * write job's plan cannot be read.
      */
     public record TakeBackView(String sourceJobId, String requestNumber, String layer, Integer anchorNumber,
-            String anchorName, List<TakeBackRule> rules, TakeBackComment comment, List<WriteObject> objects) {
+            String anchorName, List<TakeBackRule> rules, TakeBackComment comment, List<WriteObject> objects,
+            MergeView merge) {
     }
 
     /** One rule the write job created, with its state in the take back. */
@@ -194,7 +195,23 @@ public final class RuleChangeJobApi {
     public record WriteView(boolean rehearsal, boolean realRunAllowed, List<String> realRunBlockedBy, String requestNumber, String layer,
             Integer anchorNumber, String anchorName, int changes, List<WriteRule> rules, List<WriteObject> objects,
             WriteLabel label, List<WriteWarning> warnings, List<RehearsalFact> rehearsalFacts,
-            List<ValidationLine> validationLines, ValidationAnswer validationAnswer) {
+            List<ValidationLine> validationLines, ValidationAnswer validationAnswer, MergeView merge) {
+    }
+
+    /**
+     * The merge part of a write job that merges rules, or of its take back; null for every other job. The one entry of
+     * {@code rules} is then the merged rule. {@code unionCell}: its one cell that holds the objects of all old rules:
+     * source, destination or service. {@code rulesBetween}: enabled rules between the old ones when the job was made.
+     */
+    public record MergeView(String unionCell, int rulesBetween, List<MergeOldRule> oldRules) {
+    }
+
+    /**
+     * An old rule of a merge, in policy order. {@code comment}: the whole comment the job writes with the disable, in a take
+     * back the one it puts back; null when not known. The number and the cells are null when the plan cannot be read.
+     */
+    public record MergeOldRule(String uid, Integer number, String name, String comment, WriteCell source,
+            WriteCell destination, WriteCell service, String state, String note, String managerWords) {
     }
 
     /** What a person answered to the job's validation warning; {@code goOn} false: stop and take the changes back. */
@@ -250,7 +267,8 @@ public final class RuleChangeJobApi {
     }
 
     /**
-     * {@code kind}: RULE, or OBJECT or LABEL for those items of a job that writes new rules. {@code usedName}: the
+     * {@code kind}: RULE, or OBJECT or LABEL for those items of a job that writes new rules; in a merge RULE is the merged
+     * rule and OLD_RULE each rule it disables. {@code usedName}: the
      * existing object used in place of a new one, else null. {@code createdUid}: of a CREATE job only, the UID the manager
      * gave the rule it created again ({@code uid} stays the old, approved one); null when no accepted create answer holds
      * one, and for every other action. {@code managerWords}: see {@link WriteRule}.

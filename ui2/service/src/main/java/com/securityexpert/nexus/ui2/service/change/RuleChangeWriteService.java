@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -19,10 +20,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.RuleChangeJobRepository;
+import com.securityexpert.nexus.ui2.persistence.rulechange.ProtectedSiteSettingsRepository;
 import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRepository;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import com.securityexpert.nexus.ui2.platform.policyedit.EditOrder;
+import com.securityexpert.nexus.ui2.platform.policyedit.MergeOrder;
 import com.securityexpert.nexus.ui2.platform.policyedit.NameFormats;
 import com.securityexpert.nexus.ui2.platform.policyedit.PanoramaObjects;
 import com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs;
@@ -39,7 +43,8 @@ import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
 /**
  * The job that writes new rules from a narrowing (docs/design/RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md sections 4 and
  * 5): plans the order with {@link EditCompiler}, refuses what may never be written and keeps the rest with the request
- * bodies a run would send. No number refuses: the day number, the job number and a large publish are warnings. It reads stored data and writes Overwatch's own tables only; no manager is contacted.
+ * bodies a run would send. A merge of the merge analysis becomes the same kind of job
+ * (docs/design/RULE_MERGE_WRITE_CONTRACT_2026_12_30.md). No number refuses: the day number, the job number and a large publish are warnings. It reads stored data and writes Overwatch's own tables only; no manager is contacted.
  *
  * <p>A planned body names what does not exist yet: {@code {"newObject": name}} for an object the run creates first and
  * {@code {"asOldRule": names}} for the narrowed rule's own cell; the run puts the UIDs there.</p>
@@ -54,11 +59,31 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
     private final RuleChangeSettingsRepository settings;
     private final Supplier<Map<String, String>> delivery;
     private final Clock clock;
+    private final Supplier<ProtectedSites> sites;
     private final ObjectMapper json = new ObjectMapper();
 
     /** @param delivery by policy id, whether the manager still delivers it */
     public RuleChangeWriteService(RuleChangeJobRepository jobs, RuleChangeSettingsRepository settings,
             Supplier<Map<String, String>> delivery, Clock clock) {
+        this(jobs, settings, delivery, clock, () -> ProtectedSites.NONE);
+    }
+
+    /**
+     * A service whose merges warn about old rules of protected sites.
+     *
+     * @param siteNetworks the IPAM rows of the protected locations that protect
+     */
+    public static RuleChangeWriteService withProtectedSites(RuleChangeJobRepository jobs,
+            RuleChangeSettingsRepository settings, Supplier<Map<String, String>> delivery, Clock clock,
+            Supplier<List<IpamNetworkRepository.Network>> siteNetworks, ProtectedSiteSettingsRepository extras) {
+        return new RuleChangeWriteService(jobs, settings, delivery, clock,
+                RuleChangeJobService.currentSites(siteNetworks, extras));
+    }
+
+    /** @param sites throws {@link RuleChangeJobService.Refusal} when they cannot be read */
+    RuleChangeWriteService(RuleChangeJobRepository jobs, RuleChangeSettingsRepository settings,
+            Supplier<Map<String, String>> delivery, Clock clock, Supplier<ProtectedSites> sites) {
+        this.sites = Objects.requireNonNull(sites);
         this.jobs = Objects.requireNonNull(jobs);
         this.settings = Objects.requireNonNull(settings);
         this.delivery = Objects.requireNonNull(delivery);
@@ -120,10 +145,131 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
         return keep(order, snapshot, plan, objects, labels, asked, name);
     }
 
-    /** Null when the job's name is not usable. */
+    @Override
+    public Answer createMerge(MergeOrder order, PolicySnapshot snapshot, List<CpObjectInventory> inventories,
+            NameFormats formats, RuleWriteJobs.Settings asked) {
+        String name = name("Merge rules " + order.requestNumber(), asked);
+        if (name == null) return nameRefused();
+        MergePlan plan = MergeCompiler.compile(order, snapshot, inventories, formats);
+        if (!plan.refusals().isEmpty()) {
+            return refused(409, "PLAN_REFUSED", "This merge cannot be written: " + plan.refusals().get(0).text());
+        }
+        if (!proven(plan)) {
+            String why = List.of(plan.notWider(), plan.nothingLost()).stream()
+                    .filter(proof -> !"INSIDE".equals(proof.state())).map(EditPlan.Proof::reason).findFirst()
+                    .or(() -> plan.place().inTheWay().stream().map(MergePlan.InTheWay::reason).findFirst())
+                    .orElse("no reason is stored");
+            return refused(409, "CANNOT_TELL", "This merge cannot be proven (CANNOT_TELL), so it is not written: " + why);
+        }
+        var metadata = snapshot.metadata();
+        // The compiler answered for every old rule, so each stands once in the policy and is readable.
+        Map<String, PolicySnapshot.Rule> stored = new LinkedHashMap<>();
+        PolicySnapshot.Section section = null;
+        for (var old : plan.oldRules()) {
+            for (var candidate : snapshot.sections()) {
+                if (PolicySnapshot.outsideSecurityEvaluation(metadata, candidate)) continue;
+                for (var rule : candidate.rules()) {
+                    if (!old.uid().equals(rule.uuid())) continue;
+                    if (section == null) section = candidate;
+                    stored.put(old.uid(), rule);
+                }
+            }
+        }
+        String text = RuleChangeJobService.disableText(name);
+        List<RuleChangeDigest.OldRule> old = new ArrayList<>();
+        for (var rule : stored.values()) {
+            var content = StoredRuleContent.of(snapshot, rule).orElseThrow();
+            old.add(new RuleChangeDigest.OldRule(rule.uuid(), nameOr(rule.name(), rule.uuid()), RuleComparison.digest(content),
+                    content.comment().isEmpty() ? text : content.comment() + " " + text));
+        }
+        var merged = plan.rule();
+        String layer = layer(snapshot, section, plan.place().layer());
+        String anchorUid = plan.place().anchorUid();
+        List<RuleChangeJobRepository.WriteItem> items = new ArrayList<>();
+        Set<String> changeLines = new LinkedHashSet<>();
+        items.add(item(items, "RULE", merged.name(), "W8", body("layer", layer, "position", Map.of("above", anchorUid),
+                "name", merged.name(), "source", asOldRules(merged.source()), "destination", asOldRules(merged.destination()),
+                "service", asOldRules(merged.service()), "action", merged.action(), "track", track(merged.track()),
+                "install-on", merged.installOn(), "enabled", true, "comments", merged.comment()), changeLines));
+        for (var rule : old) {
+            items.add(item(items, "OLD_RULE", rule.name(), "C3", body("layer", layer, "uid", rule.uid(), "enabled", false,
+                    "comments", rule.comment()), changeLines));
+        }
+        List<String> requestLines = RuleChangeRequestLines.merge();
+        var write = new RuleChangeDigest.Write(metadata.sourceId(), metadata.containerName(), order.requestNumber(), anchorUid,
+                old.get(0).contentDigest(), List.of(new RuleChangeDigest.NewRule(merged.name(), anchorUid, merged.comment(),
+                        same(merged.source()), same(merged.destination()), same(merged.service()), merged.action(),
+                        merged.track(), merged.installOn())), List.of(), text, null, List.of(), items.size(), List.of(),
+                new RuleChangeDigest.Merge(order.differingCell(), old, plan.place().betweenUids()));
+
+        List<EditPlan.Notice> notices = new ArrayList<>(plan.warnings());
+        notices.addAll(protectedSites(snapshot, stored.values()));
+        var kept = new MergePlan(plan.policyCollectedAt(), plan.objectsCollectedAt(), plan.state(), merged, plan.oldRules(),
+                plan.place(), plan.notWider(), plan.nothingLost(), notices, plan.refusals());
+        Map<String, String> digestSettings = RuleChangeDigest.writeSettings(Boolean.toString(asked.rehearsal()), MERGE_LEVEL);
+        String planJson = write(Map.of("plan", kept, "settings", digestSettings, "write", stored(write)));
+        if (!asked.rehearsal()) {
+            List<String> open = openFacts(jobs, false, metadata.sourceId(), layer, requestLines, planJson);
+            if (!open.isEmpty()) return refused(409, rehearsalCode(open), String.join(" ", open));
+        }
+        List<Map<String, String>> warnings = new ArrayList<>(notices.stream()
+                .map(w -> Map.of("code", w.code(), "subject", w.subject(), "text", w.text())).toList());
+        return store(asked, snapshot, new Ready(name, order.requestNumber(), MERGE_LEVEL, layer, old.get(0).name(), write,
+                RuleChangeDigest.write(null, digestSettings, requestLines, write), requestLines, planJson, items,
+                write.touchedRules(), 1, 0, 0), warnings);
+    }
+
+    /** A merge has no narrowing level; the record needs one of its closed words. */
+    private static final String MERGE_LEVEL = "EXACT";
+
+    private static boolean proven(MergePlan plan) {
+        return plan.state() == MergePlan.State.PROVEN && "INSIDE".equals(plan.notWider().state())
+                && "INSIDE".equals(plan.nothingLost().state()) && plan.place().state() == MergePlan.PlaceState.SAFE;
+    }
+
+    /** Every cell of a merged rule holds objects of the old rules; the run puts their UIDs there. */
+    private static List<Object> asOldRules(List<MergePlan.Entry> cell) {
+        return cell.stream().map(entry -> (Object) Map.of("asOldRule", List.of(entry.name()))).toList();
+    }
+
+    private static List<String> same(List<MergePlan.Entry> cell) {
+        return cell.stream().map(entry -> "same:" + entry.name()).toList();
+    }
+
+    /** An old rule that touches a protected site warns, and so do sites that cannot be read. */
+    private List<EditPlan.Notice> protectedSites(PolicySnapshot snapshot, Collection<PolicySnapshot.Rule> rules) {
+        ProtectedSites.OfPolicy judged;
+        try {
+            judged = sites.get().new OfPolicy(snapshot);
+        } catch (RuleChangeJobService.Refusal unreadable) {
+            return List.of(new EditPlan.Notice("PROTECTED_SITES_NOT_READ", "protected-sites",
+                    "The protected sites could not be read, so it is not known whether an old rule touches one."));
+        }
+        List<EditPlan.Notice> notices = new ArrayList<>();
+        for (var rule : rules) {
+            judged.matches(rule).stream().findFirst().ifPresent(match -> notices.add(new EditPlan.Notice(
+                    RuleChangeCheck.PROTECTED_SITE_NETWORK, rule.uuid(), "Old rule " + nameOr(rule.name(), rule.uuid())
+                            + " touches a protected site: " + match.object() + " is in " + match.network()
+                            + (match.location() == null ? "" : " (" + match.location() + ")") + ".")));
+        }
+        return notices;
+    }
+
+    /** The order as it is stored. A part that is not used is left out: an earlier rehearsal still matches its real run. */
+    private ObjectNode stored(RuleChangeDigest.Write write) {
+        ObjectNode stored = json.valueToTree(write);
+        if (write.scopes().isEmpty()) stored.remove("scopes");
+        if (write.merge() == null) stored.remove("merge");
+        return stored;
+    }
+
     private static String name(EditOrder order, RuleWriteJobs.Settings asked) {
-        String name = asked.name() == null || asked.name().isBlank()
-                ? "Write rules " + order.origin().requestNumber() : asked.name().strip();
+        return name("Write rules " + order.origin().requestNumber(), asked);
+    }
+
+    /** Null when the job's name is not usable. */
+    private static String name(String standard, RuleWriteJobs.Settings asked) {
+        String name = asked.name() == null || asked.name().isBlank() ? standard : asked.name().strip();
         return name.length() > RuleChangeJobService.NAME_MAX || name.indexOf(0) >= 0 ? null : name;
     }
 
@@ -152,7 +298,6 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
         var label = plan.labels().stream().findFirst().orElse(null);
         int changes = plan.newObjects().size() + toWrite.size() + (label != null && label.changed() ? 1 : 0);
         var metadata = snapshot.metadata();
-        Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
         // The compiler answered for every anchor it planned above, so the rule is there and readable.
         String anchorUid = plan.rules().get(0).place().anchorUid();
         if (plan.rules().stream().anyMatch(rule -> !anchorUid.equals(rule.place().anchorUid()))) {
@@ -204,10 +349,7 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
         Map<String, String> digestSettings = RuleChangeDigest.writeSettings(Boolean.toString(asked.rehearsal()),
                 asked.level());
         String digest = RuleChangeDigest.write(null, digestSettings, requestLines, write);
-        ObjectNode stored = json.valueToTree(write);
-        // Check Point's stored order has no scopes: a rehearsal made before this field still matches its real run.
-        if (write.scopes().isEmpty()) stored.remove("scopes");
-        String planJson = write(Map.of("plan", plan, "settings", digestSettings, "write", stored));
+        String planJson = write(Map.of("plan", plan, "settings", digestSettings, "write", stored(write)));
         List<Map<String, String>> warnings = new ArrayList<>(plan.warnings().stream()
                 .map(w -> Map.of("code", w.code(), "subject", w.subject(), "text", w.text())).toList());
         if (!asked.rehearsal()) {
@@ -215,43 +357,65 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
             List<String> open = openFacts(jobs, paloAlto, metadata.sourceId(), layer, requestLines, planJson);
             if (!open.isEmpty()) return refused(409, rehearsalCode(open), String.join(" ", open));
         }
+        int rules = plan.rules().size();
+        return store(asked, snapshot, new Ready(name, order.origin().requestNumber(), asked.level(), layer, anchor.name(),
+                write, digest, requestLines, planJson, items, rules, toWrite.size(), rules - toWrite.size(),
+                plan.newObjects().size()), warnings);
+    }
+
+    /**
+     * An order that may be kept.
+     *
+     * @param rules    the number a person types at the approval
+     * @param newRules the rules the run creates; only these count against the numbers
+     */
+    private record Ready(String name, String requestNumber, String level, String layer, String anchorName,
+            RuleChangeDigest.Write write, String digest, List<String> requestLines, String planJson,
+            List<RuleChangeJobRepository.WriteItem> items, int rules, int newRules, int alreadyThere, int newObjects) {
+    }
+
+    private Answer store(RuleWriteJobs.Settings asked, PolicySnapshot snapshot, Ready ready,
+            List<Map<String, String>> warnings) {
+        var metadata = snapshot.metadata();
+        boolean paloAlto = "PAN".equals(metadata.vendor());
+        Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
         List<RuleChangeJobApi.WriteWarning> numbers = new ArrayList<>();
         int limit = settings.dailyRuleLimit(metadata.sourceId());
         int written = jobs.newRulesWritten(metadata.sourceId(), startOfDay(now));
-        if (written + toWrite.size() > limit) numbers.add(dayWarning(limit, written, toWrite.size()));
+        if (written + ready.newRules() > limit) numbers.add(dayWarning(limit, written, ready.newRules()));
         if (!asked.rehearsal()) {
             int step = settings.jobRuleLimit(metadata.sourceId());
-            if (toWrite.size() > step) numbers.add(stepWarning(step, toWrite.size()));
+            if (ready.newRules() > step) numbers.add(stepWarning(step, ready.newRules()));
         }
-        sizeWarning(changes, paloAlto).ifPresent(numbers::add);
+        sizeWarning(ready.write().changes(), paloAlto).ifPresent(numbers::add);
         numbers.forEach(w -> warnings.add(Map.of("code", w.code(), "subject", "", "text", w.text())));
 
         String jobId = UUID.randomUUID().toString();
         String at = now.toString();
-        var job = new RuleChangeJobRepository.Job(jobId, name, WRITE, "CHECKED", 1, null, null, List.of(), 0, 100, "",
-                "GO_ON", 30, 1, null, digest, 0, plan.rules().size(), 1, "[]", at, at, at, null);
+        var job = new RuleChangeJobRepository.Job(jobId, ready.name(), WRITE, "CHECKED", 1, null, null, List.of(), 0, 100, "",
+                "GO_ON", 30, 1, null, ready.digest(), 0, ready.rules(), 1, "[]", at, at, at, null);
         var part = new RuleChangeJobRepository.Part(1, metadata.id(), paloAlto ? "PAN" : "CP", metadata.sourceId(),
                 metadata.sourceName(), metadata.containerName(), metadata.name(), metadata.collectedAt(),
                 snapshot.ruleComplete(), delivery.get().getOrDefault(metadata.id(), "UNKNOWN"));
-        var header = new RuleChangeJobRepository.WriteHeader(order.origin().requestNumber(), asked.level(), layer,
-                anchorUid, anchor.name(), RuleComparison.digest(content), write.labelText(), changes, requestLines,
-                planJson);
-        jobs.createWrite(job, part, new RuleChangeJobRepository.Write(asked.rehearsal(), header, items), asked.actor());
+        var header = new RuleChangeJobRepository.WriteHeader(ready.requestNumber(), ready.level(), ready.layer(),
+                ready.write().anchorUid(), ready.anchorName(), ready.write().anchorDigest(), ready.write().labelText(),
+                ready.write().changes(), ready.requestLines(), ready.planJson());
+        jobs.createWrite(job, part, new RuleChangeJobRepository.Write(asked.rehearsal(), header, ready.items()), asked.actor());
 
         Map<String, Object> answer = new LinkedHashMap<>();
         answer.put("jobId", jobId);
-        answer.put("name", name);
+        answer.put("name", ready.name());
         answer.put("action", WRITE);
         answer.put("state", "CHECKED");
         answer.put("rehearsal", asked.rehearsal());
-        answer.put("ruleCount", plan.rules().size());
-        answer.put("newRules", toWrite.size());
-        answer.put("alreadyThere", plan.rules().size() - toWrite.size());
-        answer.put("newObjects", plan.newObjects().size());
-        answer.put("changes", changes);
-        answer.put("digest", digest);
-        answer.put("requestLines", requestLines);
-        answer.put("items", items.stream().map(i -> {
+        answer.put("ruleCount", ready.rules());
+        answer.put("newRules", ready.newRules());
+        answer.put("alreadyThere", ready.alreadyThere());
+        answer.put("newObjects", ready.newObjects());
+        answer.put("changes", ready.write().changes());
+        answer.put("digest", ready.digest());
+        answer.put("requestLines", ready.requestLines());
+        answer.put("items", ready.items().stream().map(i -> {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("seq", i.seq());
             row.put("kind", i.kind());
@@ -297,6 +461,13 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
             Map<String, String> settings = RuleChangeDigest.writeSettings(
                     stored.path("settings").path("rehearsal").asText(), stored.path("settings").path("level").asText());
             boolean proven = stored.path("plan").path("rules").isArray();
+            if (write.merge() != null) {
+                JsonNode plan = stored.path("plan");
+                proven = "PROVEN".equals(plan.path("state").asText())
+                        && "INSIDE".equals(plan.path("notWider").path("state").asText())
+                        && "INSIDE".equals(plan.path("nothingLost").path("state").asText())
+                        && "SAFE".equals(plan.path("place").path("state").asText());
+            }
             for (JsonNode rule : stored.path("plan").path("rules")) {
                 proven &= "INSIDE".equals(rule.path("notWider").path("state").asText());
             }
@@ -304,6 +475,11 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
         } catch (JsonProcessingException unreadable) {
             return Optional.empty();
         }
+    }
+
+    /** Whether a stored write job merges rules. */
+    static boolean merge(String planJson) {
+        return ordered(planJson).map(order -> order.write().merge() != null).orElse(false);
     }
 
     private static Answer refused(int status, String code, String message) {
