@@ -28,7 +28,7 @@ public final class CheckPointPolicyCollector {
     private final PolicyCollectionRepository repository;
     /** Domains a scheduled run may collect changed-only; read once so an invalid setting fails at construction. */
     final CpChangedOnlyDomains changedOnly;
-    private final Duration jobTimeout;
+    final Duration jobTimeout;
     private final Duration readTimeout;
     private final Duration restartBackoff;
     final int packagePageSize;
@@ -238,7 +238,12 @@ public final class CheckPointPolicyCollector {
             List<PolicySnapshot> snapshots = new ArrayList<>();
             Map<String, String> objectDomains = new LinkedHashMap<>();
             boolean found = request.domainRef().isEmpty();
-            for (JsonNode domain : domains.path("objects")) {
+            var first = new CpInventoryFirst(jobTimeout);
+            // The Global domain goes first: every customer domain's mapping may read its objects.
+            List<JsonNode> ordered = new ArrayList<>();
+            domains.path("objects").forEach(ordered::add);
+            if (!request.onePolicy()) ordered.sort(Comparator.comparing(d -> !isGlobalDomain(d.path("name").asText(""))));
+            for (JsonNode domain : ordered) {
                 String domainUid = required(domain, "uid"), domainName = required(domain, "name");
                 String container = ref(request.sourceId(), domainUid);
                 if (!request.domainRef().isEmpty() && !container.equals(request.domainRef())) continue;
@@ -270,6 +275,12 @@ public final class CheckPointPolicyCollector {
                 } else layerEndsNotRead(reuse, container, PolicyCollectionTrace.failure("POLICY_GATE_UNAVAILABLE"));
                 List<PolicySnapshot> reused = reuse.decide(container, signal);
                 objectDomains.put(container, domainName);
+                if (!request.onePolicy() && isGlobalDomain(domainName)) {
+                    if (session == null) session = connect(run, deadline, lease);
+                    while (!readObjectsFirst(session, request.sourceId(), container, domainName, first, domainGap, deadline, lease)) {
+                        transport.disconnect(session); session = null; session = connect(run, deadline, lease);
+                    }
+                }
                 if (reused != null) {
                     for (PolicySnapshot snapshot : reused) domainPublish.accept(snapshot);
                     snapshots.addAll(reused); continue;
@@ -289,6 +300,11 @@ public final class CheckPointPolicyCollector {
                 List<JsonNode> chosen = chosenPackages(request, domainUid, packages, domainFailure);
                 reuse.planned(container, chosen.size());
                 PolicyCollectionTrace.packages(chosen.size());
+                // This domain's stale object lists are read before its policies are mapped against them.
+                if (!request.onePolicy() && !chosen.isEmpty())
+                    while (!readObjectsFirst(session, request.sourceId(), container, domainName, first, domainGap, deadline, lease)) {
+                        transport.disconnect(session); session = null; session = connect(run, deadline, lease);
+                    }
                 Set<String> seen = new HashSet<>();
                 for (JsonNode policy : chosen) {
                     String uid = required(policy, "uid"), name = required(policy, "name");
@@ -347,9 +363,10 @@ public final class CheckPointPolicyCollector {
             if (!found) throw failure();
             // A one-policy read takes the objects its rulebases carry; the domain-wide inventory belongs to the domain read.
             if (request.onePolicy()) objectDomains.clear();
+            first.finish();
             for (var domain : objectDomains.entrySet()) {
                 if (session == null) session = connect(run, deadline, lease);
-                try { collectObjects(session, request.sourceId(), domain.getKey(), domain.getValue(), deadline, lease); }
+                try { collectObjects(session, request.sourceId(), domain.getKey(), domain.getValue(), first, deadline, lease); }
                 catch (com.securityexpert.nexus.ui2.persistence.policy.PolicyDatabaseFailure unavailable) {
                     domainGap.accept(new CollectionFailure(domain.getKey(), "POLICY_DB_INVENTORY_WRITE_FAILED"));
                 }
@@ -499,14 +516,56 @@ public final class CheckPointPolicyCollector {
 
     void collectObjects(TransportSession session, String source, String container, String domain,
             long deadline, BooleanSupplier lease) {
+        collectObjects(session, source, container, domain, new CpInventoryFirst(jobTimeout), deadline, lease);
+    }
+
+    /** The pass after the policies: every type not already read ahead of them. */
+    private void collectObjects(TransportSession session, String source, String container, String domain,
+            CpInventoryFirst first, long deadline, BooleanSupplier lease) {
         for (String type : CpPolicyGates.OBJECT_TYPES) {
-            if (reuseObjects(source, container, type)) continue;
+            if (first.claimed(container, type) || reuseObjects(source, container, type)) continue;
             if (!collectObjectsEnabled() || type.equals("gateways-and-servers") && isGlobalDomain(domain)) {
                 storeObjects(source, container, type, List.of(), 0, 0, "UNSUPPORTED", "COLLECTION_SKIPPED", deadline, lease);
                 continue;
             }
-            readObjectType(session, source, container, domain, type, false, deadline, lease);
+            readObjectType(session, source, container, domain, type, false, Runnable::run, deadline, lease);
         }
+    }
+
+    /**
+     * The domain's stale object lists, read before its policies are mapped. What needs no request (a fresh or a skipped
+     * type) is left to the pass after the policies. False when the shell broke and types remain: replace the session and
+     * call again.
+     */
+    private boolean readObjectsFirst(TransportSession session, String source, String container, String domain,
+            CpInventoryFirst first, Consumer<CollectionFailure> gaps, long deadline, BooleanSupplier lease) {
+        if (!collectObjectsEnabled()) return true;
+        for (String type : CpPolicyGates.OBJECT_TYPES) {
+            if (type.equals("gateways-and-servers") && isGlobalDomain(domain)) continue;
+            if (!first.open()) return true;
+            if (first.claimed(container, type)) continue;
+            long started = nanoTime.getAsLong();
+            try {
+                first.claim(container, type);
+                if (reuseObjects(source, container, type)) continue;
+                RuntimeException gap = readObjectType(session, source, container, domain, type, false,
+                    write -> first.record(() -> {
+                        try { write.run(); }
+                        catch (com.securityexpert.nexus.ui2.persistence.policy.PolicyDatabaseFailure unavailable) {
+                            gaps.accept(new CollectionFailure(container, "POLICY_DB_INVENTORY_WRITE_FAILED"));
+                        }
+                    }), deadline, lease);
+                if (gap != null && CpPolicyParallelCollection.retryable(gap)
+                        && !type.equals(CpPolicyGates.OBJECT_TYPES.get(CpPolicyGates.OBJECT_TYPES.size() - 1))) return false;
+            } catch (com.securityexpert.nexus.ui2.persistence.policy.PolicyDatabaseFailure unavailable) {
+                gaps.accept(new CollectionFailure(container, "POLICY_DB_INVENTORY_WRITE_FAILED"));
+                CpPolicyGates.OBJECT_TYPES.forEach(rest -> first.claim(container, rest));
+                return true;
+            } finally {
+                first.spent(nanoTime.getAsLong() - started);
+            }
+        }
+        return true;
     }
 
     /**
@@ -514,7 +573,7 @@ public final class CheckPointPolicyCollector {
      * {@code keepWholeList} and the stored list of this type was read whole: that one then stays.
      */
     private RuntimeException readObjectType(TransportSession session, String source, String container, String domain,
-            String type, boolean keepWholeList, long deadline, BooleanSupplier lease) {
+            String type, boolean keepWholeList, Consumer<Runnable> incomplete, long deadline, BooleanSupplier lease) {
         long started = nanoTime.getAsLong();
         PackagePages listing = new PackagePages(50, "objects").begin(started);
         int offset = 0;
@@ -535,8 +594,10 @@ public final class CheckPointPolicyCollector {
         } catch (RuntimeException gap) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(gap);
             if (PolicyCollectionTrace.fatal(gap)) throw gap;
-            if (!keepWholeList || !repository.inventoryResolved(source, container, type))
-                storeIncompleteObjects(source, container, type, listing, nanoTime.getAsLong() - started, gap, deadline, lease);
+            if (!keepWholeList || !repository.inventoryResolved(source, container, type)) {
+                long elapsed = nanoTime.getAsLong() - started;
+                incomplete.accept(() -> storeIncompleteObjects(source, container, type, listing, elapsed, gap, deadline, lease));
+            }
             return gap;
         }
     }
@@ -573,7 +634,7 @@ public final class CheckPointPolicyCollector {
                 if (!collectObjectsEnabled()) { unread.add(new CollectionFailure(type, "COLLECTION_SKIPPED")); continue; }
                 if (session == null) session = connect(run, deadline, lease);
                 RuntimeException gap;
-                try { gap = readObjectType(session, request.sourceId(), request.domainRef(), domainName, type, true, deadline, lease); }
+                try { gap = readObjectType(session, request.sourceId(), request.domainRef(), domainName, type, true, Runnable::run, deadline, lease); }
                 catch (com.securityexpert.nexus.ui2.persistence.policy.PolicyDatabaseFailure unavailable) {
                     unread.add(new CollectionFailure(type, "POLICY_DB_INVENTORY_WRITE_FAILED")); continue;
                 }
