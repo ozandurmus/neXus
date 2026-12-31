@@ -1298,3 +1298,22 @@ it("offers no one-time config-log re-read button or dialog, for any source or ro
   await screen.findByRole("group", { name: "Policy source" });
   expect(screen.queryByRole("button", { name: /Re-read Panorama change log/ })).toBeNull();
 });
+
+it("says that object contents are missing when the object inventory was too old at the read", async () => {
+  const provenance = { resolvedObjects: 0, oldestCollectedAt: null, tooOldMissing: 3, tooOldCollectedAt: "2026-09-28T06:00:00Z" };
+  mockFetch({ ...page, metadata: { ...metadata, vendor: "CP", inventoryProvenance: provenance } }); mount(); await navigate();
+  const note = await screen.findByRole("status", { name: "Object inventory note" });
+  expect(note).toHaveTextContent("Contents of 3 objects are missing, probably because the object inventory was older than 48 hours when this policy was read (inventory of ");
+  expect(note).toHaveTextContent("2026-09-28");
+  expect(note).toHaveTextContent("Checks by address do not see the members of these objects.");
+  expect(note).toHaveTextContent("run Full refresh on the management server");
+});
+it.each([
+  ["a snapshot without the fields", { resolvedObjects: 4, oldestCollectedAt: "2026-09-30T06:00:00Z" }],
+  ["a count of zero", { resolvedObjects: 4, oldestCollectedAt: null, tooOldMissing: 0, tooOldCollectedAt: null }],
+  ["no provenance", undefined],
+])("has no object inventory note for %s", async (_name, inventoryProvenance) => {
+  mockFetch({ ...page, metadata: { ...metadata, inventoryProvenance } }); mount(); await navigate();
+  await screen.findByRole("region", { name: "Policy rulebase" });
+  expect(screen.queryByRole("status", { name: "Object inventory note" })).toBeNull();
+});
