@@ -9,6 +9,7 @@ import { DEFAULT_POLICY_UNUSED_DAYS } from "../src/auth/policyScheduleSettingsAp
 import {
   DEFAULT_UNUSED_DAYS, UNUSED_DAY_PILLS, basketKey, buildBasketItem, disabledObservation,
   loadBasket, loadSavedProposals, queueNotEvaluable, ruleKeyOf, savedProposalsKey, upsertBasketItems,
+  defaultOptionForInsight, offeredOptionsForInsight,
 } from "../src/product-modules/policy/policyInsightActions";
 import type {
   InsightGrade,
@@ -754,6 +755,30 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     expect(within(inspTable).getAllByRole("row")).toHaveLength(2);
     expect(inspTable).toHaveTextContent("#601 RULE-ALPHA-601 → above #20 RULE-ALPHA-020");
     expect(inspTable).toHaveTextContent("Verdict-safe, inspection changes");
+  });
+
+  it("counts a narrowed pair beside the merges and offers neither a tick nor a merge action for it", async () => {
+    const narrowed = makeInsight("i5-narrow", "I5", "PROVEN", "r610", 610, "RULE-ALPHA-610", {
+      rules: [
+        { ruleId: "r610", number: 610, name: "RULE-ALPHA-610", insightRole: "subject" },
+        { ruleId: "r611", number: 611, name: "RULE-ALPHA-611", insightRole: "merged" },
+      ],
+      counter: { mergeResult: "NARROW_ABOVE_WIDE", differingCell: "source" },
+    });
+    expect(offeredOptionsForInsight(narrowed)).toEqual(["KEEP_WITH_REASON"]);
+    expect(defaultOptionForInsight(narrowed)).toBe("KEEP_WITH_REASON");
+    expect(buildBasketItem(narrowed, defaultOptionForInsight(narrowed)).optionKind).toBe("KEEP_WITH_REASON");
+
+    mountTab({ pageFactory: () => buildPage([...allFixtureInsights, narrowed]) });
+    const strip = await screen.findByRole("region", { name: "Action queues" });
+    expect(strip.querySelector('[data-queue-card="reorder"]')).toHaveTextContent("2 moves · 1 merge · 1 narrowed");
+    fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="reorder"]')!);
+    const table = screen.getByRole("table", { name: "Policy insights" });
+    expect(within(table).getAllByRole("row")).toHaveLength(5);
+    const row = within(table).getByText("Narrowed, not a merge").closest("tr")!;
+    expect(row).toHaveTextContent("#610 RULE-ALPHA-610 inside wider #611 RULE-ALPHA-611");
+    expect(within(row).queryByRole("checkbox")).toBeNull();
+    expect(document.querySelector("[data-select-all-queue]")).toHaveTextContent("Select all 3 reorder and merge candidates in queue");
   });
 
   it("Lane R-6: every queue toolbar and the All insights view carry the one-click report buttons for that queue", async () => {

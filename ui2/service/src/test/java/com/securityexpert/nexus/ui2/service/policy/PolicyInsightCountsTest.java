@@ -48,7 +48,7 @@ class PolicyInsightCountsTest {
         for (var i : insights) { byType.merge(i.type(), 1, Integer::sum); byGrade.merge(i.grade(), 1, Integer::sum); }
         return new PolicyInsights.Report(counts, insights, byType, byGrade, true, "2026-12-01T00:00:00Z",
             new PolicyInsights.UnionCover(1, 0, 0, union), new PolicyInsights.PartialShadow(1, 0, 0, 0, partial),
-            new PolicyInsights.Merge(1, 0, 0, 0, 0, 0, 0, 0, merge), new PolicyInsights.SafeReorder(1, 0, 0, 0, 0, 0, 0, reorder), ne);
+            new PolicyInsights.Merge(1, 0, 0, 0, 0, 0, 0, 0, 0, merge), new PolicyInsights.SafeReorder(1, 0, 0, 0, 0, 0, 0, reorder), ne);
     }
 
     /** A Palo Alto-shaped report touching every card, sub-kind and not-evaluable path. */
@@ -291,7 +291,9 @@ class PolicyInsightCountsTest {
           for (var x : r.safeReorder().notEvaluable()) ne.total += ((Number) x.get("rules")).intValue();
           for (var x : r.merge().notEvaluable()) ne.total += ((Number) x.get("rules")).intValue();
           ne.pkg(t); int rows = n.apply(t, notNe);
-          out.add(new LiveCard("reorder", ne.whole ? null : rows, rows, ne.count(), Map.of("moves", n.apply(Set.of("I7"), notNe), "merges", n.apply(Set.of("I5"), notNe)))); }
+          java.util.function.Predicate<PolicyInsights.Insight> narrow = i -> "NARROW_ABOVE_WIDE".equals(i.counter().get("mergeResult"));
+          out.add(new LiveCard("reorder", ne.whole ? null : rows, rows, ne.count(), Map.of("moves", n.apply(Set.of("I7"), notNe),
+              "merges", n.apply(Set.of("I5"), notNe.and(narrow.negate())), "narrowed", n.apply(Set.of("I5"), notNe.and(narrow))))); }
         return out;
     }
 

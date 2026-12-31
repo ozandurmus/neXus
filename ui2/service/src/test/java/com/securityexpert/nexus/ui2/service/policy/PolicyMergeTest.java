@@ -49,7 +49,7 @@ class PolicyMergeTest {
 
     static void assertPartsSumToEvaluated(PolicyMerge.Result result) {
         assertEquals(result.evaluated(), result.candidates() + result.alreadyShadowed() + result.differsInSeveralCells()
-            + result.differentEffect() + result.differentInstallOn() + result.anchorBlocked() + result.notProven());
+            + result.differentEffect() + result.differentInstallOn() + result.anchorBlocked() + result.notProven() + result.narrowAboveWide());
     }
 
     static void assertUnionBoxProperty(PolicySnapshot snapshot, Section section, PolicyMerge.Pair pair) {
@@ -347,7 +347,7 @@ class PolicyMergeTest {
         assertEquals(block.path("evaluated").asInt(),
             block.path("candidates").asInt() + block.path("alreadyShadowed").asInt() + block.path("differsInSeveralCells").asInt()
                 + block.path("differentEffect").asInt() + block.path("differentInstallOn").asInt()
-                + block.path("anchorBlocked").asInt() + block.path("notProven").asInt());
+                + block.path("anchorBlocked").asInt() + block.path("notProven").asInt() + block.path("narrowAboveWide").asInt());
         assertEquals(body, mapper.valueToTree(query.insights(snapshot, 0, "I5", "", 90).body()), "cached per snapshot instance");
 
         JsonNode masked = mapper.valueToTree(PolicyPrivacy.mask(mapper.convertValue(query.insights(snapshot, 0, "I5", "", 90).body(), Map.class), "", names, ips));
@@ -489,7 +489,7 @@ class PolicyMergeTest {
             PolicyUnionCoverTest.panRule("u2", 1, "allow", List.of("any"), List.of("any"), "other", "other", "any", Map.of()),
             PolicyUnionCoverTest.PAN_WORLD_EXT, PolicyUnionCoverTest.PAN_WORLD_EXT));
 
-        for (int trial = 0; trial < 300; trial++) {
+        for (int trial = 0; trial < 1_200; trial++) {
             var realized = PolicyUnionCoverTest.panRealize(
                 PolicyUnionCoverTest.randomPanRulebase(random, trial % 2 == 0, trial % 4 == 0));
             var items = realized.items();
@@ -524,6 +524,10 @@ class PolicyMergeTest {
                     }
                     case PolicyMerge.ALREADY_SHADOWED -> assertTrue(pts.get(a.rule().id()).containsAll(pts.get(b.rule().id())));
                     case PolicyMerge.DIFFERS_IN_SEVERAL_CELLS -> assertFalse(pts.get(a.rule().id()).containsAll(pts.get(b.rule().id())));
+                    case PolicyMerge.NARROW_ABOVE_WIDE -> {
+                        assertTrue(pts.get(b.rule().id()).containsAll(pts.get(a.rule().id())), "the first lies inside the second: trial " + trial);
+                        assertFalse(pts.get(a.rule().id()).containsAll(pts.get(b.rule().id())));
+                    }
                     case PolicyMerge.MERGE_CANDIDATE -> {
                         candidates++;
                         assertFalse(a.anchor() || b.anchor());

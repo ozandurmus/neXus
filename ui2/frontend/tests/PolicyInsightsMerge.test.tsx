@@ -179,3 +179,40 @@ it("says an I5 whose budget ran out is not proven, claims nothing and never labe
     warning: gradeWarning("NOT_EVALUABLE"),
   });
 });
+
+/** PO 2026-12-30: rule #1 lies entirely inside the wider rule #2 below it. A finding, never a merge. */
+const i5Narrowed: PolicyInsight = {
+  ...i5Source,
+  insightId: "55555555-5555-5555-5555-555555555557",
+  evidence: ["The first rule lies entirely inside the second rule below it in every match cell, with the same effect and install-on."],
+  counter: { mergeResult: "NARROW_ABOVE_WIDE", differingCell: "source" },
+};
+
+it("shows a narrowed pair with its own words, side by side, with no merge button and no merged rule", async () => {
+  const suggestion = "Narrowed: #1 lies entirely inside the wider rule #2 below it. Do not merge them; that would bring the wide permission back. Watch what still hits #2, then disable #2.";
+  expect(insightSuggestion(i5Narrowed)).toBe(suggestion);
+  expect(suggestion).not.toMatch(/safe/i);
+  expect(suggestedActions(i5Narrowed)).toEqual([]);
+
+  mount({ ...mergePage, insights: [i5Narrowed], merge: { ...mergePage.merge!, candidates: 0, narrowAboveWide: 1 } },
+    { ...mergeDetail, insight: i5Narrowed });
+  const table = await screen.findByRole("table", { name: "Policy insights" });
+  const row = within(table).getAllByRole("row")[1];
+  expect(row).toHaveTextContent("I5 · Narrowed rule (not a merge)");
+  expect(row).toHaveTextContent(suggestion);
+  expect(screen.getByLabelText("Merge analysis")).toHaveTextContent("0 merge candidates");
+  expect(screen.getByLabelText("Merge analysis")).toHaveTextContent("1 narrowed rules above their wider rule (shown, not merged)");
+  expect(screen.getByLabelText("Insights by type")).toHaveTextContent("I5 Merge candidate (adjacent rules): 0 · narrowed, not a merge: 1");
+
+  fireEvent.click(screen.getByRole("button", { name: "Open I5 detail" }));
+  const dialog = await screen.findByRole("dialog", { name: "Insight detail" });
+  const evidence = await within(dialog).findByLabelText("Narrowed pair evidence");
+  expect(evidence).toHaveTextContent("Differing cell: Source. The first rule lies entirely inside the second there");
+  const head = within(within(dialog).getByRole("table", { name: "Rule comparison" })).getAllByRole("columnheader");
+  expect(head[1]).toHaveTextContent("Narrow rule");
+  expect(head[2]).toHaveTextContent("Wider rule");
+  expect(within(dialog).queryByRole("button", { name: "Merge adjacent rules" })).toBeNull();
+  expect(within(dialog).queryByRole("button", { name: /merged rule/i })).toBeNull();
+  expect(within(dialog).queryByLabelText("Merge evidence")).toBeNull();
+  expect(loadChangeList("p1", false)).toEqual([]);
+});

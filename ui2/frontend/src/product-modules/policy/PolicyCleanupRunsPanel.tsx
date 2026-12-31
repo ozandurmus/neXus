@@ -90,6 +90,7 @@ const EXCLUDED_WORDS: Record<string, string> = {
   NOT_READABLE: "rules that could not be read", EFFECT_NOT_ESTABLISHED: "rules whose full effect is unknown",
   APPLY_LAYER: "apply-layer rules", STATE_UNKNOWN: "rules of unknown state",
   CROSSING_NOT_PROVEN: "groups whose placement is not proven", MEMBER_ALREADY_COVERED: "groups with an already covered rule",
+  NARROW_ABOVE_WIDE: "groups with a narrowed rule above its wider rule",
   BUDGET: "groups not evaluated (work limit)",
   LAST_MEMBER: "cells where every member is unseen (the last member is never removed)",
   OBJECT_NOT_OFFERED: "objects with a reference that cannot be removed",

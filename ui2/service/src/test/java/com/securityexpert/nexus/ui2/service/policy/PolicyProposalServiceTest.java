@@ -109,6 +109,37 @@ class PolicyProposalServiceTest {
     }
 
     @Test
+    void aStoredMergeItemOfANarrowRuleAboveItsWideRuleStaysReadableAndSaysItIsNoMerge() {
+        // Rule 3 (one network) lies inside rule 4 (any source) directly below it.
+        stored.set(installedEverywhere(PolicyProposalFixtures.snapshot()));
+        Map<String, Object> body = PolicyProposalFixtures.body();
+        Map<String, Object> merge = PolicyProposalFixtures.item("rule-4", "reorder", "I5", "PROVEN", "MERGE_RULES", "NO_BEHAVIOUR_CHANGE", "rule-3", null);
+        merge.put("differingCell", "source");
+        body.put("items", List.of(merge));
+        Answer answer = service.create(ALICE, PolicyProposalFixtures.POLICY_ID, body);
+        assertTrue(answer.isOk(), () -> String.valueOf(answer.refusal()));
+        var read = service.get(text(answer.body(), "proposalId")).body();
+        assertEquals("MERGE_RULES", items(read).get(0).get("optionKind"));
+        Map<?, ?> shape = (Map<?, ?>) items(read).get(0).get("mergeShape");
+        assertEquals("NOT_EVALUABLE", shape.get("shapeStatus"));
+        assertEquals(PolicyMergeShape.NARROW_ABOVE_WIDE, shape.get("shapeReason"));
+        assertFalse(shape.containsKey("mergeSteps"));
+    }
+
+    /** The fixture with install-on and time on every rule, as a collected Check Point rule has them, so the merge analysis can read the rules. */
+    private static PolicySnapshot installedEverywhere(PolicySnapshot base) {
+        var section = base.sections().get(0);
+        var rules = section.rules().stream().map(rule -> {
+            var extras = new java.util.LinkedHashMap<>(rule.extras());
+            extras.put("install-on", List.of("any"));
+            extras.put("time", List.of("any"));
+            return PolicyHygieneTest.edit(rule, rule.source(), extras);
+        }).toList();
+        return new PolicySnapshot(base.metadata(), List.of(new PolicySnapshot.Section(section.id(), section.name(), section.source(),
+                section.parentRuleId(), rules)), base.objects());
+    }
+
+    @Test
     void operatorInputIsValidatedAgainstClosedWordsAndNothingIsStoredByARefusal() {
         Map<String, Object> noReason = PolicyProposalFixtures.body();
         noReason.put("items", List.of(PolicyProposalFixtures.item("rule-2", "unused", "I10", "INDICATED", "KEEP_WITH_REASON", "RETENTION_NOTE", null, "short")));

@@ -991,7 +991,15 @@ public class PolicyProposalService {
             mergedRule = enabledForApprovedShape(index.snapshot, merged.section(), mergedRule, item.ruleHashHex());
             survivingRule = enabledForApprovedShape(index.snapshot, surviving.section(), survivingRule, item.targetRuleHashHex());
         }
-        return PolicyMergeShape.of(index.snapshot.metadata().vendor(), survivingRule, mergedRule, merged.section().rules(), item.differingCell());
+        Map<String, Object> shape = PolicyMergeShape.of(index.snapshot.metadata().vendor(), survivingRule, mergedRule,
+                merged.section().rules(), item.differingCell());
+        if (!PolicyMergeShape.PROPOSED.equals(shape.get("shapeStatus"))) return shape;
+        // A stored pair that is a narrow rule above its wide rule stays readable, but no steps are given for it (PO 2026-12-30).
+        List<String> order = merged.section().rules().stream().map(Rule::id).toList();
+        boolean survivingFirst = order.indexOf(survivingRule.id()) < order.indexOf(mergedRule.id());
+        return PolicyMerge.narrowStored(index.snapshot, merged.section(), survivingFirst ? survivingRule : mergedRule,
+                survivingFirst ? mergedRule : survivingRule, PolicyMerge.CELLS.indexOf(item.differingCell()))
+                ? PolicyMergeShape.refused(PolicyMergeShape.NARROW_ABOVE_WIDE) : shape;
     }
 
     private static Rule enabledForApprovedShape(PolicySnapshot snapshot, Section section, Rule rule, String pinnedRuleHash) {

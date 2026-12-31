@@ -62,6 +62,7 @@ export const MERGE_REFUSAL_WORDS: Readonly<Record<string, string>> = {
   ANCHOR_BLOCKED: "one of the two rules cannot be read by the engine and stays fixed",
   NOT_PROVEN: "not proven within the work budget",
   NO_LONGER_A_CANDIDATE: "no longer a candidate after earlier merges",
+  NARROW_ABOVE_WIDE: "the first rule lies inside the wider rule below it, so it is a narrowing and not a merge",
 };
 /** Palo Alto merge words: install-on is the targeted-rule difference; every other merge word is unchanged. */
 export const PAN_MERGE_REFUSAL_WORDS: Readonly<Record<string, string>> = {
@@ -209,6 +210,7 @@ export const MERGE_SHAPE_REASON_WORDS: Readonly<Record<string, string>> = {
   SETTING_NOT_COLLECTED: "a setting beyond the differing cell is not collected for a member",
   SETTING_DIFFERS: "a setting beyond the differing cell is not identical",
   CHAINED_MERGE: "a member is already part of an earlier merge of this proposal; propose it again after that merge",
+  NARROW_ABOVE_WIDE: "the upper rule lies inside the wider rule below it, so this pair is no longer a merge (merging would bring the wide permission back)",
 };
 export const mergeShapeReasonWord = (reason: string | null | undefined) => (reason && MERGE_SHAPE_REASON_WORDS[reason]) || "UNKNOWN";
 /** The one sentence for a merge that is not proposed; null when the shape is proposed. A missing shape reads UNKNOWN, never OK. */

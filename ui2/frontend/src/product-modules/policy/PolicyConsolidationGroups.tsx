@@ -33,6 +33,7 @@ export function PolicyConsolidationGroups({ consolidation }: { consolidation: Pr
       {g.status === "OFFERED" && <Typography variant="caption" display="block" data-consolidation-placement sx={{ color: m3.onSurfaceVar }}>
         {g.placement === "ADJACENT" ? "The members are adjacent." : `${g.crossedRules} rules between the members are proven not to change a verdict.`}
         {g.droppedMembers > 0 ? ` ${g.droppedMembers} more rules were left out because crossing them is not proven.` : ""}
+        {g.narrowedMembers ? ` Narrowed rules left out: ${g.narrowedMembers} (each lies inside a wider member below it).` : ""}
         {g.competingGroups > 0 ? ` ${g.competingGroups} other groups share a rule with this one.` : ""}</Typography>}
       {g.status !== "OFFERED" && <Typography variant="caption" display="block" data-consolidation-reason sx={{ color: m3.onSurfaceVar }}>
         Not offered: {consolidationReasonWord(g.reason)}.</Typography>}

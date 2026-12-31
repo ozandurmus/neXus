@@ -100,9 +100,22 @@ export function ledgerObjectCounts(insight: PolicyInsight): { readonly rules: nu
   return { rules: typeof rules === "number" && Number.isFinite(rules) && rules >= 0 ? rules : null, days: typeof days === "number" && Number.isFinite(days) && days >= 0 ? days : null };
 }
 
-/** The suggestion sentence of one insight: the type's own, except the I5 budget and two I7 variants. */
+/** PO 2026-12-30: a narrow rule directly above the wide rule that contains it. An I5 finding, never a merge. */
+export const isNarrowedInsight = (insight: Pick<PolicyInsight, "insightType" | "counter">): boolean =>
+  insight.insightType === "I5" && insight.counter?.mergeResult === "NARROW_ABOVE_WIDE";
+export const NARROWED_LABEL = "Narrowed rule (not a merge)";
+export const insightTypeLabel = (insight: Pick<PolicyInsight, "insightType" | "counter">): string =>
+  isNarrowedInsight(insight) ? NARROWED_LABEL : TYPE_LABEL[insight.insightType] ?? "UNKNOWN";
+export const narrowedSuggestion = (narrow: string, wide: string): string =>
+  `Narrowed: ${narrow} lies entirely inside the wider rule ${wide} below it. Do not merge them; that would bring the wide permission back. Watch what still hits ${wide}, then disable ${wide}.`;
+
+/** The suggestion sentence of one insight: the type's own, except the narrowed pair, the I5 budget and two I7 variants. */
 export function insightSuggestion(insight: PolicyInsight): string {
   if (isLedgerObjectInsight(insight)) return LEDGER_OBJECT_SUGGESTION;
+  if (isNarrowedInsight(insight)) {
+    const { subject, merged } = insightParties(insight);
+    return narrowedSuggestion(position(subject), position(merged));
+  }
   if (insight.insightType === "I5" && insight.evidenceGrade === "NOT_EVALUABLE") return I5_NOT_PROVEN_SUGGESTION;
   if (insight.insightType === "I7") {
     if (insight.evidenceGrade === "NOT_EVALUABLE") return I7_NOT_PROVEN_SUGGESTION;
@@ -244,6 +257,9 @@ export function insightHeadline(insight: PolicyInsight, detail?: PolicyInsightDe
         const reason = String(insight.counter?.mergeReason ?? "UNKNOWN");
         return `Merging ${ruleWords(merged)} into ${ruleWords(subject)} could not be checked (${reason}): whether they can be merged is UNKNOWN.`;
       }
+      if (isNarrowedInsight(insight)) {
+        return `${Subject} lies entirely inside the wider ${ruleWords(merged)} directly below it: it is a narrowing of that rule, not a merge candidate.`;
+      }
       const cellName = (DIFFERING_CELL_WORDS[String(insight.counter?.differingCell ?? "")] ?? "UNKNOWN").toLowerCase();
       return `${Subject} and adjacent ${ruleWords(merged)} match the same packets in every cell except ${cellName} and can be merged into ${s} with no verdict or log setting change (${profileNote(vendor)}).`;
     }
@@ -377,6 +393,13 @@ export function coverReasons(insight: PolicyInsight, detail?: PolicyInsightDetai
     const { merged } = insightParties(insight, detail);
     const m = position(merged);
     const cellLabel = DIFFERING_CELL_WORDS[String(insight.counter?.differingCell ?? "")] ?? "UNKNOWN";
+    if (isNarrowedInsight(insight)) {
+      return [
+        `${s} and ${m} are adjacent enabled rules in the same layer and section; ${s} is directly above ${m}.`,
+        `Both rules have the same install-on placement, action${withAction(subject)} and log setting (${profileNote(vendor)}).`,
+        `Differing cell: ${cellLabel}. Every value of ${s} there is also matched by ${m}; every other cell matches the same values, so ${s} and ${m} together match what ${m} alone matches.`,
+      ];
+    }
     return [
       `${s} and ${m} are adjacent enabled rules in the same layer and section; ${s} is the top-most member, so the new rule goes at its position.`,
       `Both rules have the same install-on placement, action${withAction(subject)} and log setting (${profileNote(vendor)}).`,
@@ -500,6 +523,7 @@ export function suggestedActions(insight: PolicyInsight, detail?: PolicyInsightD
       ];
     }
     case "I5": {
+      if (isNarrowedInsight(insight)) return [];
       const { merged } = insightParties(insight, detail);
       const target = merged && merged.number > 0 ? `rule ${position(merged)}${named(merged)}` : `a rule${named(merged)}`;
       const effect: ChangeEffect = proven && insight.counter?.mergeResult === "MERGE_CANDIDATE" ? "No behaviour change" : "Behaviour may change";
@@ -1009,6 +1033,8 @@ export interface QueueSubFilterOption {
   readonly label: string;
   readonly count: number | null;
   readonly whatItCounts: string;
+  /** What the select-all box counts, when it is not every row of the sub-filter. */
+  readonly selectWords?: string;
 }
 
 export function defaultSubFilter(queue: ActionQueueSlug): string {
@@ -1147,7 +1173,10 @@ export function queueSubFilters(queue: ActionQueueSlug, allInsights: readonly Po
       ];
     case "reorder":
       return [
-        { id: "all_candidates", label: "All candidates", count: countFor("all_candidates"), whatItCounts: "reorder and merge candidates" },
+        { id: "all_candidates", label: "All candidates", count: countFor("all_candidates"),
+          ...(allInsights.some(isNarrowedInsight)
+            ? { whatItCounts: "reorder and merge candidates and narrowed pairs", selectWords: "reorder and merge candidates" }
+            : { whatItCounts: "reorder and merge candidates" }) },
         { id: "safe_no_change", label: "Proven no-change (SAFE + I5)", count: countFor("safe_no_change"), whatItCounts: "proven no-behaviour-change moves and merges" },
         { id: "inspection_changes", label: "Verdict-safe, inspection changes", count: countFor("inspection_changes"), whatItCounts: "verdict-safe moves with profile or log differences" },
         { id: "not_evaluable", label: "Not evaluable", count: countFor("not_evaluable"), whatItCounts: "reorder and merge findings with incomplete proof" },
@@ -1348,7 +1377,8 @@ export function queueCardSummaries(allInsights: readonly PolicyInsight[], pageDa
   // 6. Reorder & merge
   const reorderRows = rows("reorder");
   const i7Proven = reorderRows.filter(i => i.insightType === "I7");
-  const i5Proven = reorderRows.filter(i => i.insightType === "I5");
+  const i5Proven = reorderRows.filter(i => i.insightType === "I5" && !isNarrowedInsight(i));
+  const narrowedCount = reorderRows.filter(isNarrowedInsight).length;
   const reorderNe = queueNotEvaluable("reorder", allInsights, pageData);
 
   return [
@@ -1400,8 +1430,8 @@ export function queueCardSummaries(allInsights: readonly PolicyInsight[], pageDa
       slug: "reorder",
       title: "Reorder & merge",
       count: reorderNe.wholePackage ? null : reorderRows.length, rowCount: reorderRows.length,
-      breakdown: `${formatCount(i7Proven.length)} ${i7Proven.length === 1 ? "move" : "moves"} · ${formatCount(i5Proven.length)} ${i5Proven.length === 1 ? "merge" : "merges"}${(reorderNe.count ?? 0) > 0 ? ` · +${formatCount(reorderNe.count)} not evaluable` : ""}`,
-      whatItCounts: `${formatCount(i7Proven.length)} proven promote ${i7Proven.length === 1 ? "move" : "moves"} and ${formatCount(i5Proven.length)} adjacent ${i5Proven.length === 1 ? "merge" : "merges"} (${denom})`,
+      breakdown: `${formatCount(i7Proven.length)} ${i7Proven.length === 1 ? "move" : "moves"} · ${formatCount(i5Proven.length)} ${i5Proven.length === 1 ? "merge" : "merges"}${narrowedCount > 0 ? ` · ${formatCount(narrowedCount)} narrowed` : ""}${(reorderNe.count ?? 0) > 0 ? ` · +${formatCount(reorderNe.count)} not evaluable` : ""}`,
+      whatItCounts: `${formatCount(i7Proven.length)} proven promote ${i7Proven.length === 1 ? "move" : "moves"} and ${formatCount(i5Proven.length)} adjacent ${i5Proven.length === 1 ? "merge" : "merges"} (${denom})${narrowedCount > 0 ? `; ${formatCount(narrowedCount)} narrowed ${narrowedCount === 1 ? "rule" : "rules"} above a wider rule, not merged` : ""}`,
       notEvaluable: reorderNe,
     },
   ];
@@ -1466,7 +1496,7 @@ export function offeredOptionsForInsight(insight: PolicyInsight): OptionKind[] {
     case "I6":
     case "I13": return ["KEEP_WITH_REASON", "DISABLE_RULE", "DELETE_RULE"];
     case "I7": return ["REORDER_RULE", "KEEP_WITH_REASON"];
-    case "I5": return ["MERGE_RULES", "KEEP_WITH_REASON"];
+    case "I5": return isNarrowedInsight(insight) ? ["KEEP_WITH_REASON"] : ["MERGE_RULES", "KEEP_WITH_REASON"];
     default: return [];
   }
 }
@@ -1487,7 +1517,7 @@ export function defaultOptionForInsight(insight: PolicyInsight, linkedI7?: Polic
     case "I6":
     case "I13": return "KEEP_WITH_REASON";
     case "I7": return "REORDER_RULE";
-    case "I5": return "MERGE_RULES";
+    case "I5": return isNarrowedInsight(insight) ? "KEEP_WITH_REASON" : "MERGE_RULES";
     default: return "KEEP_WITH_REASON";
   }
 }
@@ -2653,7 +2683,7 @@ export function convertLegacyLocalToBasketItems(
     const sub = primaryRuleRef(i);
     if (sub?.ruleId) {
       if (i.insightType === "I7") i7ByRuleId.set(sub.ruleId, i);
-      if (i.insightType === "I5") i5ByRuleId.set(sub.ruleId, i);
+      if (i.insightType === "I5" && !isNarrowedInsight(i)) i5ByRuleId.set(sub.ruleId, i);
     }
   }
 

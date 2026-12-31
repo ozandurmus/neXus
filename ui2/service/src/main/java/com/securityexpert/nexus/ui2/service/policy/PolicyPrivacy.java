@@ -405,7 +405,7 @@ public final class PolicyPrivacy {
         if (key.equals("unionReason")) return PolicyUnionCover.BUDGET.equals(text) || PolicyUnionCover.NOT_EVALUABLE_REASONS.contains(text) ? text : "UNKNOWN";
         if (key.equals("partialReason")) return PolicyPartialShadow.BUDGET.equals(text) || PolicyPartialShadow.NOT_EVALUABLE_REASONS.contains(text) ? text : "UNKNOWN";
         if (key.equals("mergeReason")) return PolicyMerge.BUDGET.equals(text) || PolicyMerge.NOT_EVALUABLE_REASONS.contains(text) ? text : "UNKNOWN";
-        if (key.equals("mergeResult")) return PolicyMerge.OFFERED.contains(text) ? text : "UNKNOWN";
+        if (key.equals("mergeResult")) return PolicyMerge.OFFERED.contains(text) || PolicyMerge.NARROW_ABOVE_WIDE.equals(text) ? text : "UNKNOWN";
         if (key.equals("differingCell")) return PolicyMerge.CELLS.contains(text) ? text : "UNKNOWN";
         if (key.equals("reorderReason")) return PolicyReorder.BUDGET.equals(text) || PolicyReorder.NOT_EVALUABLE_REASONS.contains(text) ? text : "UNKNOWN";
         if (key.equals("reorderResult")) return PolicyReorder.OFFERED.contains(text) ? text : "UNKNOWN";
@@ -872,6 +872,7 @@ public final class PolicyPrivacy {
                 row.put("placement", closedWord(g.get("placement"), PolicyConsolidation.PLACEMENTS));
                 row.put("crossedRules", g.get("crossedRules") instanceof Number n ? n : 0);
                 row.put("droppedMembers", g.get("droppedMembers") instanceof Number n ? n : 0);
+                row.put("narrowedMembers", g.get("narrowedMembers") instanceof Number n ? n : 0);
                 row.put("competingGroups", g.get("competingGroups") instanceof Number n ? n : 0);
                 if (g.get("shape") instanceof Map<?, ?> shape) row.put("shape", maskConsolidationShape(shape, names, ips));
                 groups.add(row);

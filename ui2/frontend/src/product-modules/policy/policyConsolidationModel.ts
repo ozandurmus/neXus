@@ -7,6 +7,7 @@ export const CONSOLIDATION_CELL_WORDS: Readonly<Record<string, string>> = {
 export const CONSOLIDATION_REASON_WORDS: Readonly<Record<string, string>> = {
   CROSSING_NOT_PROVEN: "a rule between the members could change a verdict when the members move up; not proven",
   MEMBER_ALREADY_COVERED: "one member's values are already covered by another member (a shadowing question, not a merge)",
+  NARROW_ABOVE_WIDE: "a narrowed rule lies inside a wider member below it; merging would bring the wide permission back",
   "analysis budget": "the analysis ran out of its work budget; whether these rules can merge is UNKNOWN",
 };
 export const CONSOLIDATION_EXCLUSION_WORDS: Readonly<Record<string, string>> = {

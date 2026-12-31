@@ -213,6 +213,8 @@ export interface PolicyInsightsPage {
   /** Phase P2c-2a: the I5 adjacent-merge pass in numbers. Absent from an older service. */
   merge?: { evaluated: number; candidates: number; alreadyShadowed: number; differsInSeveralCells: number;
     differentEffect: number; differentInstallOn: number; anchorBlocked: number; notProven: number;
+    /** Narrow rules directly above the wide rule that contains them: shown, never merged. Absent from an older service. */
+    narrowAboveWide?: number;
     notEvaluable: { mergeReason: string; rules: number }[] };
   /** Phase P2c-1: the I7 safe-reorder pass in numbers (one move per I4 rule). Absent from an older service. */
   safeReorder?: { evaluated: number; safe: number; safeInspectionChanges: number; unsafeDifferentEffect: number; anchorBlocked: number; crossesSection: number;
@@ -384,6 +386,8 @@ export interface ConsolidationGroup {
   groupId: string; sectionId: string; differingCell: string; identityBased: boolean; status: "OFFERED" | "NOT_EVALUABLE" | string;
   reason?: string | null; memberCount: number; members: ProposalRuleRef[]; membersNote?: string | null; placement?: string | null;
   crossedRules: number; droppedMembers: number; competingGroups: number; shape?: ConsolidationShape | null;
+  /** Members left out because each lies inside a wider member below it. Absent from an older service. */
+  narrowedMembers?: number;
 }
 export interface ProposalConsolidation {
   offered: number; notEvaluable: number; evaluatedRules: number; excluded: Record<string, number>; budgetStopped: boolean;

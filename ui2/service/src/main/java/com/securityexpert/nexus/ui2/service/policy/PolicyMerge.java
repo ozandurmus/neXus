@@ -33,7 +33,10 @@ import java.util.*;
  * <li><b>Boxes and union property (design 4 row I5, 6.3).</b> When {@code a}'s match box already covers {@code b}'s in
  * every dimension (equal boxes, or {@code b} a subset of {@code a} in the one differing cell), the later rule {@code b} is
  * already an I1 ({@code REDUNDANT}, same action) and stays there ({@link #ALREADY_SHADOWED}, counted). Two or more
- * differing dimensions are refused ({@link #DIFFERS_IN_SEVERAL_CELLS}, counted). Exactly one differing dimension gives
+ * differing dimensions are refused ({@link #DIFFERS_IN_SEVERAL_CELLS}, counted). Exactly one differing dimension in which
+ * {@code b}'s box covers {@code a}'s is a narrow rule directly above the wide rule that contains it
+ * ({@link #NARROW_ABOVE_WIDE}, counted, never offered: the union is simply {@code b}, so merging would undo the narrowing;
+ * PO 2026-12-30). Any other single differing dimension gives
  * {@link #MERGE_CANDIDATE}: the surviving rule {@code a} keeps its identity (design 6.3), the merged cell in that
  * dimension is the union of {@code a}'s and {@code b}'s cells, and the engine verifies before offering the pair that the
  * merged rule normalizes to a box equal to {@code box(a) U box(b)}.</li>
@@ -50,7 +53,8 @@ final class PolicyMerge {
     static final int RULE_WORK = PolicyUnionCover.RULE_WORK, TOTAL_WORK = PolicyUnionCover.TOTAL_WORK;
     static final String MERGE_CANDIDATE = "MERGE_CANDIDATE", NOT_PROVEN = "NOT_PROVEN",
         ALREADY_SHADOWED = "ALREADY_SHADOWED", DIFFERS_IN_SEVERAL_CELLS = "DIFFERS_IN_SEVERAL_CELLS",
-        DIFFERENT_EFFECT = "DIFFERENT_EFFECT", DIFFERENT_INSTALL_ON = "DIFFERENT_INSTALL_ON", ANCHOR_BLOCKED = "ANCHOR_BLOCKED";
+        DIFFERENT_EFFECT = "DIFFERENT_EFFECT", DIFFERENT_INSTALL_ON = "DIFFERENT_INSTALL_ON", ANCHOR_BLOCKED = "ANCHOR_BLOCKED",
+        NARROW_ABOVE_WIDE = "NARROW_ABOVE_WIDE";
     static final Set<String> OFFERED = Set.of(MERGE_CANDIDATE);
     static final String SOURCE = "source", DESTINATION = "destination", SERVICE = "service", APPLICATION = "application";
     /** Closed dimension-name vocabulary matching {@link PolicyRegion#DIMENSIONS} in {@link Box#dims()} order. */
@@ -60,16 +64,17 @@ final class PolicyMerge {
 
     /**
      * One adjacent enabled pair {@code (surviving, merged)} in a proven section. {@code differingCell} is non-null only for
-     * {@link #MERGE_CANDIDATE}; {@code reason} is {@link #BUDGET} for {@link #NOT_PROVEN} and null otherwise.
+     * {@link #MERGE_CANDIDATE} and {@link #NARROW_ABOVE_WIDE}; {@code reason} is {@link #BUDGET} for {@link #NOT_PROVEN} and null otherwise.
      */
     record Pair(String result, String reason, Rule surviving, Rule merged, int differingDim, String differingCell) {}
     /**
      * Per first rule {@code a.id()} of each evaluated adjacent pair its {@link Pair}, and the counts (design Q8):
-     * {@code candidates + alreadyShadowed + differsInSeveralCells + differentEffect + differentInstallOn + anchorBlocked + notProven == evaluated},
+     * {@code candidates + alreadyShadowed + differsInSeveralCells + differentEffect + differentInstallOn + anchorBlocked + notProven + narrowAboveWide == evaluated},
      * plus {@code notEvaluable} enabled rules by reason.
      */
     record Result(Map<String, Pair> pairs, int evaluated, int candidates, int alreadyShadowed, int differsInSeveralCells,
-            int differentEffect, int differentInstallOn, int anchorBlocked, int notProven, Map<String, Integer> notEvaluable) {}
+            int differentEffect, int differentInstallOn, int anchorBlocked, int notProven, int narrowAboveWide,
+            Map<String, Integer> notEvaluable) {}
 
     private record Entry(Rule rule, Section section, int sectionOrdinal, Match match, Box box, boolean anchor) {
         boolean unread() { return !anchor && match == null; }
@@ -96,7 +101,7 @@ final class PolicyMerge {
                     notEvaluable.merge(everyRule, 1, Integer::sum);
                 }
             }
-            return new Result(Map.of(), 0, 0, 0, 0, 0, 0, 0, 0, orderedReasons(notEvaluable));
+            return new Result(Map.of(), 0, 0, 0, 0, 0, 0, 0, 0, 0, orderedReasons(notEvaluable));
         }
         Budget budget = new Budget(workLimit);
         var resolver = Resolver.shadowing(snapshot, budget);
@@ -166,6 +171,7 @@ final class PolicyMerge {
             counts.getOrDefault(DIFFERENT_INSTALL_ON, 0),
             counts.getOrDefault(ANCHOR_BLOCKED, 0),
             counts.getOrDefault(NOT_PROVEN, 0),
+            counts.getOrDefault(NARROW_ABOVE_WIDE, 0),
             orderedReasons(notEvaluable));
     }
 
@@ -182,12 +188,13 @@ final class PolicyMerge {
         budget.rule(ruleLimit);
         try {
             int differingDim = -1, differingCount = 0;
-            boolean aCoversB = true;
+            boolean aCoversB = true, bCoversA = true;
             for (int i = 0; i < PolicyRegion.DIMENSIONS; i++) {
                 Dim da = a.box().dims().get(i), db = b.box().dims().get(i);
                 boolean bInA = PolicyRegion.minus(db, da, budget).empty();
                 boolean aInB = PolicyRegion.minus(da, db, budget).empty();
                 aCoversB &= bInA;
+                bCoversA &= aInB;
                 if (!bInA || !aInB) {
                     differingDim = i;
                     differingCount++;
@@ -196,6 +203,7 @@ final class PolicyMerge {
             if (aCoversB) return refused(ALREADY_SHADOWED, a, b);
             if (differingCount >= 2) return refused(DIFFERS_IN_SEVERAL_CELLS, a, b);
             if (differingCount != 1) throw new IllegalStateException("I5: expected one differing dimension");
+            if (bCoversA) return new Pair(NARROW_ABOVE_WIDE, null, a.rule(), b.rule(), differingDim, CELLS.get(differingDim));
             Rule merged = mergedRule(vendor, a.rule(), b.rule(), differingDim);
             Match mergedMatch = normalize(snapshot, a.section(), merged, resolver);
             Box mergedBox = mergedMatch.problem() == null ? Box.of(mergedMatch.selectors()) : null;
@@ -213,6 +221,43 @@ final class PolicyMerge {
         } catch (Unknown limit) {
             return refused(NOT_PROVEN, a, b);
         }
+    }
+
+    /**
+     * For two rules whose other cells are equal by reference: true only when {@code upper}'s cell {@code dim} is proven to lie
+     * strictly inside {@code lower}'s, so their union is {@code lower}'s cell and a merge would undo the narrowing. A cell that
+     * cannot be read is no proof (false). The source of an identity rule is judged only when the whole rule can be read, because
+     * the upper bound of an identity reference says nothing about containment.
+     */
+    static boolean narrowInCell(PolicySnapshot snapshot, Section section, Rule upper, Rule lower, int dim, Resolver resolver,
+            Budget budget) {
+        if (hasNegatedCell(upper) || hasNegatedCell(lower)) return false;
+        Dim u = cellDim(snapshot, section, upper, dim, resolver), l = cellDim(snapshot, section, lower, dim, resolver);
+        return u != null && l != null && PolicyRegion.minus(u, l, budget).empty() && !PolicyRegion.minus(l, u, budget).empty();
+    }
+
+    /**
+     * {@link #narrowInCell} for a stored proposal item read back: {@code top} and {@code second} in rule order, on their own
+     * budget of one rule. A budget end proves nothing (false).
+     */
+    static boolean narrowStored(PolicySnapshot snapshot, Section section, Rule top, Rule second, int dim) {
+        Budget budget = new Budget(RULE_WORK);
+        try {
+            return narrowInCell(snapshot, section, top, second, dim, Resolver.shadowing(snapshot, budget), budget);
+        } catch (Unknown limit) {
+            return false;
+        }
+    }
+
+    private static Dim cellDim(PolicySnapshot snapshot, Section section, Rule rule, int dim, Resolver resolver) {
+        Match match = normalize(snapshot, section, rule, resolver);
+        if (match.problem() != null) {
+            if (dim == 0) return null;
+            match = upperBound(snapshot, section, rule, resolver);
+        }
+        if (match.problem() != null || PolicyUnionCover.mixedPanZones(snapshot.metadata(), match)) return null;
+        Box box = Box.of(match.selectors());
+        return box == null ? null : box.dims().get(dim);
     }
 
     /**

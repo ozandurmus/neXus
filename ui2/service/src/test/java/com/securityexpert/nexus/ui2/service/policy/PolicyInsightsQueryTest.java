@@ -32,7 +32,7 @@ class PolicyInsightsQueryTest {
         assertEquals(1, all.path("byType").path("I1").asInt()); assertEquals(1, all.path("byType").path("I10").asInt());
         // The I5 and I7 measurement blocks sit next to the I3 and I4 ones, with every counter and the not-evaluable list.
         for (String block : List.of("unionCover", "partialShadow", "merge", "safeReorder")) assertTrue(all.has(block), block);
-        for (String key : List.of("evaluated", "candidates", "alreadyShadowed", "differsInSeveralCells", "differentEffect", "differentInstallOn", "anchorBlocked", "notProven", "notEvaluable"))
+        for (String key : List.of("evaluated", "candidates", "alreadyShadowed", "differsInSeveralCells", "differentEffect", "differentInstallOn", "anchorBlocked", "notProven", "narrowAboveWide", "notEvaluable"))
             assertTrue(all.path("merge").has(key), key);
         for (String key : List.of("evaluated", "safe", "safeInspectionChanges", "unsafeDifferentEffect", "anchorBlocked", "crossesSection", "notProven", "notEvaluable"))
             assertTrue(all.path("safeReorder").has(key), key);
