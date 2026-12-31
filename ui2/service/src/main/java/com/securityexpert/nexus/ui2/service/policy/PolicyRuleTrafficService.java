@@ -172,7 +172,7 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
         return body;
     }
 
-    /** Answers at once; the parts run on their own thread. {@code entered} counts only when the install is unknown. */
+    /** Answers at once; the parts run on their own thread. {@code entered}: see {@link RuleTrafficPeriod}. */
     Map<String, Object> start(String actor, PolicySnapshot snapshot, String ruleId, String entered) {
         boolean byName = "PAN".equals(snapshot.metadata().vendor());
         if (!byName && !"CP".equals(snapshot.metadata().vendor())) {

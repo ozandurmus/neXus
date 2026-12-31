@@ -35,6 +35,20 @@ export interface RuleTarget {
 
 export const ruleKey = (rule: Pick<RuleActivityRule, "policyId" | "ruleId">) => `${rule.policyId}/${rule.ruleId}`;
 
+/** The install time a person typed for the policy, when it is the one that counts: both questions start at it. */
+const typedStart = ({ policy }: RuleTarget) => policy.install.typed ? policy.install.lastInstall ?? undefined : undefined;
+
+/** The server cuts a start to whole seconds, and a long period to its last days. */
+const startsAt = (run: { readonly from?: string | null; readonly shortened?: boolean | null }, start: string) =>
+  Boolean(run.shortened) || Math.floor(Date.parse(run.from ?? "") / 1000) === Math.floor(Date.parse(start) / 1000);
+
+/** Whether a held answer is for the period this policy's rules are asked for now. */
+const fits = (run: RuleActivityRun, target: RuleTarget) => {
+  const start = typedStart(target);
+  return start ? run.fromSource === "ENTERED" && startsAt(run, start)
+    : run.fromSource === "LAST_INSTALL" || target.policy.install.lastInstall === null;
+};
+
 export interface RuleAccessesView extends RuleTarget {
   readonly availability?: RuleActivityState["availability"];
   readonly byName: boolean;
@@ -100,14 +114,14 @@ export function useRuleAccesses() {
     show({ ...target, byName: false, run: null, busy: "READING", error: "", needFrom });
     if (sending.current.has(key)) {
       patch(key, { availability: "READY" });
-      return send(target.rule);
+      return send(target.rule, typedStart(target));
     }
     try {
       const state = await getRuleActivity(target.rule.policyId, target.rule.ruleId);
       if (mine !== turn.current || !isOpen(key)) return;
-      const held = state.run && (state.run.state === "RUNNING" || state.run.state === "DONE") ? state.run : null;
+      const held = state.run && (state.run.state === "RUNNING" || state.run.state === "DONE") && fits(state.run, target) ? state.run : null;
       patch(key, { availability: state.availability, byName: state.ruleKey === "NAME", run: held, busy: "" });
-      if (state.availability === "READY" && !held && !needFrom) await send(target.rule);
+      if (state.availability === "READY" && !held && !needFrom) await send(target.rule, typedStart(target));
     } catch (failure) {
       if (mine === turn.current) patch(key, { busy: "", error: words(failure) });
     }
@@ -121,7 +135,7 @@ export function useRuleAccesses() {
     if (current.availability === undefined) {
       show(null);
       void open(current);
-    } else void send(current.rule, from);
+    } else void send(current.rule, from ?? typedStart(current));
   };
 
   const cancel = async () => {
@@ -241,7 +255,8 @@ export function RuleAccesses({ view, storedAt, onAskAgain, onCancel }: {
     {accesses}
     {narrowable.current && <Box sx={{ minWidth: 0, "&:empty": { display: "none" } }}>
       <PolicyRuleTightening key={ruleKey(rule)} policy={policy.policyId} vendor={policy.vendor} storedAt={storedAt ?? policy.collectedAt ?? undefined} ruleId={rule.ruleId} ruleName={ruleLabel(rule.number, rule.name, undefined, { hash: true })}
-        sinceInstall={{ from: run?.fromSource === "ENTERED" ? run.from : undefined, needFrom, blocked: running || busy === "ASKING" }} />
+        sinceInstall={{ from: typedStart(view) ?? (run?.fromSource === "ENTERED" ? run.from : undefined), typed: typedStart(view) !== undefined,
+          needFrom, blocked: running || busy === "ASKING" }} />
     </Box>}
   </Box>;
 }

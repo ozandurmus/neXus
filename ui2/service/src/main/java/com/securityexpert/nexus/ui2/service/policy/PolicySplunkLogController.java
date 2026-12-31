@@ -33,7 +33,7 @@ public final class PolicySplunkLogController {
 
     static final String PATH = "/api/v2/policy/policies/{id}/splunk-log";
 
-    /** {@code days}, or {@code sinceInstall} with an optional {@code from} for a policy whose last install is unknown. */
+    /** {@code days}, or {@code sinceInstall} with an optional {@code from} for an unknown or an older known install. */
     public record AskRequest(String ruleId, Integer days, Boolean sinceInstall, String from) {
     }
 

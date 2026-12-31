@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Locale;
 
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
@@ -15,7 +16,7 @@ import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
 import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyRuleActivityRepository;
 
-/** The comment search over the stored snapshots, with the runtime account. */
+/** The comment and UID search over the stored snapshots, with the runtime account. */
 class PolicyRuleActivityPostgresTest {
 
     private static final String WORD = "daraltilmis";
@@ -89,6 +90,50 @@ class PolicyRuleActivityPostgresTest {
                     .map(PolicyRuleActivityRepository.Rule::ruleId).toList());
             assertEquals(4, capped.total());
             assertEquals(1, capped.excluded());
+        }
+    }
+
+    @Test
+    void aUidOrItsStartFindsTheRuleInEveryPolicy() throws Exception {
+        String uid = "aaaaaaaa-2222-4333-8444-555555555555", narrowed = "bbbbbbbb-2222-4333-8444-555555555555";
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("rule_activity_uid")) {
+            try (var db = fixture.migrateConnection(); var statement = db.createStatement()) {
+                statement.execute("alter table policy_snapshot disable trigger user");
+                store(db, "cp-1", "CP", section(
+                        rule(uid, 1, "null", "false", "null"),
+                        rule(narrowed, 2, "\"daraltilmis\"", "true", "null"),
+                        rule("uid-3", 3, "\"replaces " + uid + "\"", "true", "null"),
+                        "{\"id\":\"r5\",\"uuid\":12345678,\"comment\":42}"));
+                store(db, "pan-1", "PAN", section(rule(uid, 1, "42", "true", "null")));
+                store(db, "asa-1", "ASA", section(rule(uid, 1, "null", "true", "null")));
+            }
+            var repository = new PolicyRuleActivityRepository(
+                    new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+
+            // The full UID in upper case: both policies, and the rule whose comment holds it; no other vendor.
+            var full = repository.search(uid.toUpperCase(Locale.ROOT), WORD, 100);
+            assertEquals(List.of(uid, "uid-3", uid),
+                    full.rules().stream().map(PolicyRuleActivityRepository.Rule::ruleId).toList());
+            assertEquals(3, full.total());
+            assertEquals(0, full.excluded());
+            assertNull(full.rules().get(0).comment());
+            assertNull(full.rules().get(2).comment());
+            assertEquals(List.of("cp-1", "pan-1"),
+                    full.policies().stream().map(PolicyRuleActivityRepository.Policy::policyId).toList());
+
+            assertEquals(3, repository.search("aaaaaaaa-", WORD, 100).total());
+            // Over the limit the rules found by UID stay, also a disabled one.
+            assertEquals(List.of(uid, uid), repository.search("aaaaaaaa-", WORD, 2).rules().stream()
+                    .map(PolicyRuleActivityRepository.Rule::ruleId).toList());
+            // Without the dash it is comment text only.
+            assertEquals(List.of("uid-3"), repository.search("aaaaaaaa", WORD, 100).rules().stream()
+                    .map(PolicyRuleActivityRepository.Rule::ruleId).toList());
+            assertEquals(0, repository.search("bbbbbbbb", WORD, 100).total());
+
+            var asked = repository.search("bbbbbbbb-2222", WORD, 100);
+            assertEquals(List.of(narrowed), asked.rules().stream().map(PolicyRuleActivityRepository.Rule::ruleId).toList());
+            assertEquals(1, asked.total());
+            assertEquals(0, asked.excluded());
         }
     }
 
