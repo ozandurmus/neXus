@@ -202,8 +202,8 @@ class CpObjectInventoryCollectionTest {
     }
 
     @ParameterizedTest @ValueSource(ints = {1, 4})
-    void inventoriesStartOnlyAfterAllDomainsPublishAndTimingStartsAtFirstTypeRead(int sessions) throws Exception {
-        var published = new AtomicInteger();
+    void aDomainsInventoriesAreReadBeforeItsRulebasesAndTimingStartsAtFirstTypeRead(int sessions) throws Exception {
+        var objectReads = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
         var clock = new java.util.concurrent.atomic.AtomicLong();
         var collector = collector(sessions, command -> {
             if (command.contains("show-access-layers")) return new ExecResult.Completed("{\"from\":0,\"to\":0,\"total\":0,\"access-layers\":[]}", 0);
@@ -211,15 +211,17 @@ class CpObjectInventoryCollectionTest {
                 + "{\"uid\":\"domain-1\",\"name\":\"DOM-TANGO-01\"},"
                 + "{\"uid\":\"domain-2\",\"name\":\"DOM-BRAVO-02\"}]}");
             boolean objectRead = CpPolicyGates.OBJECT_TYPES.stream().anyMatch(type -> command.contains(" show-" + type + " "));
+            String domain = command.contains("DOM-BRAVO-02") ? "DOM-BRAVO-02" : "DOM-TANGO-01";
             if (objectRead) {
-                assertEquals(2, published.get(), "Every domain's final package must be published first");
+                objectReads.merge(domain, 1, Integer::sum);
                 clock.addAndGet(Duration.ofSeconds(1).toNanos());
+            } else if (command.contains("rulebase")) {
+                // Every type once, and the second page of hosts.
+                assertEquals(CpPolicyGates.OBJECT_TYPES.size() + 1, objectReads.get(domain), "The domain's inventory must be read first");
             } else clock.addAndGet(Duration.ofSeconds(100).toNanos());
             return command.contains("show-hosts") ? ok(hosts(offset(command))) : answer(command);
         }, clock::get);
-        collector.collect(run, request, () -> true, snapshot -> {
-            if (snapshot.failures().isEmpty()) published.incrementAndGet();
-        });
+        assertEquals(2, collector.collect(run, request, () -> true).size());
         var hosts = stored.stream().filter(i -> i.type().equals("hosts")).toList();
         assertEquals(2, hosts.size());
         assertTrue(hosts.stream().allMatch(i -> i.seconds() >= 2 && i.seconds() <= 46), hosts::toString);
