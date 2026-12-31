@@ -185,7 +185,25 @@ setting is changed here. The screen sends no id for "all policies".
 
 ## Cost
 
-MEASURED_NUMBERS
+Measured 2027-01-01 by `PolicyRiskyMonthScalePostgresTest` on HOST-A (PostgreSQL 16, synthetic data):
+
+| What | Time | Allocated | Heap before / peak |
+|---|---|---|---|
+| one write, policy of 20,000 rules, first | 1.56 s | 2,981 MB | 24 / 153 MB |
+| one write, same, again | 0.77 s | 2,716 MB | 78 / 129 MB |
+| overview, 120 policies x 24 months stored | 0.26 s | 1 MB | 78 / 79 MB |
+| rules of one policy | 0.04 s | 2 MB | 79 / 81 MB |
+| export of all 120 policies (156 KB file) | 5.3 s | 499 MB | 79 / 136 MB |
+
+"Allocated" is memory passed through during the call, mostly freed again at once; the peak is what has to fit.
+
+Storage: the 20,000-rule policy stored 2,870 rule rows (2,153 counted as risky) in 1.8 MB, 630 bytes a row. 120 policies x 24 months with
+401,760 rule rows took 217 MB.
+
+Expected growth for 120 policies and 130,000 rules: about 10 MB a month and 250 MB at the 24-month limit, when about one rule in seven is
+listed as in the synthetic data. The share of the real estate is not measured. If every rule were listed it would be about 80 MB a month
+(2 GB at the limit). A newer collection of a policy replaces the rows of its month, so the database also carries the dead rows until
+autovacuum removes them.
 
 ## Open
 
