@@ -138,8 +138,8 @@ class PolicyRuleTrafficServiceTest {
         splunk.parts.put(2, new Part(1, HEADER + "192.0.2.1,192.0.2.10,443,6,7," + (END - 5 * DAY) + ","
                 + (END - DAY) + ".9\n"));
         try (var service = service(splunk)) {
-            // The entered start does not count while the install time is known.
-            var started = service.start("actor", checkPoint(), "r1", "2026-12-19T00:00:00Z");
+            // An entered start before the known install does not count.
+            var started = service.start("actor", checkPoint(), "r1", "2026-10-19T00:00:00Z");
             assertEquals(2, started.get("parts"));
             Map<String, Object> run = finished(service, "actor");
             assertEquals("DONE", run.get("state"), run.toString());
@@ -209,7 +209,22 @@ class PolicyRuleTrafficServiceTest {
     }
 
     @Test
-    void theEnteredStartCountsOnlyWhenTheInstallIsUnknown() throws Exception {
+    void anEnteredStartLaterThanTheKnownInstallCounts() throws Exception {
+        var splunk = new Splunk();
+        try (var service = service(splunk)) {
+            assertEquals("FROM_IN_FUTURE",
+                    refused(() -> service.start("actor", checkPoint(), "r1", "2026-12-21T00:00:00Z")));
+            assertTrue(splunk.forms.isEmpty());
+
+            service.start("actor", checkPoint(), "r1", "2026-12-19T13:30:00Z");
+            Map<String, Object> run = finished(service, "actor");
+            assertEquals("ENTERED", run.get("fromSource"));
+            assertEquals("2026-12-19T13:30:00Z", run.get("from"));
+        }
+    }
+
+    @Test
+    void theEnteredStartCountsWhenTheInstallIsUnknown() throws Exception {
         var splunk = new Splunk();
         install = null;
         try (var service = service(splunk)) {

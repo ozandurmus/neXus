@@ -1,6 +1,6 @@
 /**
  * Rule activity (`/api/v2/policy/rule-activity` and `/policies/{id}/rule-activity`): the rules whose comment contains a
- * text, and for one rule the accesses that passed on it since the last install of its policy.
+ * text or whose UID starts with it, and for one rule the accesses that passed on it since the last install of its policy.
  */
 import { apiCall, fetchWithTimeout } from "./apiClient";
 
@@ -16,6 +16,9 @@ export interface RuleActivityInstall {
   readonly basis: "POLICY_INSTALL" | "LAST_COMMIT" | null;
   readonly crossChecked: boolean;
   readonly warning: string | null;
+  /** The time that counts was typed by a person; `readInstall` is the one read from the firewall. */
+  readonly typed: boolean;
+  readonly readInstall: string | null;
   readonly gateways: readonly RuleActivityGateway[];
 }
 
@@ -37,7 +40,7 @@ export interface RuleActivityRule {
   readonly section: string | null;
   readonly action: string | null;
   readonly enabled: boolean | null;
-  readonly comment: string;
+  readonly comment: string | null;
   readonly hits: number | null;
   readonly lastHit: string | null;
   readonly usage: "USED" | "NO_HIT_SEEN" | "UNKNOWN";
@@ -86,8 +89,10 @@ export interface RuleActivityState {
 
 const base = (policy: string) => `/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-activity`;
 
-export const getRuleActivityList = (text: string) =>
-  apiCall<RuleActivityList>(`/api/v2/policy/rule-activity?text=${encodeURIComponent(text)}`, "GET");
+/** {@code installed}: typed install times, each `<policyId>|<ISO instant>`. */
+export const getRuleActivityList = (text: string, installed: readonly string[] = []) =>
+  apiCall<RuleActivityList>(`/api/v2/policy/rule-activity?text=${encodeURIComponent(text)}${
+    installed.map(value => `&installed=${encodeURIComponent(value)}`).join("")}`, "GET");
 export const getRuleActivity = (policy: string, ruleId: string) =>
   apiCall<RuleActivityState>(`${base(policy)}?ruleId=${encodeURIComponent(ruleId)}`, "GET");
 export const askRuleActivity = (policy: string, ruleId: string, from?: string) =>
