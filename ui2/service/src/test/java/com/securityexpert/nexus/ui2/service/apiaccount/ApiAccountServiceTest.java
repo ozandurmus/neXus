@@ -63,7 +63,12 @@ class ApiAccountServiceTest {
 
     private static ApiAccountService.Entry entry(String... addresses) {
         return new ApiAccountService.Entry("Synthetic reporting system", "Trying the connection", "Synthetic person", null,
-                List.of(addresses), null, null, null);
+                List.of(addresses), null, null, null, null);
+    }
+
+    private static ApiAccountService.Entry reading(List<String> features) {
+        return new ApiAccountService.Entry("Synthetic reporting system", "Trying the connection", "Synthetic person", "MASKED",
+                List.of(), features, 600, 30, 4);
     }
 
     private static String code(org.junit.jupiter.api.function.Executable work) {
@@ -120,9 +125,45 @@ class ApiAccountServiceTest {
         assertTrue(view.contains("name of " + ACTOR));
     }
 
+    @Test
+    void whatAnAccountMayReadIsAClosedSetAndNothingUntilItIsChosen() {
+        var settings = ArgumentCaptor.forClass(Settings.class);
+        service.create(ACTOR, entry(), REASON);
+        service.create(ACTOR, reading(List.of("POLICY", "IPAM", "POLICY")), REASON);
+        verify(repository, org.mockito.Mockito.times(2)).create(anyString(), anyString(), settings.capture(), any(), anyString());
+        assertEquals(List.of(), settings.getAllValues().get(0).allowedFeatures(), "nothing is chosen for the person");
+        assertEquals(List.of("IPAM", "POLICY"), settings.getAllValues().get(1).allowedFeatures());
+
+        when(repository.change(any(), any(), anyInt(), any(), any())).thenReturn(Outcome.DONE);
+        service.change(ACTOR, "account", reading(null), 1, REASON);
+        service.change(ACTOR, "account", reading(List.of()), 1, REASON);
+        var changed = ArgumentCaptor.forClass(Settings.class);
+        verify(repository, org.mockito.Mockito.times(2)).change(any(), any(), anyInt(), changed.capture(), any());
+        assertEquals(null, changed.getAllValues().get(0).allowedFeatures(), "not sent: the stored ones stay");
+        assertEquals(List.of(), changed.getAllValues().get(1).allowedFeatures());
+
+        for (String bad : Arrays.asList("SESSIONS", "ipam", "", null)) {
+            var refusal = assertThrows(ApiAccountService.Refusal.class,
+                    () -> service.change(ACTOR, "account", reading(Arrays.asList("IPAM", bad)), 1, REASON));
+            assertEquals(List.of(400, "FEATURE_UNKNOWN"), List.of(refusal.status(), refusal.code()));
+            assertFalse(refusal.getMessage().contains("SESSIONS"), "the word is not repeated");
+        }
+        assertEquals("FEATURE_UNKNOWN", code(() -> service.create(ACTOR, reading(List.of("ALL")), REASON)));
+    }
+
+    @Test
+    void theViewNamesTheFeaturesAndWarnsWhenNothingIsChosen() {
+        when(repository.accounts()).thenReturn(List.of(account(), account("192.0.2.10/32")));
+        List<?> accounts = (List<?>) service.view().get("accounts");
+        assertEquals(List.of(), ((Map<?, ?>) accounts.get(0)).get("features"));
+        assertTrue(((Map<?, ?>) accounts.get(0)).get("warnings").toString().contains("NO_FEATURE"));
+        assertEquals(List.of("IPAM"), ((Map<?, ?>) accounts.get(1)).get("features"));
+        assertEquals(List.of(), ((Map<?, ?>) accounts.get(1)).get("warnings"));
+    }
+
     private static Account account(String... addresses) {
         return new Account("account-" + addresses.length, new Settings("Synthetic", "Synthetic", "Synthetic person", false,
-                List.of(addresses), 600, 30, 4), false, 1, REASON, ACTOR, Instant.EPOCH, ACTOR, Instant.EPOCH, List.of());
+                List.of(addresses), addresses.length == 0 ? List.of() : List.of("IPAM"), 600, 30, 4), false, 1, REASON, ACTOR, Instant.EPOCH, ACTOR, Instant.EPOCH, List.of());
     }
 
     @Test
@@ -143,7 +184,7 @@ class ApiAccountServiceTest {
     void valuesOutsideTheRangesOfTheContractAreNotStored() {
         for (int[] limits : new int[][] {{0, 30, 4}, {6001, 30, 4}, {600, 0, 4}, {600, 601, 4}, {600, 30, 0}, {600, 30, 9}}) {
             assertTrue(code(() -> service.create(ACTOR, new ApiAccountService.Entry("Synthetic", "Synthetic", "Synthetic",
-                    "MASKED", List.of(), limits[0], limits[1], limits[2]), REASON)).endsWith("_INVALID"), Arrays.toString(limits));
+                    "MASKED", List.of(), List.of(), limits[0], limits[1], limits[2]), REASON)).endsWith("_INVALID"), Arrays.toString(limits));
         }
         // "Never" does not exist.
         for (Integer days : new Integer[] {null, 0, -1, 3651}) {
@@ -197,7 +238,8 @@ class ApiAccountServiceTest {
 
     private static List<ResponseEntity<Map<String, Object>>> everyRoute(ApiAccountController controller,
             MockHttpServletRequest request) {
-        var account = new ApiAccountController.AccountRequest(null, null, null, null, null, null, null, null, null, null);
+        var account = new ApiAccountController.AccountRequest(null, null, null, null, null, null, null, null, null, null,
+                null);
         var reason = new ApiAccountController.ReasonRequest(REASON);
         return List.of(controller.accounts(request), controller.create(account, request),
                 controller.change("account", account, request),

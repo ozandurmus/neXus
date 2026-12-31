@@ -118,6 +118,67 @@ class RouteGapsTest {
         without(g, "NO_ADDRESS_IN_CONTEXT", 1);
     }
 
+    private InventoryInterface port(String name, String state, String... addresses) {
+        var i = own(name, addresses);
+        return new InventoryInterface(i.interfaceId(), i.name(), i.parent(), i.kind(), state, i.addresses(), i.vlanId(),
+                i.macAddress(), i.zone(), i.routingContext(), i.evidenceGrade());
+    }
+
+    private static final String DOWN = InventoryInterface.STATE_DOWN;
+
+    /** A unit of context 2 (and one of the physical context, which has the routes). */
+    private String contextTwoReason(String vendor, InventoryInterface... interfaces) {
+        var g = build(device("01", vendor, null, null,
+                context("physical", List.of(own("eth1", "192.0.2.1/24")),
+                        route("198.51.100.0/24", "192.0.2.254", "eth1", null)),
+                context("2", List.of(interfaces))));
+        var r = TopologyExits.of(g);
+        assertSums(r);
+        assertEquals(1, r.unitsWithoutRoutes(), "the unit stays in the total whatever the word");
+        return r.unitsWithoutRoutesByReason().get(0).reason();
+    }
+
+    @Test
+    void everyInterfaceOfTheContextDownSaysSo() {
+        assertEquals("ALL_INTERFACES_DOWN", contextTwoReason(PAN,
+                port("ethernet1/2", DOWN, "198.51.100.1/24"), port("ethernet1/3", DOWN)));
+        assertEquals("NO_ROUTE_FOR_CONTEXT", contextTwoReason(PAN,
+                port("ethernet1/2", DOWN, "198.51.100.1/24"), port("ethernet1/3", InventoryInterface.STATE_UP)));
+        assertEquals("NO_ROUTE_FOR_CONTEXT", contextTwoReason(PAN,
+                port("ethernet1/2", DOWN, "198.51.100.1/24"), port("ethernet1/3", InventoryInterface.STATE_UNKNOWN)));
+    }
+
+    @Test
+    void addressesOnHaInterfacesOnlySaySo() {
+        assertEquals("HA_ADDRESS_ONLY", contextTwoReason(PAN, own("ha1-a", "198.51.100.1/30"),
+                own("ha1-b", "198.51.100.5/30"), own("ha2"), own("ethernet1/3")));
+        assertEquals("NO_ROUTE_FOR_CONTEXT", contextTwoReason(PAN, own("ha1-a", "198.51.100.1/30"),
+                own("ethernet1/3", "198.51.100.9/24")));
+        assertEquals("NO_ROUTE_FOR_CONTEXT", contextTwoReason(PAN, own("hallway", "198.51.100.1/30")));
+        assertEquals("NO_ROUTE_FOR_CONTEXT", contextTwoReason(CP, own("ha1", "198.51.100.1/30")),
+                "the HA interface names are Palo Alto's");
+    }
+
+    @Test
+    void bothWordsNeedTheReadOfEveryMember() {
+        var routes = route("198.51.100.0/24", "192.0.2.254", "eth1", null);
+        var physical = context("physical", List.of(own("eth1", "192.0.2.1/24")), routes);
+        var down = context("2", List.of(port("ethernet1/2", DOWN, "203.0.113.1/24")));
+        var both = build(device("01", PAN, "c-1", "ACTIVE", physical, down),
+                device("02", PAN, "c-1", "STANDBY", physical, down));
+        without(both, "ALL_INTERFACES_DOWN", 1);
+        var oneUp = build(device("01", PAN, "c-1", "ACTIVE", physical, down),
+                device("02", PAN, "c-1", "STANDBY", physical,
+                        context("2", List.of(own("ethernet1/2", "203.0.113.2/24")))));
+        without(oneUp, "NO_ROUTE_FOR_CONTEXT", 1);
+        var contextNotRead = build(device("01", PAN, "c-1", "ACTIVE", physical, down),
+                device("02", PAN, "c-1", "STANDBY", physical));
+        without(contextNotRead, "NO_ROUTE_FOR_CONTEXT", 1);
+        var noRead = build(device("01", PAN, "c-1", "ACTIVE", physical, down),
+                new TopologyInput.DeviceFacts("02", PAN, Optional.of("FW-TANGO-02"), Optional.of("c-1"), Optional.empty()));
+        without(noRead, "NO_ROUTE_FOR_CONTEXT", 1);
+    }
+
     @Test
     void routesOnlyInAnotherTable() {
         var g = build(device("01", CP, null, null, context("physical", List.of(own("eth1", "192.0.2.1/24")),

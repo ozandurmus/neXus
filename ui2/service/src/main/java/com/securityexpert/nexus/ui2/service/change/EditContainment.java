@@ -31,6 +31,9 @@ final class EditContainment {
     /** What the stored lists keep of a service; anything else is not understood as a port with a handler. */
     private static final Set<String> HANDLER_FIELDS = Set.of("port", "protocol", "source-port");
 
+    private static final Containment.Conditions NO_CONDITION =
+            new Containment.Conditions(List.of(), List.of(), List.of(), List.of(), "Accept", List.of());
+
     private final PolicySnapshot snapshot;
     private final EditObjectIndex objects;
     private final Map<String, ResolvedObject> read = new HashMap<>();
@@ -64,6 +67,31 @@ final class EditContainment {
                 services.isEmpty() ? Containment.Cell.unchanged() : column(services),
                 new Containment.Conditions(List.of(), List.of(), List.of(), restrictions(anchor.appliesTo()),
                         anchor.action(), anchor.log()));
+    }
+
+    /**
+     * Whether one cell is inside another, asked of {@link Containment} alone: every other part of the two rules is the same.
+     * A cell with the very same objects is inside, whatever they hold.
+     */
+    Containment.Verdict inside(Containment.Part part, PolicySnapshot.Cell now, PolicySnapshot.Cell wide) {
+        var any = Containment.Cell.of(List.of(ResolvedObject.ANY));
+        var same = Containment.Cell.unchanged();
+        var old = stored(wide);
+        var asked = taken(now, wide);
+        return Containment.within(new Containment.Rule(part == Containment.Part.SOURCE ? old : any,
+                part == Containment.Part.DESTINATION ? old : any, part == Containment.Part.SERVICE ? old : any, NO_CONDITION))
+                .prove(new Containment.Rule(part == Containment.Part.SOURCE ? asked : same,
+                        part == Containment.Part.DESTINATION ? asked : same, part == Containment.Part.SERVICE ? asked : same,
+                        NO_CONDITION));
+    }
+
+    /** Whether one connection can match both rules, by their three cells; conditions are not looked at. */
+    Containment.Overlap overlap(PolicySnapshot.Rule one, PolicySnapshot.Rule other) {
+        return Containment.overlap(cells(one), cells(other));
+    }
+
+    private Containment.Rule cells(PolicySnapshot.Rule rule) {
+        return new Containment.Rule(stored(rule.source()), stored(rule.destination()), stored(rule.service()), NO_CONDITION);
     }
 
     static EditPlan.Proof answer(Containment.Verdict verdict) {

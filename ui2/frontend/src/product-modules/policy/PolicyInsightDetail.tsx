@@ -13,6 +13,7 @@ import { RADIUS } from "../../theme/tokens";
 import { m3 } from "../../theme/m3Theme";
 import { ruleLabel, ruleLabelText } from "./ruleLabel";
 import { ActorBadge } from "./changeProvenance";
+import { PolicyMergePreview } from "./PolicyMergePreview";
 import { PolicyRuleTightening } from "./PolicyRuleTightening";
 import { policyRevisionsHref } from "../../app-shell/legacyRoutes";
 
@@ -323,6 +324,8 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
       storedAt={storedAt ?? detail.collectedAt}
       ruleName={ruleLabel(insight.rules[0].number, insight.rules[0].name, undefined, { hash: true })} />}
     {insight.insightType === "I5" && <MergeEvidence insight={insight} vendor={vendor} />}
+    {insight.insightType === "I5" && vendor === "CP" && counter.mergeResult === "MERGE_CANDIDATE"
+      && <PolicyMergePreview key={insight.insightId} policy={policy} insightId={insight.insightId} collectedAt={detail.collectedAt} />}
     {insight.insightType === "I7" && <ReorderEvidence insight={insight} detail={detail} />}
     <InsightChangeTraceBlock trace={detail.changeTrace} refs={insight.rules} rules={detail.rules} policy={policy} />
   </>;

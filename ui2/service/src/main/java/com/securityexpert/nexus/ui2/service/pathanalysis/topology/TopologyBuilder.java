@@ -91,6 +91,13 @@ public final class TopologyBuilder {
     /** iproute2's kernel-reserved local table holds local/broadcast rows only; it is not policy routing. */
     private static final Set<String> NOT_PBR_TABLES = Set.of(MAIN_TABLE, "local");
     private static final String WARP_PREFIX = "wrp";
+    /**
+     * The names of a Palo Alto firewall's dedicated HA ports: HA1, HA1-A, HA1-B, HA2, HSCI (HSCI-A, HSCI-B) and the
+     * HA1 / HA2 backup links ("HA Ports on Palo Alto Networks Firewalls", docs.paloaltonetworks.com/ngfw/administration/
+     * high-availability/ha-ports-on-palo-alto-networks-firewalls).
+     */
+    private static final java.util.regex.Pattern PAN_HA_INTERFACE =
+            java.util.regex.Pattern.compile("(?i)(ha[1-3](-(a|b|backup))?|hsci(-(a|b))?)");
     /** NX-OS built-in VRF of the {@code mgmt0} interface; exact name. */
     static final String SWITCH_MANAGEMENT_VRF = "management";
     /** IOS XE built-in management VRFs of a router's out-of-band port; exact names. */
@@ -884,7 +891,8 @@ public final class TopologyBuilder {
             nodesById.put(nodeId, node);
             nodeKeyOf.put(nodeId, nodeKey);
             routeEvidence.put(nodeId, routeEvidence(cluster, checkPoint, context, table, tableCount, collected,
-                    routingMember, routes, interfacesWithAddress, interfacesPrefixUnknown));
+                    routingMember, routes, interfacesWithAddress, interfacesPrefixUnknown,
+                    quietContext(vendor, context, group, collected)));
         }
 
         /**
@@ -894,7 +902,8 @@ public final class TopologyBuilder {
         private static RouteGaps.Evidence routeEvidence(boolean cluster, boolean checkPoint, String context,
                 Optional<String> table, int tableCount, List<TopologyInput.DeviceFacts> collected,
                 Optional<TopologyInput.DeviceFacts> routingMember, List<InventoryRoute> routes,
-                Set<String> interfacesWithAddress, Set<String> interfacesPrefixUnknown) {
+                Set<String> interfacesWithAddress, Set<String> interfacesPrefixUnknown,
+                Optional<RouteGaps.UnitReason> quiet) {
             Set<Ipv4Prefix> memberOnly = new TreeSet<>();
             Set<Ipv4Prefix> otherContext = new TreeSet<>();
             Set<Ipv4Prefix> noRouter = new TreeSet<>();
@@ -941,7 +950,7 @@ public final class TopologyBuilder {
             }
             return new RouteGaps.Evidence(
                     routes.isEmpty() ? Optional.of(whyNoRoutes(checkPoint, context, table, collected, routingMember,
-                            !addressed.isEmpty())) : Optional.empty(),
+                            !addressed.isEmpty(), quiet)) : Optional.empty(),
                     List.copyOf(memberOnly), List.copyOf(otherContext), List.copyOf(noRouter), interfacesWithAddress,
                     interfacesPrefixUnknown, listed,
                     tunnels.stream().filter(t -> !addressed.contains(t)).collect(java.util.stream.Collectors.toSet()),
@@ -950,7 +959,7 @@ public final class TopologyBuilder {
 
         private static RouteGaps.UnitReason whyNoRoutes(boolean checkPoint, String context, Optional<String> table,
                 List<TopologyInput.DeviceFacts> collected, Optional<TopologyInput.DeviceFacts> routingMember,
-                boolean contextHasAddress) {
+                boolean contextHasAddress, Optional<RouteGaps.UnitReason> quiet) {
             boolean aMemberHoldsThem = collected.stream().anyMatch(d -> contextOf(d, context)
                     .filter(c -> !routesOf(c, table, checkPoint).isEmpty()).isPresent());
             if (aMemberHoldsThem) {
@@ -963,7 +972,30 @@ public final class TopologyBuilder {
             if (collected.stream().flatMap(d -> d.latestRun().get().contexts().stream()).allMatch(c -> c.routes().isEmpty())) {
                 return RouteGaps.UnitReason.NO_ROUTE_READ;
             }
-            return contextHasAddress ? RouteGaps.UnitReason.NO_ROUTE_FOR_CONTEXT : RouteGaps.UnitReason.NO_ADDRESS_IN_CONTEXT;
+            return contextHasAddress ? quiet.orElse(RouteGaps.UnitReason.NO_ROUTE_FOR_CONTEXT)
+                    : RouteGaps.UnitReason.NO_ADDRESS_IN_CONTEXT;
+        }
+
+        /**
+         * Why a context with addresses has nothing to route, when the reads of every member say so. A member without a
+         * read, or without an interface in the context, proves nothing.
+         */
+        private static Optional<RouteGaps.UnitReason> quietContext(String vendor, String context,
+                List<TopologyInput.DeviceFacts> group, List<TopologyInput.DeviceFacts> collected) {
+            if (collected.size() != group.size()) {
+                return Optional.empty();
+            }
+            List<List<InventoryInterface>> reads = collected.stream()
+                    .map(d -> contextOf(d, context).map(InventoryContext::interfaces).orElse(List.of())).toList();
+            if (reads.stream().anyMatch(List::isEmpty)) {
+                return Optional.empty();
+            }
+            if (reads.stream().flatMap(List::stream).allMatch(i -> InventoryInterface.STATE_DOWN.equals(i.state()))) {
+                return Optional.of(RouteGaps.UnitReason.ALL_INTERFACES_DOWN);
+            }
+            boolean haOnly = TopologyInput.VENDOR_PALO_ALTO.equals(vendor) && reads.stream().flatMap(List::stream)
+                    .filter(i -> !i.addresses().isEmpty()).allMatch(i -> PAN_HA_INTERFACE.matcher(i.name()).matches());
+            return haOnly ? Optional.of(RouteGaps.UnitReason.HA_ADDRESS_ONLY) : Optional.empty();
         }
 
         private static Map<String, List<Ipv4Prefix>> connectedNetworks(List<InventoryRoute> routes) {

@@ -35,6 +35,7 @@ import com.securityexpert.nexus.ui2.integration.support.ReadOnlyApiTestApplicati
 import com.securityexpert.nexus.ui2.integration.support.Ui2Rows;
 import com.securityexpert.nexus.ui2.service.apiaccount.ApiAccountService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyBulkhead;
+import com.securityexpert.nexus.ui2.service.security.ReadOnlyApiRoutes;
 
 /** The read-only API port of the whole application, over HTTP and a real database. Synthetic values; keys are made at runtime. */
 class ReadOnlyApiPortTest {
@@ -310,11 +311,53 @@ class ReadOnlyApiPortTest {
         assertTrue(view.path("enabled").asBoolean());
         assertEquals(2, view.path("limit_refusals_last_day").asInt());
         app.accounts().change(Ui2Rows.ACTOR, account.accountId(), new ApiAccountService.Entry("Synthetic raised", "Synthetic test",
-                "Synthetic person", "MASKED", List.of(ReadOnlyApiTestApplication.ALLOWED), 100, 10, 4), view.path("revision").asInt(),
+                "Synthetic person", "MASKED", List.of(ReadOnlyApiTestApplication.ALLOWED), null, 100, 10, 4), view.path("revision").asInt(),
                 "Synthetic: raise the limits");
         assertEquals(200, app.get("/api/v2/generic-devices", account).statusCode());
         assertEquals(1, rows(account, "result = 'RATE_LIMITED' and status = 429"));
         assertEquals(1, rows(account, "result = 'DEVICE_LISTS_LIMITED' and status = 429"));
+    }
+
+    private static HttpResponse<String> getFrom(String address, String target, Account account) throws Exception {
+        return ReadOnlyApiTestApplication.send(app.api(target, account).setHeader("X-Forwarded-For", address));
+    }
+
+    /**
+     * Each feature opens its own routes of the running application and no other; a change counts from the next request. Each
+     * account reads from an address of its own, so that every refusal has its own row here and in the other tests of this
+     * application: above 60 a minute the refusals of one address share one row (contract section 7).
+     */
+    @Test
+    void anAccountReadsOnlyTheFeaturesThatAreChosenForIt() throws Exception {
+        String unknown = "{\"error\":\"API_ROUTE_NOT_ALLOWED\"}";
+        for (var feature : ReadOnlyApiRoutes.Feature.values()) {
+            String address = "192.0.2." + (20 + feature.ordinal());
+            Account account = app.account("REAL", List.of(feature.name()), address, 6000, 600, 8);
+            int refused = 0;
+            for (var target : app.targets().entrySet()) {
+                String path = target.getKey().replaceAll("#.*", "");
+                boolean open = ReadOnlyApiRoutes.all().stream().filter(route -> route.path().equals(path)).findFirst().orElseThrow()
+                        .feature() == feature;
+                var answer = getFrom(address, target.getValue(), account);
+                assertEquals(open ? 200 : 403, answer.statusCode(), feature + " " + target.getKey());
+                if (!open) {
+                    refused++;
+                    assertEquals(unknown, answer.body(), feature + " " + target.getKey());
+                }
+            }
+            assertEquals(refused, rows(account, "result = 'FEATURE_NOT_ALLOWED' and status = 403 and route is not null"));
+        }
+
+        String own = "192.0.2.30";
+        Account none = app.account("REAL", List.of(), own, 600, 30, 4);
+        assertEquals(403, getFrom(own, "/devices", none).statusCode());
+        assertEquals(403, ReadOnlyApiTestApplication.send(app.api("/devices", none).setHeader("X-Forwarded-For", own)
+                .method("HEAD", HttpRequest.BodyPublishers.noBody())).statusCode());
+        app.accounts().change(Ui2Rows.ACTOR, none.accountId(), new ApiAccountService.Entry("Synthetic chosen", "Synthetic test",
+                "Synthetic person", "REAL", List.of(own), List.of("FIREWALLS"), 600, 30, 4),
+                accountView(none).path("revision").asInt(), "Synthetic: firewalls");
+        assertEquals(200, getFrom(own, "/devices", none).statusCode(), "the key still works and the next request sees the change");
+        assertEquals(403, getFrom(own, "/api/v2/policy/tree", none).statusCode());
     }
 
     /** All threads of the API port wait; the screens do not notice. */

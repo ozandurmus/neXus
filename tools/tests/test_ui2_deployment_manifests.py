@@ -286,8 +286,8 @@ def test_route_is_a_separate_file_and_the_only_platform_difference():
     for path in route_files:
         for doc in load_documents(path.read_text(encoding="utf-8")):
             openshift_kinds.append(doc.get("kind"))
-    assert openshift_kinds == ["Route"], (
-        "PORT-1: the corporate platform differs by the Route alone, "
+    assert openshift_kinds == ["Route", "Route"], (
+        "PORT-1: the corporate platform differs by its Routes alone (console, read-only API), "
         f"but the substitution carries {openshift_kinds}"
     )
     assert "Ingress" in local_kinds
@@ -1958,3 +1958,95 @@ def test_m12_the_pod_and_service_source_ranges_are_trusted_only_on_the_overlay_i
     for rule in rules:
         if "10.42.0.0/16" in rule or "10.43.0.0/16" in rule:
             assert "iifname" in rule and "accept" not in rule.split("iifname")[0], f"a pod range accepted on any interface: {rule}"
+
+
+# ---------------------------------------------------------------------------
+# Read-only API port (READ_ONLY_API_ACCOUNT_CONTRACT_2026_12_30.md, sections 4 and 10, lane 5)
+# ---------------------------------------------------------------------------
+
+READ_API_PORT = 8087
+READ_API_PATH = "/read-api/v1"
+KUBE_NAMESPACE = "kubernetes.io/metadata.name"
+
+
+def _one(filename: str, kind: str) -> dict:
+    (doc,) = [d for d in load_documents((MANIFEST_DIR / filename).read_text(encoding="utf-8")) if d["kind"] == kind]
+    return doc
+
+
+def _rules_that_open(policy: dict, port: int, protocol: str = "TCP") -> list[dict]:
+    return [rule for rule in policy["spec"]["ingress"]
+            if any(entry["protocol"] == protocol and entry["port"] <= port <= entry.get("endPort", entry["port"])
+                   for entry in rule["ports"])]
+
+
+def test_read_api_port_has_one_number_from_the_process_to_the_service():
+    container = _workload_pod([_one("50-service-deployment.yaml", "Deployment")])["containers"][0]
+    assert {"name": "read-api", "containerPort": READ_API_PORT} in container["ports"]
+    assert {"name": "UI2_READ_API_PORT", "value": str(READ_API_PORT)} in container["env"]
+    assert _one("55-service-service.yaml", "Service")["spec"]["ports"] == [
+        {"name": "http", "port": 8080, "targetPort": "http"},
+        {"name": "read-api", "port": READ_API_PORT, "targetPort": "read-api"},
+    ]
+    others = [doc["metadata"]["name"] for doc in _all_docs() if doc.get("kind") == "Service"
+              and any(READ_API_PORT in (p["port"], p.get("targetPort")) or p.get("targetPort") == "read-api"
+                      for p in doc["spec"]["ports"])]
+    assert others == ["ui2-service"], "no second way to the port"
+
+
+def test_read_api_port_admits_the_ingress_proxy_and_nothing_else():
+    """The service believes the address this caller writes, so a second admitted pod could forge any client address."""
+    policy = _one("56-service-internal.yaml", "NetworkPolicy")
+    (rule,) = _rules_that_open(policy, READ_API_PORT)
+    assert rule == {
+        "from": [{"namespaceSelector": {"matchLabels": {KUBE_NAMESPACE: "kube-system"}},
+                  "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}],
+        "ports": [{"protocol": "TCP", "port": READ_API_PORT}],
+    }
+    # Policies add up: no other policy may select the service pod for ingress.
+    labels = _one("50-service-deployment.yaml", "Deployment")["spec"]["template"]["metadata"]["labels"]
+    selecting = [doc["metadata"]["name"] for doc in _all_docs() if doc.get("kind") == "NetworkPolicy"
+                 and "Ingress" in doc["spec"]["policyTypes"] and _selector_matches(doc["spec"]["podSelector"], labels)]
+    assert selecting == ["ui2-service-machine-port"]
+
+
+def test_the_split_range_leaves_every_other_port_as_it_was():
+    policy = _one("56-service-internal.yaml", "NetworkPolicy")
+    for port in (1, 5514, 8080, 8085, 8088, 9404, 65535):
+        assert [rule for rule in _rules_that_open(policy, port) if "from" not in rule], f"TCP {port} is open to all as before"
+    assert _rules_that_open(policy, 5514, "UDP"), "syslog"
+    assert all("from" in rule for rule in _rules_that_open(policy, 8086)), "the internal port is still for named pods only"
+    assert len(_rules_that_open(policy, 8086)) == 4
+
+
+def test_every_ingress_host_rule_sends_the_read_api_path_to_its_port_and_the_rest_to_the_console():
+    rules = _one("60-ingress.yaml", "Ingress")["spec"]["rules"]
+    assert [rule.get("host") for rule in rules] == [None, "ui2.nexus.local"]
+    for rule in rules:
+        assert {p["path"]: (p["pathType"], p["backend"]["service"]["name"], p["backend"]["service"]["port"]["name"])
+                for p in rule["http"]["paths"]} == {
+            READ_API_PATH: ("Prefix", "ui2-service", "read-api"),
+            "/": ("Prefix", "ui2-service", "http"),
+        }
+
+
+def test_openshift_read_api_route_is_https_only_and_the_console_route_is_unchanged():
+    console, api = load_documents((OPENSHIFT_DIR / "60-route.yaml").read_text(encoding="utf-8"))
+    assert console["metadata"]["name"] == "ui2" and console["spec"] == {
+        "host": "ui2.nexus.local", "to": {"kind": "Service", "name": "ui2-service", "weight": 100},
+        "port": {"targetPort": "http"}}
+    assert api["spec"]["host"] == console["spec"]["host"] and api["spec"]["path"] == READ_API_PATH
+    assert api["spec"]["to"] == console["spec"]["to"] and api["spec"]["port"] == {"targetPort": "read-api"}
+    assert api["spec"]["tls"] == {"termination": "edge", "insecureEdgeTerminationPolicy": "None"}
+    assert api["metadata"]["annotations"] == {"haproxy.router.openshift.io/set-forwarded-headers": "append"}
+
+
+def test_traefik_keeps_the_sender_address_and_trusts_no_forwarded_header():
+    (config,) = load_documents((REPO_ROOT / "deploy" / "hosta" / "traefik-config.yaml").read_text(encoding="utf-8"))
+    values = yaml.safe_load(config["spec"]["valuesContent"])
+    assert values["service"] == {"spec": {"externalTrafficPolicy": "Local"}}
+    assert "forwardedHeaders" not in json.dumps(values), "a trusted sender could make up any client address"
+    # The entry of people's screens stays as it was: HTTPS with the default certificate, plain HTTP redirected.
+    assert values["ports"] == {"web": {"http": {"redirections": {"entryPoint": {
+        "to": "websecure", "scheme": "https", "permanent": True}}}}}
+    assert values["tlsStore"]["default"]["defaultCertificate"]["secretName"] == "nexus-default-tls"

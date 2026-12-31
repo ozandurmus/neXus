@@ -36,17 +36,18 @@ public final class ApiAccountController {
     static final String ACCESS = "/api/v2/api-access";
     static final String USAGE = "/api/v2/api-account-usage";
 
-    /** {@code revision} counts for a change only. */
+    /** {@code revision} counts for a change only; {@code features} left out of a change stays as it is. */
     public record AccountRequest(@JsonProperty("display_name") String displayName, @JsonProperty("purpose") String purpose,
             @JsonProperty("responsible_person") String responsiblePerson, @JsonProperty("names") String names,
             @JsonProperty("allowed_addresses") List<String> allowedAddresses,
+            @JsonProperty("features") List<String> features,
             @JsonProperty("requests_per_minute") Integer requestsPerMinute,
             @JsonProperty("device_lists_per_minute") Integer deviceListsPerMinute,
             @JsonProperty("parallel_requests") Integer parallelRequests, @JsonProperty("revision") Integer revision,
             @JsonProperty("reason") String reason) {
 
         ApiAccountService.Entry entry() {
-            return new ApiAccountService.Entry(displayName, purpose, responsiblePerson, names, allowedAddresses,
+            return new ApiAccountService.Entry(displayName, purpose, responsiblePerson, names, allowedAddresses, features,
                     requestsPerMinute, deviceListsPerMinute, parallelRequests);
         }
 

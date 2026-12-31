@@ -258,8 +258,8 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
       "/m/change/rule-jobs",
       "/m/change/rule-jobs/:job_id",
     ],
-    opaqueIdParams: ["cluster_ref", "device_id", "job", "script_id", "case_id", "bundle_id", "job_id"],
-    subViewParams: ["tab", "view", "state", "job_type", "since_hours", "q", "readiness"],
+    opaqueIdParams: ["cluster_ref", "device_id", "job", "script_id", "case_id", "bundle_id", "job_id", "run_id"],
+    subViewParams: ["tab", "view", "state", "job_type", "since_hours", "q", "readiness", "stage"],
     legacyAddresses: [
       "?screen=operations",
       "?screen=operations&tab=ha",
@@ -479,6 +479,10 @@ export const canonicalOperationsEntryHref = (
 
 /** The New job form of Rule changes. It takes no parameter: rule data never goes into an address. */
 export const ruleJobNewHref = (): string => "/m/change/rule-jobs/new";
+
+/** The same form for one approved stage of a cleanup run: an opaque run id and the stage number, which the form reads itself. */
+export const ruleJobFromCleanupHref = (runId: string, stage: number): string =>
+  `${ruleJobNewHref()}?run_id=${assertOpaqueIdentifier(runId, "run_id")}&stage=${Math.trunc(stage)}`;
 
 export const canonicalRecoveryEntryHref = (
   entry: "fleet" | "deviations" | "retention" | "jobs",

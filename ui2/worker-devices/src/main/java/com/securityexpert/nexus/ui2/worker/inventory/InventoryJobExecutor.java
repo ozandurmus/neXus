@@ -13,6 +13,7 @@ import com.securityexpert.nexus.ui2.jobs.device.DeviceEnrollmentReadPort;
 import com.securityexpert.nexus.ui2.jobs.executor.JobOutcome;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
 import com.securityexpert.nexus.ui2.jobs.stepattempt.JobStepAttemptRepository;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceConfirmFacts;
 import com.securityexpert.nexus.ui2.persistence.device.DevicePlatformFactsRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
@@ -119,6 +120,28 @@ public final class InventoryJobExecutor {
         }
     }
 
+    /**
+     * Whether the product knows neither a cluster nor a peer for the device: no stored cluster reference, and no contact
+     * that reached or corroborated a named peer. A confirm that only found no peer address (the Check Point HA read
+     * never carries one) names no peer. A device that cannot be looked up is not proven to have none.
+     */
+    private boolean noStoredClusterOrPeer(String deviceId) {
+        try {
+            var summary = deviceRepository.findSummary(deviceId);
+            boolean knownPeer = deviceRepository.findConfirmFacts(deviceId).map(facts ->
+                    facts.clusterMemberRef().isPresent()
+                            || DeviceConfirmFacts.PEER_FOLLOW_CORROBORATED.equals(facts.peerFollowOutcome())
+                            || DeviceConfirmFacts.PEER_FOLLOW_NOT_CONFIRMED.equals(facts.peerFollowOutcome())
+                                    && !facts.peerFollowReason().equals(Optional.of("ADDRESS_MISSING")))
+                    .orElse(false);
+            return summary.isPresent() && summary.get().clusterMemberRef().isEmpty() && !knownPeer;
+        } catch (RuntimeException lookupFailed) {
+            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(lookupFailed);
+            LOG.log(System.Logger.Level.WARNING, "[INVENTORY_CLUSTER_LOOKUP_FAILED] {0}", lookupFailed.getClass().getSimpleName());
+            return false;
+        }
+    }
+
     private JobOutcome executeScoped(String jobId, long leaseEpoch, String targetDeviceId, InventoryRequest request,
             boolean strictRefuseEnabled) {
         long jobStart = System.currentTimeMillis();
@@ -153,7 +176,8 @@ public final class InventoryJobExecutor {
                 .flatMap(facts -> facts.recordedIdentityPrimary()
                         .map(primary -> new PresentedIdentity(primary, facts.recordedIdentitySecondary())));
 
-        InventoryResult result = inventoryExecutor.collect(request, recordedIdentity, strictRefuseEnabled, targetDeviceId);
+        InventoryResult result = inventoryExecutor.collect(request, recordedIdentity, strictRefuseEnabled, targetDeviceId,
+                () -> noStoredClusterOrPeer(targetDeviceId));
 
         com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.checkPublication();
         String outcomeToken = result instanceof InventoryResult.Completed ? "MATCHED" : "EXPECTATION_UNMET";

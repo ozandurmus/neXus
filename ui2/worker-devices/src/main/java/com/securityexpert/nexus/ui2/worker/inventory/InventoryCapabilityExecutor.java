@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -200,14 +201,24 @@ public final class InventoryCapabilityExecutor {
     /** {@code deviceId}: whose stored configuration a PAN-OS 12 firewall's interfaces may be derived from (null: none). */
     public InventoryResult collect(InventoryRequest request, Optional<PresentedIdentity> recordedIdentity,
             boolean strictRefuseEnabled, String deviceId) {
+        return collect(request, recordedIdentity, strictRefuseEnabled, deviceId, () -> false);
+    }
+
+    /**
+     * {@code noStoredClusterOrPeer}: whether the product knows no cluster and no peer for the device, asked only when a
+     * Check Point gateway answers that it has no clustering ({@link CheckPointClusteringAnswer}); unknown is false.
+     */
+    public InventoryResult collect(InventoryRequest request, Optional<PresentedIdentity> recordedIdentity,
+            boolean strictRefuseEnabled, String deviceId, BooleanSupplier noStoredClusterOrPeer) {
         return switch (request.vendor()) {
-            case CHECK_POINT -> collectCheckPoint(request, recordedIdentity, strictRefuseEnabled, deviceId);
+            case CHECK_POINT -> collectCheckPoint(request, recordedIdentity, strictRefuseEnabled, deviceId,
+                    noStoredClusterOrPeer);
             case PALO_ALTO -> collectPaloAlto(request, recordedIdentity, strictRefuseEnabled, deviceId);
         };
     }
 
     private InventoryResult collectCheckPoint(InventoryRequest request, Optional<PresentedIdentity> recordedIdentity,
-            boolean strictRefuseEnabled, String deviceId) {
+            boolean strictRefuseEnabled, String deviceId, BooleanSupplier noStoredClusterOrPeer) {
         ConnectionTarget target = request.connectionTarget()
                 .orElseThrow(() -> new IllegalArgumentException("check_point inventory requires a connectionTarget"));
         boolean preferInteractiveShell =
@@ -417,7 +428,11 @@ public final class InventoryCapabilityExecutor {
             haFacts.add(new InventoryHaFact(UUID.randomUUID().toString(), InventoryContext.PHYSICAL, haState.role(),
                     haState.clusterMode(), InventoryHaFact.SOURCE_CP_CPHAPROB_STAT));
 
-            boolean clusterMember = !"STANDALONE".equals(haState.role());
+            // Decided here only: the stored roles stay what the parser said. A management server has no virtual systems.
+            CheckPointClusteringAnswer clusteringAnswer = CheckPointClusteringAnswer.of(haStatOutput);
+            boolean clusterMember = !"STANDALONE".equals(haState.role()) && !(vsxHost
+                    && clusteringAnswer.noClusteringHere(vipOutput, physicalVips.size(), noStoredClusterOrPeer));
+            boolean virtualSystemWithoutInterfaces = false;
             // GI-1 (PO 2026-12-30): virtual systems only (types S/B, also printed VS/VB); a virtual router or switch holds no policy.
             Set<String> virtualSystemIds = vsxStat.devices().stream()
                     .filter(dev -> !"0".equals(dev.vsid()) && VIRTUAL_SYSTEM_TYPES.contains(dev.type().toUpperCase(java.util.Locale.ROOT)))
@@ -475,6 +490,7 @@ public final class InventoryCapabilityExecutor {
                             execOutput(session, steps.get(InventoryReadPlan.VSID_INTERFACES), preferInteractiveShell));
                 }
                 String vsHaOutput = execOutput(session, steps.get(InventoryReadPlan.VSID_HA_STATE), preferInteractiveShell);
+                virtualSystemWithoutInterfaces |= vsInterfaces.isEmpty() && !vsRoutes.isEmpty();
                 contexts.add(new InventoryContext(vsid,
                         withRuntimeGrade(toInventoryInterfaces(vsInterfaces)),
                         toInventoryRoutes(vsRoutes)));
@@ -628,7 +644,9 @@ public final class InventoryCapabilityExecutor {
             InventoryResult.ObservedIdentity observed = new InventoryResult.ObservedIdentity(gaiaHostname,
                     observedModel, gaiaVersion, mdsHaRole);
             return new InventoryResult.Completed(contexts, haFacts, Optional.ofNullable(virtualSystemsString),
-                    Optional.of(platformFacts), observed, List.of(), Optional.empty(), installEvents);
+                    Optional.of(platformFacts), observed,
+                    virtualSystemWithoutInterfaces ? List.of(clusteringAnswer.token()) : List.of(), Optional.empty(),
+                    installEvents);
         } finally {
             transport.disconnect(session);
         }

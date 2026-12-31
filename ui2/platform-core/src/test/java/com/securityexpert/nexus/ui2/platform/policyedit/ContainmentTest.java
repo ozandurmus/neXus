@@ -221,6 +221,35 @@ class ContainmentTest {
     }
 
     @Test
+    void twoRulesOverlapOnlyWhenAllThreeCellsCertainlyMeet() {
+        var one = rule(of(USERS), of(SERVERS), of(LOW));
+        var other = ResolvedObject.host("203.0.113.1");
+        var cases = new Object[][] {
+                {Containment.Overlap.SOME, rule(of(CLIENT), of(SERVER), of(HTTPS))},
+                {Containment.Overlap.SOME, rule(of(ANY), of(ANY), of(ANY))},
+                {Containment.Overlap.SOME, rule(of(group(other, CLIENT)), of(SERVER, UNKNOWN), of(HTTPS))},
+                {Containment.Overlap.NONE, rule(of(other), of(SERVER), of(HTTPS))},
+                {Containment.Overlap.NONE, rule(of(UNKNOWN), of(other), of(HTTPS))},
+                {Containment.Overlap.NONE, rule(of(CLIENT), of(SERVER), of(ResolvedObject.tcp("8443")))},
+                {Containment.Overlap.NONE, rule(of(CLIENT), of(SERVER), of(ResolvedObject.udp("443")))},
+                {Containment.Overlap.CANNOT_TELL, rule(of(UNKNOWN), of(SERVER), of(HTTPS))},
+                {Containment.Overlap.CANNOT_TELL, rule(of(other, UNKNOWN), of(SERVER), of(HTTPS))},
+                {Containment.Overlap.SOME, rule(negated(other), of(SERVER), of(HTTPS))},
+                {Containment.Overlap.SOME, rule(negated(CLIENT), of(SERVER), of(HTTPS))},
+                {Containment.Overlap.NONE, rule(negated(USERS), of(SERVER), of(HTTPS))},
+                {Containment.Overlap.CANNOT_TELL, rule(negated(UNKNOWN), of(SERVER), of(HTTPS))},
+                {Containment.Overlap.CANNOT_TELL, rule(negated(ANY), of(SERVER), of(HTTPS))},
+        };
+        for (int i = 0; i < cases.length; i++) {
+            var rule = (Containment.Rule) cases[i][1];
+            assertEquals(cases[i][0], Containment.overlap(one, rule), "case " + i);
+            assertEquals(cases[i][0], Containment.overlap(rule, one), "case " + i + " the other way round");
+        }
+        var excluded = rule(negated(CLIENT), of(SERVER), of(HTTPS));
+        assertEquals(Containment.Overlap.CANNOT_TELL, Containment.overlap(excluded, excluded));
+    }
+
+    @Test
     void widerComesBeforeCannotTell() {
         var verdict = OLD.prove(rule(of(UNKNOWN), of(ResolvedObject.host("203.0.113.1")), of(HTTPS)));
 

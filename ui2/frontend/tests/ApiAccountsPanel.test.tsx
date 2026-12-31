@@ -9,7 +9,7 @@ const NEW_KEY = ["owk", "0".repeat(16), "Z".repeat(43)].join("_");
 
 const account = (over: Record<string, unknown> = {}) => ({
   account_id: "a-1", display_name: "Inventory reader", purpose: "Reporting", responsible_person: "Synthetic person",
-  names: "MASKED", allowed_addresses: ["192.0.2.10/32"], limits: { requests_per_minute: 600, device_lists_per_minute: 30, parallel_requests: 4 },
+  names: "MASKED", allowed_addresses: ["192.0.2.10/32"], features: ["IPAM", "NETWORK_MAP"], limits: { requests_per_minute: 600, device_lists_per_minute: 30, parallel_requests: 4 },
   enabled: false, revision: 3, warnings: [],
   keys: [{ key_id: "1111111111111111", state: "LIVE", created_by: "x", created_at: "2026-12-30T10:00:00Z", expires_at: "2027-06-28T10:00:00Z", revoked_at: null }],
   ...over,
@@ -77,6 +77,55 @@ describe("ApiAccountsPanel", () => {
     expect(document.body.innerHTML).not.toContain(NEW_KEY);
     expect(window.location.href).not.toContain(NEW_KEY);
     expect(JSON.stringify({ ...window.localStorage }) + JSON.stringify({ ...window.sessionStorage })).not.toContain(NEW_KEY);
+  });
+
+  it("offers what an account may read, nothing ticked for a new one, and warns instead of refusing", async () => {
+    const calls = mockApi((c) => c.method === "POST" ? { body: { ...view(), account_id: "a-1", key_id: "1111111111111111", key: NEW_KEY } } : undefined);
+    render(<ApiAccountsPanel />);
+    const create = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Create account" }));
+      type(/^Name\b/, "Reader");
+      type(/^Purpose/, "Reporting");
+      type(/^Responsible person/, "Synthetic person");
+      type(/^Reason/, "why");
+      return within(screen.getByRole("group", { name: "What this account may read" })).getAllByRole("checkbox");
+    };
+    const warning = "Nothing is chosen, so this account may read nothing.";
+    const boxes = await create();
+    expect(boxes.map((box) => (box as HTMLInputElement).checked)).toEqual([false, false, false, false, false]);
+    for (const box of boxes) expect(box).toHaveAccessibleDescription(/\S+ .*\.$/);
+    expect(screen.getByText(warning)).toBeInTheDocument();
+    click("Create");
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByTestId("api-key-value")).toBeNull());
+    expect(writes(calls)[0].body.features).toEqual([]);
+
+    await create();
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Firewalls" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Policy" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("checkbox", { name: "Firewalls" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Policy" }));
+    expect(screen.queryByText(warning)).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Firewalls" }));
+    click("Create");
+    await screen.findByTestId("api-key-value");
+    expect(writes(calls)[1].body.features).toEqual(["POLICY"]);
+  });
+
+  it("shows what each account may read and keeps it in a save that does not touch it", async () => {
+    const calls = mockApi(() => ({ body: view([account(), account({ account_id: "a-2", display_name: "New reader", features: [] })]) }));
+    render(<ApiAccountsPanel />);
+    const first = within(await screen.findByRole("article", { name: "Inventory reader" }));
+    expect(first.getByText("May read: IPAM, Network map")).toBeInTheDocument();
+    expect(within(screen.getByRole("article", { name: "New reader" })).getByText("May read: nothing chosen")).toBeInTheDocument();
+    fireEvent.click(first.getByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("checkbox", { name: "IPAM" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Policy" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    type(/^Reason/, "why");
+    click("Save");
+    await screen.findByTestId("api-accounts-notice");
+    expect(writes(calls)[0].body).toMatchObject({ features: ["IPAM", "NETWORK_MAP"], revision: 3, reason: "why" });
   });
 
   it("rotates, switches, edits and revokes through the account's routes with the reason", async () => {

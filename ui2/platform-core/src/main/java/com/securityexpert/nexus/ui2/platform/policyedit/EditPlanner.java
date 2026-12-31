@@ -26,4 +26,14 @@ public interface EditPlanner {
      */
     Map<String, Object> planPanorama(EditOrder order, PolicySnapshot snapshot, PanoramaObjects objects,
             NameFormats formats, Map<String, String> labels);
+
+    /**
+     * The merged rule of one finding of the merge analysis, the old rules it would replace, its place and both proofs. It only
+     * plans: writing a merge has no approved request list.
+     *
+     * @return the plan as plain values: {@code state}, {@code rule}, {@code oldRules}, {@code place}, {@code notWider},
+     *         {@code nothingLost}, {@code warnings}, {@code refusals} and the two ages
+     */
+    Map<String, Object> planMerge(MergeOrder order, PolicySnapshot snapshot, List<CpObjectInventory> inventories,
+            NameFormats formats);
 }

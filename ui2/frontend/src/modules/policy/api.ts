@@ -4,6 +4,7 @@
  * Split out of adminApi.ts unchanged; adminApi.ts re-exports this file, so existing importers keep working.
  */
 import { call, csrfToken, fetchWithTimeout, maskingEpoch, noteMasking, type ApiError } from "../../auth/apiClient";
+import type { CleanupRunStages } from "../../contracts/cleanupStageRead";
 
 /** Secondary field: the recorded serial of an enrolled Palo Alto firewall shown by its hostname. */
 export interface PolicyTarget { deviceId: string; name: string; context: string; syncStatus: string; serial?: string }
@@ -422,6 +423,30 @@ export interface PolicyProposalPreviewRequest {
 export const previewPolicyProposal = (id: string, body: PolicyProposalPreviewRequest) =>
   call<PolicyProposalResponse>(`/api/v2/policy/policies/${encodeURIComponent(id)}/proposals/preview`, "POST", body);
 
+/** The merged rule of one I5 insight as it would be written. `uid` is null when no stored object list holds the object. */
+export interface MergeEntry { name: string; type: string; value: string | null; uid: string | null }
+export interface MergeCells { source: MergeEntry[]; destination: MergeEntry[]; service: MergeEntry[] }
+export interface MergeProof { state: "INSIDE" | "WIDER" | "CANNOT_TELL"; cell: string | null; reason: string }
+export interface MergeNotice { code: string; subject: string; text: string }
+export interface MergePreview {
+  vendor: string; policy: { id: string; name: string }; dataTime: string; insightId: string;
+  plan: {
+    policyCollectedAt: string; objectsCollectedAt: string | null; state: "PROVEN" | "CANNOT_TELL" | "REFUSED";
+    /** Null when the old rules cannot be merged at all; `refusals` says why. */
+    rule: (MergeCells & { name: string; comment: string; action: string; track: string[]; installOn: string[] }) | null;
+    oldRules: (MergeCells & { uid: string; number: number | null; name: string | null; comment: string | null; after: string })[];
+    place: {
+      anchorUid: string; number: number | null; name: string | null; layer: string; state: "SAFE" | "UNSAFE" | "CANNOT_TELL"; rulesBetween: number;
+      inTheWay: { uid: string; number: number | null; name: string | null; action: string; state: string; reason: string }[];
+    } | null;
+    notWider: MergeProof | null; nothingLost: MergeProof | null; warnings: MergeNotice[]; refusals: MergeNotice[];
+  };
+  writing: { available: boolean; reason: string };
+}
+/** Read-only: nothing is stored and nothing is sent to a manager. `collectedAt` is the age of the insight on the screen. */
+export const previewMerge = (id: string, body: { insightId: string; requestNumber: string; collectedAt?: string }) =>
+  call<MergePreview>(`/api/v2/policy/policies/${encodeURIComponent(id)}/merge-preview`, "POST", body);
+
 // ---- Pre-change what-if check of a planned rule (cleanup workflows step 5, Flow 10; read-only, zero device contact) ----
 export type WhatIfPlacement = "TOP" | "BOTTOM" | "ABOVE" | "BELOW";
 
@@ -783,6 +808,10 @@ export const proposeAndApprovePolicyProposal = (policyId: string, body: PolicyPr
 
 export const getStoredPolicyProposal = (proposalId: string) =>
   call<StoredProposalDetail>(`/api/v2/policy/proposals/${encodeURIComponent(proposalId)}`, "GET");
+
+/** A cleanup run as far as the New job form of Rule changes reads it (registered in app-shell/cleanupStageReads.ts). */
+export const getPolicyCleanupRunStages = (runId: string) =>
+  call<CleanupRunStages>(`/api/v2/policy/cleanup-runs/${encodeURIComponent(runId)}`, "GET");
 
 export const updatePolicyProposal = (proposalId: string, body: PolicyProposalWriteRequest) =>
   call<StoredProposalDetail>(`/api/v2/policy/proposals/${encodeURIComponent(proposalId)}`, "PUT", body);

@@ -24,6 +24,16 @@ public final class RouteGaps {
     public enum UnitReason {
         /** No latest stored read of any member of the unit holds a route, in any context. */
         NO_ROUTE_READ,
+        /**
+         * The context has an IPv4 address and no route, and every interface of it is {@code down} in every member's latest
+         * read. A state that was not read is not {@code down}.
+         */
+        ALL_INTERFACES_DOWN,
+        /**
+         * The context has no route, and every address of it, in every member's latest read, stands on an interface the
+         * vendor names as an HA interface.
+         */
+        HA_ADDRESS_ONLY,
         /** The members' reads hold routes for another context (VSID or vsys), none for this unit's context. */
         NO_ROUTE_FOR_CONTEXT,
         /**

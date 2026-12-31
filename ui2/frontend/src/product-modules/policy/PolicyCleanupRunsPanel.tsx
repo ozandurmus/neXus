@@ -7,7 +7,10 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import type { ApiError } from "../../auth/apiClient";
+import { navigateTo } from "../../app-shell/urlParams";
+import { responsesAreMasked, type ApiError } from "../../auth/apiClient";
+import { ruleJobFromCleanupHref } from "../../contracts/links";
+import { useRoleAllows } from "../../ui-kit/gateContext";
 import {
   approveCleanupStage, closeCleanupRun, generateCleanupReport, getCleanupRun, getCleanupRunPage, getCleanupVendorScript, listCleanupRuns,
   startCleanupRun,
@@ -226,6 +229,10 @@ function CleanupRunView({ answer, busy, act }: { answer: CleanupRunAnswer; busy:
   const approvedStages = run.steps.filter((s) => s.kind === "ACTION").map((s) => s.stage as number);
   const reports = run.steps.filter((s) => s.reportSha256);
   const reported = (stage: number) => reports.some((s) => s.kind === "REPORT" && s.stage === stage);
+  // The permission of the rule change screens; the masked persona reads only.
+  const mayPrepare = useRoleAllows("Operations") && !responsesAreMasked();
+  const jobStages = run.steps.filter((s) => s.kind === "ACTION"
+    && (s.summary?.options?.DISABLE_RULE ?? 0) + (s.summary?.options?.DELETE_RULE ?? 0) > 0).map((s) => s.stage as number);
   return (
     <Box data-cleanup-run={run.runId} sx={{ mt: 1, pt: 1, borderTop: 1, borderColor: "divider" }}>
       <Typography variant="subtitle2">{FLOW_WORDS[run.flow] ?? words(run.flow)}: {PHASE_WORDS[run.phase] ?? words(run.phase)}</Typography>
@@ -272,6 +279,15 @@ function CleanupRunView({ answer, busy, act }: { answer: CleanupRunAnswer; busy:
         )}
       </Box>
       {answer.may_write && !closed && approvedStages.length > 0 && <VendorScript run={run} stage={Math.max(...approvedStages)} />}
+      {mayPrepare && jobStages.length > 0 && (
+        <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 1 }} data-cleanup-rule-job>
+          {jobStages.map((stage) => (
+            <Button key={stage} size="small" variant="outlined" onClick={() => navigateTo(ruleJobFromCleanupHref(run.runId, stage))}>
+              Open as rule change job{jobStages.length > 1 ? ` (stage ${stage})` : ""}
+            </Button>
+          ))}
+        </Stack>
+      )}
       {answer.may_write && !closed && (
         <Stack direction="row" gap={1} flexWrap="wrap" alignItems="flex-start" sx={{ mt: 1 }}>
           <TextField size="small" label="Reason to close or cancel" value={reason} onChange={(e) => setReason(e.target.value)} sx={{ minWidth: 320 }}

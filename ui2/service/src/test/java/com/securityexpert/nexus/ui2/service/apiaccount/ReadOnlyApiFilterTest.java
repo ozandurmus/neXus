@@ -38,18 +38,20 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccessRepository.Holder;
 import com.securityexpert.nexus.ui2.persistence.identity.ApiAccessRepository.Usage;
 import com.securityexpert.nexus.ui2.service.security.ReadOnlyApiCaller;
+import com.securityexpert.nexus.ui2.service.security.ReadOnlyApiRoutes;
 
 /** Key, address, limits and record of the API port (READ_ONLY_API_ACCOUNT_CONTRACT_2026_12_30.md sections 2, 4, 5 and 7). */
 class ReadOnlyApiFilterTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Set<ReadOnlyApiRoutes.Feature> EVERY = Set.of(ReadOnlyApiRoutes.Feature.values());
 
     private final ReadOnlyApiPort port = new ReadOnlyApiPort();
 
     private Holder changed(boolean revoked, boolean expired, boolean accountOn, boolean allowed) {
         Holder h = port.holders.get(port.minted.keyId());
         return new Holder(h.keyId(), h.digest(), revoked, expired, h.accountId(), accountOn, allowed, h.realNames(),
-                h.requestsPerMinute(), h.deviceListsPerMinute(), h.parallelRequests());
+                h.allowedFeatures(), h.requestsPerMinute(), h.deviceListsPerMinute(), h.parallelRequests());
     }
 
     private void account(boolean realNames, int perMinute, int listsPerMinute, int parallel) {
@@ -234,11 +236,11 @@ class ReadOnlyApiFilterTest {
         head.addHeader("X-Synthetic", "value");
         head.setCookies(new Cookie("other", "value"));
         assertEquals(200, port.send(head).getStatus());
-        assertEquals(new ReadOnlyApiCaller("account-1", port.minted.keyId(), true), seen.get(0).getAttribute("ui2.gate.apiAccount"));
+        assertEquals(new ReadOnlyApiCaller("account-1", port.minted.keyId(), true, EVERY), seen.get(0).getAttribute("ui2.gate.apiAccount"));
         account(false, 600, 30, 4);
         port.get("/devices/one");
-        assertEquals(new ReadOnlyApiCaller("account-1", port.minted.keyId(), false), seen.get(1).getAttribute("ui2.gate.apiAccount"));
-        assertEquals("api:account-1", new ReadOnlyApiCaller("account-1", "key", false).actor());
+        assertEquals(new ReadOnlyApiCaller("account-1", port.minted.keyId(), false, EVERY), seen.get(1).getAttribute("ui2.gate.apiAccount"));
+        assertEquals("api:account-1", new ReadOnlyApiCaller("account-1", "key", false, EVERY).actor());
     }
 
     @Test

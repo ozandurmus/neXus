@@ -156,6 +156,20 @@ class PanSystemInfoRetirementProjectionTest {
     }
 
     @Test
+    void aVirtualSystemWithoutInterfacesIsNamedAndIsNotTheRetiredPaloAltoRead() {
+        String safeWord = com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun.CP_VS_WITHOUT_INTERFACES_PREFIX
+                + "clustering_stopped";
+        var run = new com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun("run-1", "device-fixture", "job-1",
+                Instant.parse("2026-12-30T06:00:00Z"), 1, java.util.List.of(), java.util.List.of(), Optional.empty(),
+                java.util.List.of(), null, java.util.List.of(safeWord));
+        Map<String, Object> body = new LinkedHashMap<>();
+        InventoryController.putNotCollected(body, Optional.of(run));
+        assertEquals(java.util.List.of(safeWord), body.get("not_collected"));
+        assertEquals("A virtual system has routes and no interface was read for it; kind of the cphaprob stat answer:"
+                + " CLUSTERING_STOPPED", body.get("not_collected_reason"));
+    }
+
+    @Test
     void readinessCheckSixNamesPanOsTwelveOrUnknownVersionWhenTheReadWasSkipped() throws Exception {
         for (String detail : new String[] {"PAN-OS 12 or later (PO 2026-10-21)", "PAN-OS version unknown"}) {
             Map<String, Object> row = ReadinessCheckView.fields("palo_alto", 6, "Member 1", "UNKNOWN",

@@ -72,6 +72,8 @@ final class EditObjectIndex {
     private final Map<String, List<Key>> names = new HashMap<>();
     private final Map<String, Key> snapshotKeys = new HashMap<>();
     private final Map<String, CpObjectInventory.Item> byUid = new HashMap<>();
+    /** The UID of a listed object by the reference a stored rule names it with. */
+    private final Map<String, String> uids = new HashMap<>();
     private final Set<Kind> complete = EnumSet.noneOf(Kind.class);
     private final String collectedAt;
 
@@ -116,7 +118,9 @@ final class EditObjectIndex {
         for (CpObjectInventory inventory : read) {
             for (CpObjectInventory.Item item : inventory.objects()) {
                 if (!seen.add(item.uid())) continue;
-                inSnapshot.add(PolicySnapshot.ref(metadata.id(), "object", item.uid()));
+                String reference = PolicySnapshot.ref(metadata.id(), "object", item.uid());
+                inSnapshot.add(reference);
+                index.uids.put(reference, item.uid());
                 index.byUid.put(item.uid(), item);
                 index.addListed(item);
             }
@@ -295,6 +299,11 @@ final class EditObjectIndex {
     /** The value of an object a stored rule refers to; null when the snapshot does not say it. */
     Key keyOfReference(String reference) {
         return snapshotKeys.get(reference);
+    }
+
+    /** The UID of an object a stored rule refers to; null when no stored list holds the object. */
+    String uidOfReference(String reference) {
+        return uids.get(reference);
     }
 
     /** The object of the stored lists with this UID, or null. */

@@ -5,8 +5,10 @@ import java.net.URLEncoder;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -23,8 +25,8 @@ final class ApiAccountsCli {
 
     static final List<String> USAGES = List.of(
             "api-accounts",
-            "api-account-add name=<text> purpose=<text> person=<text> reason=<text> [names=masked|real] [addresses=a,b] [requests=N] [device_lists=N] [parallel=N]",
-            "api-account-set <accountId> reason=<text> [name=] [purpose=] [person=] [names=] [addresses=] [requests=] [device_lists=] [parallel=]",
+            "api-account-add name=<text> purpose=<text> person=<text> reason=<text> [names=masked|real] [addresses=a,b] [features=ipam,firewalls,other_devices,network_map,policy] [requests=N] [device_lists=N] [parallel=N]",
+            "api-account-set <accountId> reason=<text> [name=] [purpose=] [person=] [names=] [addresses=] [features=] [requests=] [device_lists=] [parallel=]",
             "api-account-switch <accountId> on|off <reason>",
             "api-account-rotate <accountId> <reason>",
             "api-account-revoke <accountId> <reason> --yes",
@@ -34,7 +36,7 @@ final class ApiAccountsCli {
 
     /** Command-line key to body field. */
     private static final Map<String, String> FIELDS = Map.of("name", "display_name", "purpose", "purpose",
-            "person", "responsible_person", "names", "names", "addresses", "allowed_addresses",
+            "person", "responsible_person", "names", "names", "addresses", "allowed_addresses", "features", "features",
             "requests", "requests_per_minute", "device_lists", "device_lists_per_minute", "parallel", "parallel_requests",
             "reason", "reason");
     private static final Set<String> NUMBERS = Set.of("requests_per_minute", "device_lists_per_minute", "parallel_requests");
@@ -90,7 +92,10 @@ final class ApiAccountsCli {
         };
     }
 
-    /** The route takes the account in full, so the stored values are read and the named ones replaced. */
+    /**
+     * The route takes the account in full, so the stored values are read and the named ones replaced. What the account may read is
+     * sent only when it is named: left out, the server keeps it.
+     */
     private int change(String[] args) throws IOException, InterruptedException {
         if (args.length < 3) throw new IllegalArgumentException("usage: " + USAGES.get(2));
         String accountId = args[1];
@@ -161,6 +166,10 @@ final class ApiAccountsCli {
                 body.put(field, number(key, value));
             } else if ("allowed_addresses".equals(field)) {
                 body.put(field, value.isBlank() ? List.of() : List.of(value.split(",")));
+            } else if ("features".equals(field)) {
+                // The server holds the closed set and refuses another word; no word at all means the account may read nothing.
+                body.put(field, value.isBlank() ? List.of() : Arrays.stream(value.split(",", -1))
+                        .map(word -> word.strip().toUpperCase(Locale.ROOT)).toList());
             } else if ("names".equals(field)) {
                 if (!"masked".equals(value) && !"real".equals(value)) throw new IllegalArgumentException("names must be masked or real");
                 body.put(field, value.equals("real") ? "REAL" : "MASKED");
@@ -200,7 +209,7 @@ final class ApiAccountsCli {
         return body;
     }
 
-    /** {@link NexusSessionCli#json} has no lists; the addresses are one. */
+    /** {@link NexusSessionCli#json} has no lists; the addresses and the features are. */
     private static String write(Map<String, Object> body) {
         List<String> parts = new ArrayList<>();
         body.forEach((key, value) -> {

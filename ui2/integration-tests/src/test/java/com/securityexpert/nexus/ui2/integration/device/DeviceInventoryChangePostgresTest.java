@@ -251,6 +251,16 @@ class DeviceInventoryChangePostgresTest {
         assertEquals(List.of("changed|interface|physical|ethernet1/1|state=up>down"), changes(derivedAgain));
     }
 
+    @Test
+    void aVirtualSystemWithoutInterfacesStatementDoesNotStopTheComparison() throws SQLException {
+        Device device = device();
+        store(device, context("physical", List.of(port("eth0", UP, member("192.0.2.2/24"))), kept()));
+        String second = store(device, "inventory_completed",
+                List.of(InventoryRun.CP_VS_WITHOUT_INTERFACES_PREFIX + "clustering_stopped"),
+                context("physical", List.of(port("eth0", DOWN, member("192.0.2.2/24"))), kept()));
+        assertEquals(List.of("changed|interface|physical|eth0|state=up>down"), changes(second));
+    }
+
     private static long sourceAuditRows(Device device, String operation) throws SQLException {
         // row_pk of the three source tables, joined back through the runs of this device
         String runs = "(select run_id from device_inventory_run where device_id = '" + device.id() + "')";
