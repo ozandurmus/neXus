@@ -43,7 +43,10 @@ import com.securityexpert.nexus.ui2.service.splunk.SplunkSearchJob;
 class PolicyRuleTrafficServiceTest {
 
     private static final String UID = "0f0f0f0f-1111-2222-3333-444444444444";
-    private static final String HEADER = "src,dest,dest_port,proto,count,first,last\n";
+    /** What the per-day search returns for a Check Point rule. */
+    private static final String HEADER = "day,src,dest,dest_port,proto,rule_uid,action,count,first,last\n";
+    /** What the search without days returns. */
+    private static final String PLAIN_HEADER = "src,dest,dest_port,proto,count,first,last\n";
     private static final Instant NOW = Instant.parse("2026-12-20T13:30:00Z");
     private static final long END = NOW.getEpochSecond();
     private static final long DAY = 86_400;
@@ -92,11 +95,20 @@ class PolicyRuleTrafficServiceTest {
     private final SplunkRunSlots slots = new SplunkRunSlots();
     private volatile Instant install = NOW.minusSeconds(40 * DAY);
 
+    /** One row of the per-day search; {@code flow} is source, destination, port and protocol. */
+    private static String day(long day, String flow, int count, String first, String last) {
+        return day + "," + flow + "," + UID + ",allowed," + count + "," + first + "," + last + "\n";
+    }
+
     private PolicyRuleTrafficService service(Splunk splunk) {
-        var limits = new SplunkSearchJob.Limits(Duration.ofSeconds(60), 5_000, 1024 * 1024, Duration.ofMillis(10),
+        return service(splunk, 5_000, 5_000);
+    }
+
+    private PolicyRuleTrafficService service(Splunk splunk, int jobRows, int maxRows) {
+        var limits = new SplunkSearchJob.Limits(Duration.ofSeconds(60), jobRows, 1024 * 1024, Duration.ofMillis(10),
                 Duration.ofMillis(20));
         return new PolicyRuleTrafficService(splunk.connection, log, slots, id -> Optional.ofNullable(install), limits,
-                5_000, Duration.ofMinutes(10), Clock.fixed(NOW, ZoneOffset.UTC));
+                maxRows, Duration.ofMinutes(10), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private static PolicySnapshot snapshot(String vendor, String uid, String name) {
@@ -133,10 +145,13 @@ class PolicyRuleTrafficServiceTest {
     @Test
     void askedFromTheLastInstallAndThePartsAreMerged() throws Exception {
         var splunk = new Splunk();
-        splunk.parts.put(1, new Part(2, HEADER + "192.0.2.1,192.0.2.10,443,6,3," + (END - 39 * DAY) + ".250,"
-                + (END - 20 * DAY) + "\n192.0.2.2,192.0.2.10,-,1,9," + (END - 30 * DAY) + "," + (END - 30 * DAY) + "\n"));
-        splunk.parts.put(2, new Part(1, HEADER + "192.0.2.1,192.0.2.10,443,6,7," + (END - 5 * DAY) + ","
-                + (END - DAY) + ".9\n"));
+        // The one flow is on three days, two of them in the first part.
+        splunk.parts.put(1, new Part(3, HEADER
+                + day(END - 39 * DAY, "192.0.2.1,192.0.2.10,443,6", 1, (END - 39 * DAY) + ".250", "" + (END - 39 * DAY))
+                + day(END - 20 * DAY, "192.0.2.1,192.0.2.10,443,6", 2, "" + (END - 20 * DAY), "" + (END - 20 * DAY))
+                + day(END - 30 * DAY, "192.0.2.2,192.0.2.10,-,1", 9, "" + (END - 30 * DAY), "" + (END - 30 * DAY))));
+        splunk.parts.put(2, new Part(1, HEADER
+                + day(END - 5 * DAY, "192.0.2.1,192.0.2.10,443,6", 7, "" + (END - 5 * DAY), (END - DAY) + ".9")));
         try (var service = service(splunk)) {
             // An entered start before the known install does not count.
             var started = service.start("actor", checkPoint(), "r1", "2026-10-19T00:00:00Z");
@@ -150,8 +165,9 @@ class PolicyRuleTrafficServiceTest {
             assertEquals("2026-12-20T13:30:00Z", run.get("to"));
             assertEquals(2, run.get("total"));
             String search = "search=search index=checkpoint sourcetype=cp_log rule_uid=\"" + UID + "\" action=allowed "
-                    + "| fillnull value=\"-\" src dest dest_port proto | stats count min(_time) as first max(_time) as last "
-                    + "by src dest dest_port proto | table src dest dest_port proto count first last";
+                    + "| fillnull value=\"-\" src dest dest_port proto | bin span=1d _time as day | stats count min(_time) as first "
+                    + "max(_time) as last by day src dest dest_port proto rule_uid action | eval day=floor(day) "
+                    + "| table day src dest dest_port proto rule_uid action count first last";
             long start = END - 40 * DAY;
             long[] bounds = {start, start + 31 * DAY, END};
             for (int i = 0; i < 2; i++) {
@@ -164,15 +180,26 @@ class PolicyRuleTrafficServiceTest {
                     Map.of("src", "192.0.2.2", "dest", "192.0.2.10", "port", "", "proto", "1", "count", 9L,
                             "first", "2026-11-20T13:30:00Z", "last", "2026-11-20T13:30:00Z")), run.get("rows"));
 
-            var download = service.download("actor", (String) run.get("runId"));
+            var download = service.download("actor", (String) run.get("runId"), null);
             assertEquals("splunk_RULE-TANGO_04_2026-11-10_2026-12-20.csv", download.fileName());
             assertEquals("src,dest,port,proto,count,first,last\r\n"
                     + "192.0.2.1,192.0.2.10,443,6,10,2026-11-11T13:30:00Z,2026-12-19T13:30:00Z\r\n"
                     + "192.0.2.2,192.0.2.10,,1,9,2026-11-20T13:30:00Z,2026-11-20T13:30:00Z\r\n",
                     new String(download.content(), StandardCharsets.UTF_8));
+            // The ICMP row is in the accesses and not in the log file.
+            assertEquals(3L, run.get("logRows"));
+            assertNull(run.get("logNote"));
+            String tail = "," + UID + ",allowed,";
+            assertEquals(String.join(",", PolicySplunkLogService.COLUMNS) + "\r\n"
+                    + (END - 39 * DAY) + ",192.0.2.1,192.0.2.10,443,6" + tail + "1\r\n"
+                    + (END - 20 * DAY) + ",192.0.2.1,192.0.2.10,443,6" + tail + "2\r\n"
+                    + (END - 5 * DAY) + ",192.0.2.1,192.0.2.10,443,6" + tail + "7\r\n",
+                    new String(service.download("actor", (String) run.get("runId"), "log").content(), StandardCharsets.UTF_8));
+            assertEquals("KIND_INVALID", refused(() -> service.download("actor", (String) run.get("runId"), "all")));
+            assertEquals("RESULT_GONE", refused(() -> service.download("other", (String) run.get("runId"), "log")));
             // Still held after the download, and only for its own person.
-            service.download("actor", (String) run.get("runId"));
-            assertEquals("RESULT_GONE", refused(() -> service.download("other", (String) run.get("runId"))));
+            service.download("actor", (String) run.get("runId"), null);
+            assertEquals("RESULT_GONE", refused(() -> service.download("other", (String) run.get("runId"), null)));
             awaitAudit(2);
             assertEquals("actor DONE " + UID + " 2026-11-10T13:30:00Z_to_2026-12-20T13:30:00Z 2", audit.get(1));
         }
@@ -181,30 +208,46 @@ class PolicyRuleTrafficServiceTest {
     @Test
     void aPaloAltoRuleIsAskedByItsName() throws Exception {
         var splunk = new Splunk();
-        splunk.parts.put(1, new Part(1, "src,dest,dest_port,transport,count,first,last\n192.0.2.1,192.0.2.10,0,icmp,2,"
-                + (END - DAY) + "," + (END - DAY) + "\n"));
+        String rows = "day,src,dest,dest_port,transport,rule,action,count,first,last\n";
+        for (String flow : new String[] {"0,icmp", "443,tcp", "53,udp"}) {
+            rows += (END - DAY) + ",192.0.2.1,192.0.2.10," + flow + ",RULE-TANGO 04,allow,2," + (END - 100) + "," + (END - 100) + "\n";
+        }
+        // A day before the start of the period is stamped with the start.
+        splunk.parts.put(1, new Part(3, rows.replace("\n" + (END - DAY) + ",192.0.2.1,192.0.2.10,53",
+                "\n" + (END - 2 * DAY) + ",192.0.2.1,192.0.2.10,53")));
         install = NOW.minusSeconds(DAY);
         try (var service = service(splunk)) {
             service.start("actor", snapshot("PAN", UID, "RULE-TANGO 04"), "r1", null);
-            assertEquals(1, finished(service, "actor").get("total"));
+            Map<String, Object> run = finished(service, "actor");
+            assertEquals(3, run.get("total"), run.toString());
+            assertEquals(String.join(",", PolicySplunkLogService.PALO_ALTO_COLUMNS) + "\r\n"
+                    + (END - DAY) + ",192.0.2.1,192.0.2.10,443,tcp,RULE-TANGO 04,allow,2\r\n"
+                    + (END - DAY) + ",192.0.2.1,192.0.2.10,53,udp,RULE-TANGO 04,allow,2\r\n",
+                    new String(service.download("actor", (String) run.get("runId"), "log").content(), StandardCharsets.UTF_8));
             assertTrue(splunk.forms.get(0).startsWith("search=search index=paloalto_fw sourcetype=pan:traffic "
-                    + "rule=\"RULE-TANGO 04\" action=allowed | fillnull value=\"-\" src dest dest_port transport | stats count "
-                    + "min(_time) as first max(_time) as last by src dest dest_port transport "
-                    + "| table src dest dest_port transport count first last&earliest_time="), splunk.forms.get(0));
+                    + "rule=\"RULE-TANGO 04\" action=allowed | fillnull value=\"-\" src dest dest_port transport "
+                    + "| bin span=1d _time as day | stats count min(_time) as first max(_time) as last "
+                    + "by day src dest dest_port transport rule action | eval day=floor(day) "
+                    + "| table day src dest dest_port transport rule action count first last&earliest_time="),
+                    splunk.forms.get(0));
         }
     }
 
     @Test
     void anEventWithoutASourceIsCountedAndShownAsADash() throws Exception {
         var splunk = new Splunk();
-        splunk.parts.put(1, new Part(1, HEADER + "-,192.0.2.10,443,6,4," + (END - DAY) + "," + (END - DAY) + "\n"));
+        splunk.parts.put(1, new Part(1, HEADER
+                + day(END - DAY, "-,192.0.2.10,443,6", 4, "" + (END - DAY), "" + (END - DAY))));
         install = NOW.minusSeconds(2 * DAY);
         try (var service = service(splunk)) {
             service.start("actor", checkPoint(), "r1", null);
             Map<String, Object> run = finished(service, "actor");
             assertEquals("-", ((Map<?, ?>) ((List<?>) run.get("rows")).get(0)).get("src"), run.toString());
-            var file = service.download("actor", (String) run.get("runId"));
+            var file = service.download("actor", (String) run.get("runId"), null);
             assertTrue(new String(file.content(), StandardCharsets.UTF_8).contains("\r\n-,192.0.2.10,443,6,4,"));
+            // A row without a source is not in the log file, as the search of that file leaves it out.
+            assertEquals(0L, run.get("logRows"));
+            assertEquals("NO_FILE", refused(() -> service.download("actor", (String) run.get("runId"), "log")));
         }
     }
 
@@ -261,8 +304,7 @@ class PolicyRuleTrafficServiceTest {
         var splunk = new Splunk();
         var csv = new StringBuilder(HEADER);
         for (int i = 1; i <= 1_200; i++) {
-            csv.append("192.0.2.1,192.0.2.10,").append(i).append(",6,").append(i).append(',').append(END - DAY)
-                    .append(',').append(END - DAY).append('\n');
+            csv.append(day(END - DAY, "192.0.2.1,192.0.2.10," + i + ",6", i, "" + (END - DAY), "" + (END - DAY)));
         }
         splunk.parts.put(1, new Part(1_200, csv.toString()));
         install = NOW.minusSeconds(2 * DAY);
@@ -273,7 +315,7 @@ class PolicyRuleTrafficServiceTest {
             List<?> rows = (List<?>) run.get("rows");
             assertEquals(1_000, rows.size());
             assertEquals(1_200L, ((Map<?, ?>) rows.get(0)).get("count"));
-            var file = service.download("actor", (String) run.get("runId"));
+            var file = service.download("actor", (String) run.get("runId"), null);
             assertEquals(1_201, new String(file.content(), StandardCharsets.UTF_8).split("\r\n").length);
         }
     }
@@ -281,19 +323,60 @@ class PolicyRuleTrafficServiceTest {
     @Test
     void anUnreadableRowOrACutPartGivesNoAnswer() throws Exception {
         var splunk = new Splunk();
-        splunk.parts.put(1, new Part(1, HEADER + "192.0.2.1,192.0.2.10,443,6,many,1,2\n"));
-        splunk.parts.put(2, new Part(5, HEADER + "192.0.2.1,192.0.2.10,443,6,1,1,2\n"));
+        splunk.parts.put(1, new Part(1, PLAIN_HEADER + "192.0.2.1,192.0.2.10,443,6,many,1,2\n"));
+        splunk.parts.put(2, new Part(5, HEADER + day(1, "192.0.2.1,192.0.2.10,443,6", 1, "1", "2")));
         install = NOW.minusSeconds(DAY);
         try (var service = service(splunk)) {
             service.start("actor", checkPoint(), "r1", null);
             Map<String, Object> run = finished(service, "actor");
             assertEquals("FAILED", run.get("state"));
             assertEquals("Part 1 of 1: Splunk returned a row that cannot be read.", run.get("message"));
-            assertEquals("NO_FILE", refused(() -> service.download("actor", (String) run.get("runId"))));
+            assertEquals("NO_FILE", refused(() -> service.download("actor", (String) run.get("runId"), null)));
 
             service.start("actor", checkPoint(), "r1", null);
             assertEquals("Part 1 of 1: The result is cut: 1 of 5 rows were read.",
                     finished(service, "actor").get("message"));
+        }
+    }
+
+    @Test
+    void whenThePerDayAnswerIsTooLargeTheAccessesStillComeAsBefore() throws Exception {
+        var splunk = new Splunk();
+        String row = day(END - DAY, "192.0.2.1,192.0.2.10,443,6", 1, "" + (END - DAY), "" + (END - DAY));
+        // The job reads two rows at most and reports three: the per-day answer is cut.
+        splunk.parts.put(1, new Part(3, HEADER + row + row));
+        splunk.parts.put(2, new Part(1, PLAIN_HEADER + "192.0.2.1,192.0.2.10,443,6,3," + (END - DAY) + "," + (END - DAY) + "\n"));
+        install = NOW.minusSeconds(2 * DAY);
+        try (var service = service(splunk, 2, 5_000)) {
+            service.start("actor", checkPoint(), "r1", null);
+            Map<String, Object> run = finished(service, "actor");
+            assertEquals("DONE", run.get("state"), run.toString());
+            assertEquals(1, run.get("total"));
+            assertEquals(3L, ((Map<?, ?>) ((List<?>) run.get("rows")).get(0)).get("count"));
+            assertNull(run.get("logRows"));
+            assertTrue(run.get("logNote").toString().startsWith("The traffic per day is more than"), run.toString());
+            assertEquals("NO_FILE", refused(() -> service.download("actor", (String) run.get("runId"), "log")));
+            assertTrue(splunk.forms.get(0).contains("bin span=1d"), splunk.forms.get(0));
+            assertTrue(!splunk.forms.get(1).contains("bin span=1d"), splunk.forms.get(1));
+        }
+    }
+
+    @Test
+    void moreDayRowsThanOneFileHoldsDropTheLogAndKeepTheAccesses() throws Exception {
+        var splunk = new Splunk();
+        var csv = new StringBuilder(HEADER);
+        for (int i = 1; i <= 3; i++) {
+            csv.append(day(END - i * DAY, "192.0.2.1,192.0.2.10,443,6", 1, "" + (END - i * DAY), "" + (END - i * DAY)));
+        }
+        splunk.parts.put(1, new Part(3, csv.toString()));
+        install = NOW.minusSeconds(4 * DAY);
+        try (var service = service(splunk, 5_000, 2)) {
+            service.start("actor", checkPoint(), "r1", null);
+            Map<String, Object> run = finished(service, "actor");
+            assertEquals("DONE", run.get("state"), run.toString());
+            assertEquals(1, run.get("total"));
+            assertNull(run.get("logRows"));
+            assertEquals(1, splunk.forms.size());
         }
     }
 
@@ -372,7 +455,7 @@ class PolicyRuleTrafficServiceTest {
                 .getStatusCode().value());
         statuses.add(controller.cancel("p1", new PolicyRuleTrafficController.CancelRequest("run"), request)
                 .getStatusCode().value());
-        statuses.add(controller.file("p1", "run", request).getStatusCode().value());
+        statuses.add(controller.file("p1", "run", null, request).getStatusCode().value());
         return statuses;
     }
 }

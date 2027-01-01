@@ -1,6 +1,6 @@
 /**
  * "Ask Splunk for this rule" (`/api/v2/policy/policies/{id}/splunk-log`): the browser names the policy, the rule and the
- * period (a number of days, or since the last install); the server builds the search from the stored policy. The rows are held there until fetched once.
+ * period (a number of days); the server builds the search from the stored policy. The rows are held there until fetched once.
  */
 import { apiCall, fetchWithTimeout } from "./apiClient";
 
@@ -16,11 +16,6 @@ export interface SplunkRuleRun {
   readonly rows: number;
   /** null: there is no file, or it is not held any more. */
   readonly fileName: string | null;
-  /** The period of a question since the last install; null or absent for one of a number of days. */
-  readonly from?: string | null;
-  readonly to?: string | null;
-  readonly fromSource?: "LAST_INSTALL" | "ENTERED" | null;
-  readonly shortened?: boolean | null;
 }
 
 const base = (policy: string) => `/api/v2/policy/policies/${encodeURIComponent(policy)}/splunk-log`;
@@ -30,9 +25,6 @@ export const getSplunkRuleLog = (policy: string, ruleId: string) =>
     `${base(policy)}?ruleId=${encodeURIComponent(ruleId)}`, "GET");
 export const askSplunkRuleLog = (policy: string, ruleId: string, days: number) =>
   apiCall<SplunkRuleRun>(base(policy), "POST", { ruleId, days });
-/** From the last install until now; {@code from} counts only when the server does not know the install. */
-export const askSplunkRuleLogSinceInstall = (policy: string, ruleId: string, from?: string) =>
-  apiCall<SplunkRuleRun>(base(policy), "POST", { ruleId, sinceInstall: true, ...(from ? { from } : {}) });
 export const cancelSplunkRuleLog = (policy: string, runId: string) =>
   apiCall<SplunkRuleRun>(`${base(policy)}/cancel`, "POST", { runId });
 

@@ -10,7 +10,7 @@ import { LevelProposal, PracticalProposal, ProposalChoice, readLevels, readPract
 import { RulesTable, seenCsv, type Ticks } from "./PolicyRuleTable";
 import { WriteRulesButton, type WriteChoice } from "./PolicyRuleWritePreview";
 import { m3 } from "../../theme/m3Theme";
-import { PolicyRuleSplunk, type SinceInstall } from "./PolicyRuleSplunk";
+import { PolicyRuleSplunk } from "./PolicyRuleSplunk";
 
 /** The columns this analysis reads; the rule column is required, because a row counts only when the log itself names the rule. */
 type Column = OfflineField | "replies";
@@ -87,6 +87,7 @@ const DEFAULT_ENTRIES = 200, MOST_ENTRIES = 1000;
 /** The server's most rules; an option that needs more is not helped by longer lists. */
 const MOST_RULES = 500;
 const ENTRIES_LABEL = "Most entries in one list";
+const entriesFit = (entries: string) => /^\d{1,4}$/.test(entries) && Number(entries) >= 1 && Number(entries) <= MOST_ENTRIES;
 
 type Option = "several" | "single";
 type Cells = Pick<TighteningRule, "source" | "destination" | "service">;
@@ -289,7 +290,21 @@ function choiceStatusWords(status: string, selected: boolean, partAvailable: boo
   return status === "PROVISIONAL_RECOMMENDATION" ? `${shown} A person still has to review the result.` : undefined;
 }
 
-function Result({ analysed, target, busy, view, onView, choices, onSkip, onLeaveOut, onApply }: {
+/** Offered where a result says the limit can be raised and there is no form with the limit: the same log again with longer lists. */
+function RaiseEntries({ busy, onRaise }: { readonly busy: boolean; readonly onRaise: (entries: string) => void }) {
+  const [entries, setEntries] = useState(String(MOST_ENTRIES));
+  const fits = entriesFit(entries);
+  return <Box sx={{ display: "flex", gap: 1, alignItems: "flex-start", flexWrap: "wrap", mt: 1 }}>
+    <TextField size="small" type="number" label={ENTRIES_LABEL} disabled={busy} value={entries} error={!fits}
+      helperText={fits ? undefined : `Use a whole number from 1 to ${MOST_ENTRIES}.`} inputProps={{ min: 1, max: MOST_ENTRIES, step: 1 }}
+      onChange={e => setEntries(e.target.value)} />
+    <Button size="small" variant="outlined" disabled={busy || !fits} onClick={() => onRaise(String(Number(entries)))}>Analyse again with this limit</Button>
+  </Box>;
+}
+
+function Result({ analysed, target, busy, view, onView, choices, onSkip, onLeaveOut, onApply, onRaise }: {
+  /** Given where the columns are not chosen by a person: nothing speaks of mapping them, and the limit is raised here. */
+  readonly onRaise?: (entries: string) => void;
   readonly analysed: Analysed; readonly target: Target; readonly busy: boolean; readonly onLeaveOut: (leaveOut: boolean) => void;
   /** Held above the result, so that a new computation keeps it; null until the person chooses. */
   readonly view: ProposalView | null; readonly onView: (view: ProposalView) => void; readonly onApply: (off: readonly string[]) => void;
@@ -309,7 +324,7 @@ function Result({ analysed, target, busy, view, onView, choices, onSkip, onLeave
   const switchFinding = (id: string, on: boolean) => setOff(prev => { const next = new Set(prev); if (on) next.delete(id); else next.add(id); return next; });
   const replies = readReplies(result);
   // Asking for the column helps only when this rule has traffic that could be analysed.
-  const couldAsk = !result.replies && !analysed.mapping.replies && (result.distinctFlows ?? 0) > 0 && !result.reasons.includes("FLOW_LIMIT_EXCEEDED");
+  const couldAsk = !onRaise && !result.replies && !analysed.mapping.replies && (result.distinctFlows ?? 0) > 0 && !result.reasons.includes("FLOW_LIMIT_EXCEEDED");
   const narrowing = readNarrowing(result);
   const [selected, setSelected] = useState(() => narrowing?.recommended ?? "");
   const [option, setOption] = useState<Option>("several");
@@ -368,6 +383,7 @@ function Result({ analysed, target, busy, view, onView, choices, onSkip, onLeave
     <Alert severity={result.status === "PROVISIONAL_RECOMMENDATION" && (exact || !isExactView) ? "info" : "warning"}>{(isPractical ? PRACTICAL_WORDS[result.status] : level ? LEVEL_WORDS[result.status] : undefined) ?? statusWords}</Alert>
     {lost > 0 && <Alert severity="warning" sx={{ mt: 1 }}>{lost === 1 ? "1 tick was dropped: that proposed rule is" : `${lost} ticks were dropped: those proposed rules are`} not in the new result as before.</Alert>}
     {canRaise && <Typography variant="body2" sx={{ mt: 1 }}>You can raise "{ENTRIES_LABEL}" up to {MOST_ENTRIES} and analyse again.</Typography>}
+    {canRaise && onRaise && <RaiseEntries busy={busy} onRaise={onRaise} />}
     {gaps.length > 0 && <Box component="ul" aria-label="What limits this result" sx={{ m: 0, mt: 1, pl: 2.5 }}>
       {gaps.map(code => <li key={code}><Typography variant="body2">{reasonWords(code)}</Typography></li>)}</Box>}
     {result.evidence && <Typography variant="body2" sx={{ mt: 1 }}>Traffic on {result.evidence.observedDays > 0 ? result.evidence.observedDays : "an unknown number of"} days · {result.distinctFlows ?? "UNKNOWN"} different source, destination and port combinations
@@ -414,60 +430,35 @@ function Result({ analysed, target, busy, view, onView, choices, onSkip, onLeave
   </Box>;
 }
 
-/**
- * "Narrow this rule" on the detail of a rule: one log file in, exact narrower rules out. The file and its rows are never stored;
- * the chosen rules are stored only when they are sent to approval. Nothing contacts a device or enters a change list. Shown only when
- * the server says this user may upload a log.
- */
-export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor, sinceInstall, storedAt }: {
-  readonly policy: string; readonly ruleId: string; readonly ruleName?: string; readonly vendor?: string; readonly sinceInstall?: SinceInstall;
-  /** When the stored policy the screen shows was collected. */
-  readonly storedAt?: string;
-}) {
-  // The policy the server said this user may upload a log for; the role planes are wider than that permission.
-  const [managed, setManaged] = useState<string | null>(null);
-  const [open, setOpen] = useState(false), [file, setFile] = useState<File | null>(null), [headers, setHeaders] = useState<string[]>([]), [note, setNote] = useState("");
-  const [mapping, setMapping] = useState<Mapping>({}), [confirmed, setConfirmed] = useState(false);
+/** Whether this person may upload a log for the policy; undefined until the server said so. The role planes are wider than that permission. */
+function useMayUpload(policy: string): boolean | undefined {
+  const [answer, setAnswer] = useState<{ readonly policy: string; readonly may: boolean }>();
+  useEffect(() => {
+    let current = true;
+    setAnswer(undefined);
+    listOfflineAnalyses(policy).then(data => { if (current) setAnswer({ policy, may: data?.canManage === true }); })
+      .catch(() => { if (current) setAnswer({ policy, may: false }); });
+    return () => { current = false; };
+  }, [policy]);
+  return answer?.policy === policy ? answer.may : undefined;
+}
+
+/** The analysis of one rule: what was computed, from which file and columns, and the recomputations of it. */
+function useNarrowing(policy: string, ruleId: string, storedAt: string | undefined, rejected: (error: string | undefined) => string) {
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [analysed, setAnalysed] = useState<Analysed | null>(null);
   const [view, setView] = useState<ProposalView | null>(null);
   const [choices, setChoices] = useState<Choices>(NO_CHOICES);
-  const [entries, setEntries] = useState(String(DEFAULT_ENTRIES));
   const request = useRef(0);
+  const last = useRef<readonly [File, Record<string, string>, readonly string[]] | null>(null);
   useEffect(() => () => { request.current++; }, []);
-  useEffect(() => {
-    let current = true;
-    setManaged(null);
-    listOfflineAnalyses(policy).then(data => { if (current && data?.canManage === true) setManaged(policy); }).catch(() => {});
-    return () => { current = false; };
-  }, [policy]);
-  if (managed !== policy) return null;
   const older = analysed !== null && readAfter(storedAt, analysed.result.collectedAt);
-
-  const choose = async (selected?: File) => {
-    const mine = ++request.current;
-    // A running analysis belongs to the file that is being replaced; its answer is ignored.
-    setBusy(false); setFile(null); setHeaders([]); setNote(""); setMapping({}); setConfirmed(false); setError(""); setAnalysed(null); setView(null);
-    if (!selected) return;
-    if (!isCsvName(selected.name) || !selected.size || selected.size > 100_000_000) { setError(`${FILE_HINT}.`); return; }
-    try {
-      let head: { text: string; complete: boolean } | null;
-      if (isGzipName(selected.name)) head = await gzipPreviewText(selected);
-      else { const prefix = selected.slice(0, PLAIN_PREVIEW_BYTES); head = { text: await prefix.text(), complete: prefix.size === selected.size }; }
-      if (request.current !== mine) return;
-      if (!head) { setNote(NO_PREVIEW_NOTE); setFile(selected); return; }
-      const parsed = parsePreview(head.text, head.complete);
-      setHeaders(parsed.headers); setMapping(suggested(parsed.headers)); setFile(selected);
-    } catch { if (request.current === mine) setError("The CSV header could not be read. Use UTF-8, commas and valid quoting."); }
-  };
-  /** The answer of Splunk as the chosen file, its columns mapped as an upload of it would be. */
-  const take = (source: File, columns: string[]) => {
-    request.current++;
-    setBusy(false); setNote(""); setConfirmed(false); setError(""); setAnalysed(null); setView(null);
-    setHeaders(columns); setMapping(suggested(columns)); setFile(source);
-  };
+  const discard = () => { setAnalysed(null); setView(null); };
+  /** A running analysis belongs to what is being replaced; its answer is ignored. */
+  const reset = () => { const mine = ++request.current; setBusy(false); setError(""); discard(); return mine; };
   /** A result on screen stays until the new one is there, so that a failure brings it back as it was. */
   const run = async (source: File, columns: Record<string, string>, off: readonly string[] = []) => {
     const mine = ++request.current;
+    last.current = [source, columns, off];
     // Ticks follow only a recomputation after the policy was read again; every other new result starts with fresh choices.
     const before = older ? analysed : null;
     setBusy(true); setError("");
@@ -483,27 +474,142 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor, sinceIn
       if (request.current !== mine) return;
       const { status, body } = failure as { status?: number; body?: { error?: string } };
       setError(isPolicyBusy(failure) ? POLICY_BUSY_MESSAGE : status === 403 ? "Your role may not upload a log." : status === 429 ? "Another analysis is running. Retry shortly."
-        : status === 0 ? "The request timed out. Nothing was stored; try again." : `Upload rejected. ${body?.error ?? "Check the CSV and column mapping."}`);
+        : status === 0 ? "The request timed out. Nothing was stored; try again." : rejected(body?.error));
     } finally { if (request.current === mine) setBusy(false); }
   };
-  const entriesFit = /^\d{1,4}$/.test(entries) && Number(entries) >= 1 && Number(entries) <= MOST_ENTRIES;
+  return {
+    busy, error, setError, analysed, older, view, setView, choices, discard, reset, run,
+    isCurrent: (mine: number) => request.current === mine,
+    retry: () => { if (last.current) void run(...last.current); },
+    again: () => { if (analysed) void run(analysed.file, analysed.mapping, analysed.off); },
+    skip: (name: string, positions: ReadonlySet<number>) => setChoices(held => ({ ...held, skipped: { ...held.skipped, [name]: positions } })),
+    /** The same file and columns again, with or without the destinations that never answered. */
+    leaveOut: (on: boolean) => {
+      if (!analysed || busy) return;
+      const { leaveOutUnanswered: _before, ...columns } = analysed.mapping;
+      void run(analysed.file, on ? { ...columns, leaveOutUnanswered: "true" } : columns, analysed.off);
+    },
+    /** The same file and columns again, with these findings switched off. */
+    applyFindings: (off: readonly string[]) => {
+      if (!analysed || busy) return;
+      void run(analysed.file, analysed.mapping, off);
+    },
+    /** The same file and columns again, with longer lists allowed. */
+    raise: (entries: string) => {
+      if (!analysed || busy) return;
+      void run(analysed.file, { ...analysed.mapping, maxEntries: entries }, analysed.off);
+    },
+  };
+}
+
+function NarrowingOutcome({ narrowing, target, busyText, automatic = false }: {
+  readonly narrowing: ReturnType<typeof useNarrowing>; readonly target: Target; readonly busyText: string; readonly automatic?: boolean;
+}) {
+  const { busy, error, analysed, older, view, setView, choices } = narrowing;
+  return <>
+    {busy && <Typography role="status" variant="body2" sx={{ mt: 1 }}>{busyText}</Typography>}
+    {error && <Alert severity="error" sx={{ mt: 1 }}
+      action={automatic ? <Button size="small" color="inherit" onClick={narrowing.retry}>Try again</Button> : undefined}>{error}</Alert>}
+    {older && !busy && <Alert severity="warning" sx={{ mt: 1 }}
+      action={<Button size="small" color="inherit" onClick={narrowing.again}>Analyse again</Button>}>
+      The stored policy was read again after this result.</Alert>}
+    {/* Hidden while it is computed again: the old rules, export and send must not be used. A new result starts with fresh choices. */}
+    {analysed && <div hidden={busy}><Result key={analysed.id} analysed={analysed} target={target} busy={busy} view={view} onView={setView} choices={choices}
+      onSkip={narrowing.skip} onLeaveOut={narrowing.leaveOut} onApply={narrowing.applyFindings} onRaise={automatic ? narrowing.raise : undefined} /></div>}
+  </>;
+}
+
+/** The columns of the day rows the service writes for a finished question, so that nothing is mapped by hand. */
+const logColumns = (vendor: string): Record<string, string> => ({
+  source: "src", destination: "dest", port: "dest_port", protocol: vendor === "PAN" ? "transport" : "proto",
+  rule: vendor === "PAN" ? "rule" : "rule_uid", time: "time", action: "action", count: "count",
+});
+
+/**
+ * The narrower rules of a rule from the log of a finished question: no upload, no columns, no confirmation. The log is
+ * fetched and analysed once when this mounts, so it is keyed by the question; "Try again" repeats only what failed.
+ */
+export function RuleLogNarrowing({ policy, ruleId, ruleName, vendor, storedAt, log }: {
+  readonly policy: string; readonly ruleId: string; readonly ruleName: string; readonly vendor: string; readonly storedAt?: string;
+  /** The day rows of the question as CSV text. */
+  readonly log: () => Promise<string>;
+}) {
+  const may = useMayUpload(policy);
+  const narrowing = useNarrowing(policy, ruleId, storedAt, error => `The analysis failed. ${error ?? "Try again."}`);
+  const [fetchError, setFetchError] = useState("");
+  const started = useRef(false), alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+  const start = async () => {
+    setFetchError("");
+    try {
+      const file = new File([await log()], "splunk-rule-log.csv", { type: "text/csv" });
+      if (alive.current) void narrowing.run(file, logColumns(vendor));
+    } catch { if (alive.current) setFetchError("The traffic for the analysis could not be fetched. Try again, or ask again."); }
+  };
+  // The permission is answered after the mount, so strict mode's second mount cannot start this twice.
+  useEffect(() => {
+    if (!may || started.current) return;
+    started.current = true;
+    void start();
+  }, [may]);
+  if (may === false) return <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>No narrower rules are proposed: your role may not narrow a rule from a log.</Typography>;
+  const waiting = !narrowing.busy && !narrowing.analysed && !narrowing.error && !fetchError;
+  return <Box>
+    {waiting && <Typography role="status" variant="body2">Working out narrower rules…</Typography>}
+    {fetchError && <Alert severity="error" action={<Button size="small" color="inherit" onClick={() => void start()}>Try again</Button>}>{fetchError}</Alert>}
+    <NarrowingOutcome automatic narrowing={narrowing} target={{ policy, ruleId, broadRule: ruleName || ruleId, vendor }} busyText="Working out narrower rules…" />
+  </Box>;
+}
+
+/**
+ * "Narrow this rule" on the detail of a rule: one log file in, exact narrower rules out. The file and its rows are never stored;
+ * the chosen rules are stored only when they are sent to approval. Nothing contacts a device or enters a change list. Shown only when
+ * the server says this user may upload a log.
+ */
+export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor, storedAt }: {
+  readonly policy: string; readonly ruleId: string; readonly ruleName?: string; readonly vendor?: string;
+  /** When the stored policy the screen shows was collected. */
+  readonly storedAt?: string;
+}) {
+  const may = useMayUpload(policy);
+  const [open, setOpen] = useState(false), [file, setFile] = useState<File | null>(null), [headers, setHeaders] = useState<string[]>([]), [note, setNote] = useState("");
+  const [mapping, setMapping] = useState<Mapping>({}), [confirmed, setConfirmed] = useState(false);
+  const [entries, setEntries] = useState(String(DEFAULT_ENTRIES));
+  const narrowing = useNarrowing(policy, ruleId, storedAt, error => `Upload rejected. ${error ?? "Check the CSV and column mapping."}`);
+  const { busy, analysed, older, setError } = narrowing;
+  if (!may) return null;
+
+  const choose = async (selected?: File) => {
+    const mine = narrowing.reset();
+    setFile(null); setHeaders([]); setNote(""); setMapping({}); setConfirmed(false);
+    if (!selected) return;
+    if (!isCsvName(selected.name) || !selected.size || selected.size > 100_000_000) { setError(`${FILE_HINT}.`); return; }
+    try {
+      let head: { text: string; complete: boolean } | null;
+      if (isGzipName(selected.name)) head = await gzipPreviewText(selected);
+      else { const prefix = selected.slice(0, PLAIN_PREVIEW_BYTES); head = { text: await prefix.text(), complete: prefix.size === selected.size }; }
+      if (!narrowing.isCurrent(mine)) return;
+      if (!head) { setNote(NO_PREVIEW_NOTE); setFile(selected); return; }
+      const parsed = parsePreview(head.text, head.complete);
+      setHeaders(parsed.headers); setMapping(suggested(parsed.headers)); setFile(selected);
+    } catch { if (narrowing.isCurrent(mine)) setError("The CSV header could not be read. Use UTF-8, commas and valid quoting."); }
+  };
+  /** The answer of Splunk as the chosen file, its columns mapped as an upload of it would be. */
+  const take = (source: File, columns: string[]) => {
+    narrowing.reset();
+    setNote(""); setConfirmed(false);
+    setHeaders(columns); setMapping(suggested(columns)); setFile(source);
+  };
+  const fits = entriesFit(entries);
   const submit = () => {
-    if (!file || !confirmed || !complete(mapping) || !entriesFit || busy) return;
+    if (!file || !confirmed || !complete(mapping) || !fits || busy) return;
     // A result of the older policy stays for its ticks and level until the new one is there.
-    if (!older) { setAnalysed(null); setView(null); }
+    if (!older) narrowing.discard();
     // The default is not sent. What is sent stays with the result, so a recomputation, a preview and a send use the same limit.
-    void run(file, { ...picked(mapping), ...(Number(entries) === DEFAULT_ENTRIES ? {} : { maxEntries: String(Number(entries)) }) });
-  };
-  /** The same file and columns again, with or without the destinations that never answered. */
-  const leaveOut = (on: boolean) => {
-    if (!analysed || busy) return;
-    const { leaveOutUnanswered: _before, ...columns } = analysed.mapping;
-    void run(analysed.file, on ? { ...columns, leaveOutUnanswered: "true" } : columns, analysed.off);
-  };
-  /** The same file and columns again, with these findings switched off. */
-  const applyFindings = (off: readonly string[]) => {
-    if (!analysed || busy) return;
-    void run(analysed.file, analysed.mapping, off);
+    void narrowing.run(file, { ...picked(mapping), ...(Number(entries) === DEFAULT_ENTRIES ? {} : { maxEntries: String(Number(entries)) }) });
   };
   const setColumn = (field: Column, value: string) => { setMapping(m => ({ ...m, [field]: value })); setConfirmed(false); };
 
@@ -514,7 +620,7 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor, sinceIn
       <Button component="label" role={undefined} variant="outlined" size="small" disabled={busy}>Choose log export
         <input aria-label="Traffic log CSV file" type="file" accept=".csv,.csv.gz,text/csv" hidden onChange={e => { void choose(e.target.files?.[0]); e.target.value = ""; }} /></Button>
       {file && <Typography component="span" variant="body2" sx={{ overflowWrap: "anywhere" }}>{file.name}</Typography>}
-      <PolicyRuleSplunk key={`${policy}/${ruleId}`} policy={policy} ruleId={ruleId} disabled={busy} sinceInstall={sinceInstall} onFile={take} />
+      <PolicyRuleSplunk key={`${policy}/${ruleId}`} policy={policy} ruleId={ruleId} disabled={busy} onFile={take} />
     </Stack>
     {file && <>
       {note && <Typography variant="caption" display="block" role="status" sx={{ mt: 1 }}>{note}.</Typography>}
@@ -525,20 +631,13 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName, vendor, sinceIn
         </TextField>)}
       </Stack>
       <TextField size="small" type="number" label={ENTRIES_LABEL} disabled={busy} value={entries} sx={{ mt: 1.5, maxWidth: 420, display: "flex" }}
-        onChange={e => setEntries(e.target.value)} error={!entriesFit} inputProps={{ min: 1, max: MOST_ENTRIES, step: 1 }}
-        helperText={`${entriesFit ? "" : `Use a whole number from 1 to ${MOST_ENTRIES}. `}Address or port ranges in one source, destination or service list of a proposed rule. Longer lists are harder to review and to install.`} />
+        onChange={e => setEntries(e.target.value)} error={!fits} inputProps={{ min: 1, max: MOST_ENTRIES, step: 1 }}
+        helperText={`${fits ? "" : `Use a whole number from 1 to ${MOST_ENTRIES}. `}Address or port ranges in one source, destination or service list of a proposed rule. Longer lists are harder to review and to install.`} />
       <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center" sx={{ mt: 1 }}>
         <FormControlLabel label="I confirm the columns" control={<Checkbox size="small" checked={confirmed} disabled={busy || !complete(mapping)} onChange={e => setConfirmed(e.target.checked)} />} />
-        <Button size="small" variant="contained" disabled={busy || !confirmed || !complete(mapping) || !entriesFit} onClick={submit}>Find narrower rules</Button>
+        <Button size="small" variant="contained" disabled={busy || !confirmed || !complete(mapping) || !fits} onClick={submit}>Find narrower rules</Button>
       </Stack>
     </>}
-    {busy && <Typography role="status" variant="body2" sx={{ mt: 1 }}>Analysing… a large log may take several minutes.</Typography>}
-    {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
-    {older && !busy && <Alert severity="warning" sx={{ mt: 1 }}
-      action={<Button size="small" color="inherit" onClick={() => void run(analysed.file, analysed.mapping, analysed.off)}>Analyse again</Button>}>
-      The stored policy was read again after this result.</Alert>}
-    {/* Hidden while it is computed again: the old rules, export and send must not be used. A new result starts with fresh choices. */}
-    {analysed && <div hidden={busy}><Result key={analysed.id} analysed={analysed} target={{ policy, ruleId, broadRule: ruleName || ruleId, vendor }} busy={busy} view={view} onView={setView} choices={choices}
-      onSkip={(name, positions) => setChoices(held => ({ ...held, skipped: { ...held.skipped, [name]: positions } }))} onLeaveOut={leaveOut} onApply={applyFindings} /></div>}
+    <NarrowingOutcome narrowing={narrowing} target={{ policy, ruleId, broadRule: ruleName || ruleId, vendor }} busyText="Analysing… a large log may take several minutes." />
   </Box>;
 }
