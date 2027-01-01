@@ -31,38 +31,47 @@ const run = (state: RuleActivityRun["state"], over: Partial<RuleActivityRun> = {
   runId: "run-1", state, elapsedSeconds: 3, part: 1, parts: 2, message: null, from: "2026-12-01T08:00:00Z", to: "2026-12-30T08:00:00Z",
   fromSource: "LAST_INSTALL", shortened: false, total: 0, rows: [], ...over,
 });
-const done = (dest: string) => run("DONE", { total: 1,
+const done = (dest: string) => run("DONE", { total: 1, logRows: 1,
   rows: [{ src: "192.0.2.1", dest, port: "443", proto: "tcp", count: 7, first: "2026-12-02T08:00:00Z", last: "2026-12-03T08:00:00Z" }] });
 const ready = (current: RuleActivityRun | null = null): RuleActivityState => ({ availability: "READY", ruleKey: "UID", run: current });
 
 type Reply = { readonly status?: number; readonly body: unknown } | Promise<{ readonly status?: number; readonly body: unknown }>;
 
-/** What the narrowing panel reads: the held Splunk question of the rule, and the answer to a new one. */
-const splunk: { held: Record<string, unknown> | null; asked: () => Reply } = { held: null, asked: () => ({ body: null }) };
-const logRun = (over: Record<string, unknown> = {}) => ({ runId: "log-1", state: "RUNNING", elapsedSeconds: 1, part: 1, parts: 1,
-  message: null, rows: 0, fileName: null, from: "2026-12-01T08:00:00Z", to: "2026-12-30T08:00:00Z", fromSource: "LAST_INSTALL",
-  shortened: false, ...over });
+const LOG = "time,src,dest,dest_port,proto,rule_uid,action,count\r\n1764662400,192.0.2.1,192.0.2.20,443,6,11111111-2222-4333-8444-555555555555,allowed,7\r\n";
+const rules = (port: number) => [{ position: 1, source: ["192.0.2.1"], destination: ["192.0.2.20"], service: [`tcp/${port}`], distinctFlows: 1,
+  flowCount: 7, daysSeen: 1, firstSeen: "", lastSeen: "", unobservedCombinations: "0" }];
+const level = (id: string) => ({ id, rules: rules(443), ruleCount: 1, unobservedCombinations: "0", coveredFlows: 1, coveredCount: 7,
+  leftOutFlows: 0, leftOutCount: 0, replay: null, reasons: [] });
+const answer = (over: Record<string, unknown> = {}) => ({ status: "PROVISIONAL_RECOMMENDATION", reasons: [], ruleId: "r1", limitations: [],
+  distinctFlows: 1, proposedRules: rules(443), collectedAt: "2026-12-20T10:00:00Z",
+  practical: { findings: [], rules: rules(443), rulesExact: 1, rulesPractical: 1, coveredFlows: 1, coveredCount: 7, leftOutFlows: 0,
+    leftOutCount: 0, unobservedCombinations: "0", replay: null, reasons: [], levels: [level("EXACT_CLEAN"), level("FEWEST")] }, ...over });
+
+/** The analysis of a log: what was sent to it, and what it answers. */
+const analysis: { sent: { mapping: Record<string, string>; file: File }[]; reply: () => Reply } = { sent: [], reply: () => ({ body: answer() }) };
 
 function stub(handle: (method: string, url: string, body: Record<string, unknown> | undefined) => Reply | undefined = () => undefined) {
   const calls: { method: string; url: string; body?: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input), method = init?.method ?? "GET";
     if (url === "/session/status") return new Response(JSON.stringify({ csrf_token: "t" }), { status: 200 });
+    if (init?.body instanceof FormData) {
+      analysis.sent.push({ mapping: JSON.parse(String(init.body.get("mapping"))), file: init.body.get("file") as File });
+      const next = await analysis.reply();
+      return new Response(JSON.stringify(next.body), { status: next.status ?? 200 });
+    }
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
     calls.push({ method, url, body });
-    // The narrowing panel's own reads: whether the person may upload a log, and the state of its Splunk question.
+    // Whether the person may upload a log, the day rows of a question, and the upload panel's own Splunk state.
     if (url.includes("/offline-analyses?")) return new Response(JSON.stringify({ analyses: [], canManage: true }), { status: 200 });
-    if (url.includes("/splunk-log")) {
-      if (method === "GET") return new Response(JSON.stringify({ availability: "READY", ruleKey: "UID", run: splunk.held }), { status: 200 });
-      const answer = await (url.endsWith("/cancel") ? { body: logRun({ state: "CANCELLED" }) } : splunk.asked());
-      return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200 });
-    }
+    if (url.includes("/splunk-log")) return new Response(JSON.stringify({ availability: "NOT_SET_UP", ruleKey: "UID", run: null }), { status: 200 });
+    if (url.includes("kind=log")) return new Response(LOG, { status: 200 });
     const reply = await (handle(method, url, body)
       ?? { body: url.startsWith("/api/v2/policy/rule-activity?") ? LIST : method === "GET" ? ready() : done("192.0.2.20") });
     return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200 });
   }));
-  return { calls, posts: () => calls.filter(call => call.method === "POST" && !call.url.endsWith("/cancel") && !call.url.includes("/splunk-log")),
-    logPosts: () => calls.filter(call => call.method === "POST" && call.url.includes("/splunk-log")),
+  return { calls, posts: () => calls.filter(call => call.method === "POST" && !call.url.endsWith("/cancel")),
+    logs: () => calls.filter(call => call.url.includes("kind=log")),
     cancels: () => calls.filter(call => call.url.endsWith("/cancel")) };
 }
 
@@ -76,7 +85,8 @@ const listed = () => within(screen.getByRole("table", { name: "Rules" })).queryA
   .map(button => button.textContent);
 const openRule = async (name: string) => fireEvent.click(await screen.findByRole("button", { name: new RegExp(`Show accesses of rule .*${name}`) }));
 const NARROW = { name: "Narrow this rule from a log" };
-const ASK_LOG = { name: "Ask Splunk for this rule" };
+const ASK_ANYWAY = { name: "Ask Splunk anyway" };
+const PROPOSALS = { name: "Narrower rules" };
 const closeDrawer = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -84,7 +94,7 @@ const closeDrawer = async () => {
 
 afterEach(() => {
   vi.useRealTimers(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/");
-  splunk.held = null; splunk.asked = () => ({ body: null });
+  analysis.sent = []; analysis.reply = () => ({ body: answer() });
   window.localStorage.clear();
 });
 
@@ -269,6 +279,7 @@ describe("Rule activity: the accesses of one rule", () => {
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     await closeDrawer();
     await openRule("Second rule");
+    fireEvent.click(await screen.findByRole("button", ASK_ANYWAY));
     expect(await screen.findByText("192.0.2.40")).toBeInTheDocument();
     await act(async () => { answer({ body: run("RUNNING", { runId: "run-late" }) }); });
     await waitFor(() => expect(api.cancels().map(call => call.body)).toEqual([{ runId: "run-late" }]));
@@ -279,131 +290,161 @@ describe("Rule activity: the accesses of one rule", () => {
 
 describe("Rule activity: narrowing the opened rule", () => {
   const listWith = (over: Partial<RuleActivityList["rules"][number]>) => ({ ...LIST, rules: [{ ...LIST.rules[0], ...over }] });
-  const server = (list: RuleActivityList, found: number, state: "READY" | "NOT_SET_UP" = "READY") => stub((method, url) => {
-    if (url.startsWith("/api/v2/policy/rule-activity?")) return { body: list };
-    if (method === "POST") return { body: found ? done("192.0.2.20") : run("DONE") };
-    return { body: { ...ready(), availability: state } };
-  });
-  const open = async () => {
-    mount();
-    await openRule("First rule");
+  const server = (list: RuleActivityList = LIST, found: RuleActivityRun = done("192.0.2.20")) => {
+    let held: RuleActivityRun | null = null;
+    return stub((method, url) => {
+      if (url.startsWith("/api/v2/policy/rule-activity?")) return { body: list };
+      if (method === "POST") { held = found; return { body: found }; }
+      return { body: ready(held) };
+    });
   };
+  const open = async (name = "First rule") => {
+    mount();
+    await openRule(name);
+  };
+  const levels = async () => within(await screen.findByRole("group", { name: "Which proposal" })).getAllByRole("button").map(b => b.textContent);
 
-  it("offers it for a used, enabled, allowing rule, also when Splunk is not set up", async () => {
-    const api = server(LIST, 0, "NOT_SET_UP");
+  it("turns one click into one question and one analysis with the four levels, with nothing to confirm", async () => {
+    const api = server();
+    await open();
+    expect(await levels()).toEqual(["Exact (1 rule)", "Exact without noise (1 rule)", "Practical (1 rule)", "Fewest rules (1 rule)"]);
+    expect(api.posts()).toHaveLength(1);
+    expect(api.logs().map(call => call.url)).toEqual(["/api/v2/policy/policies/p1/rule-activity.csv?runId=run-1&kind=log"]);
+    expect(analysis.sent).toHaveLength(1);
+    expect(analysis.sent[0].mapping).toEqual({ source: "src", destination: "dest", port: "dest_port", protocol: "proto",
+      rule: "rule_uid", time: "time", action: "action", count: "count", practical: "true", ruleId: "r1" });
+    expect(analysis.sent[0].file.name).toBe("splunk-rule-log.csv");
+    expect(screen.queryByRole("button", NARROW)).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "I confirm the columns" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Find narrower rules" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ask Splunk for this rule" })).toBeNull();
+    expect(screen.queryByLabelText("Traffic log CSV file")).toBeNull();
+    expect(screen.queryByText(/reply packets/)).toBeNull();
+    const proposals = screen.getByRole("region", PROPOSALS);
+    const table = screen.getByRole("table", { name: "Accesses that passed" });
+    expect(proposals.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Accesses that passed" })).toBeInTheDocument();
+  });
+
+  it("shows the accesses before the analysis has answered", async () => {
+    analysis.reply = () => new Promise(() => {});
+    server();
+    await open();
+    expect(await screen.findByRole("table", { name: "Accesses that passed" })).toBeInTheDocument();
+    expect(await screen.findByText("Working out narrower rules…")).toBeInTheDocument();
+    expect(screen.queryByRole("region", PROPOSALS)).toBeNull();
+  });
+
+  it("asks nothing for a rule with no hit seen until the person says so", async () => {
+    const api = server(listWith({ usage: "NO_HIT_SEEN" }));
+    await open();
+    expect(await screen.findByText(/counted no hit on this rule since the last install/)).toBeInTheDocument();
+    expect(api.posts()).toHaveLength(0);
+    expect(analysis.sent).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", ASK_ANYWAY));
+    expect(await screen.findByRole("region", PROPOSALS)).toBeInTheDocument();
+    expect(api.posts()).toHaveLength(1);
+    await closeDrawer();
+    await openRule("First rule");
+    expect(await screen.findByRole("region", PROPOSALS)).toBeInTheDocument();
+    expect(api.posts()).toHaveLength(1);
+  });
+
+  it("asks and narrows a rule whose use is unknown", async () => {
+    server(listWith({ usage: "UNKNOWN" }));
+    await open();
+    expect(await screen.findByRole("region", PROPOSALS)).toBeInTheDocument();
+  });
+
+  it("keeps the accesses when the analysis fails, and Try again does not ask Splunk", async () => {
+    let failed = false;
+    analysis.reply = () => { if (failed) return { body: answer() }; failed = true; return { status: 500, body: {} }; };
+    const api = server();
+    await open();
+    expect(await screen.findByText("The analysis failed. Try again.")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Accesses that passed" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("region", PROPOSALS)).toBeInTheDocument();
+    expect(analysis.sent).toHaveLength(2);
+    expect(api.posts()).toHaveLength(1);
+  });
+
+  it("asks Splunk again and works the rules out again on Ask again", async () => {
+    const api = server();
+    await open();
+    await screen.findByRole("region", PROPOSALS);
+    fireEvent.click(screen.getByRole("button", { name: "Ask again" }));
+    await waitFor(() => expect(analysis.sent).toHaveLength(2));
+    expect(api.posts()).toHaveLength(2);
+  });
+
+  it("says that the stored policy was read again, and analyses the same log again without asking Splunk", async () => {
+    let collectedAt = "2026-12-20T10:00:00Z";
+    const api = stub((method, url) => url.startsWith("/api/v2/policy/rule-activity?")
+      ? { body: { ...LIST, policies: LIST.policies.map(policy => ({ ...policy, collectedAt })) } }
+      : method === "POST" ? { body: done("192.0.2.20") } : undefined);
+    await open();
+    await screen.findByRole("region", PROPOSALS);
+    collectedAt = "2026-12-20T11:00:00Z";
+    fireEvent.submit(screen.getByRole("search", { hidden: true }));
+    expect(await screen.findByText("The stored policy was read again after this result.")).toBeInTheDocument();
+    const again = await screen.findByRole("button", { name: "Analyse again" });
+    await waitFor(() => expect(again).toBeEnabled());
+    fireEvent.click(again);
+    await waitFor(() => expect(analysis.sent).toHaveLength(2));
+    expect(analysis.sent[1].file).toBe(analysis.sent[0].file);
+    expect(api.posts()).toHaveLength(1);
+  });
+
+  it("offers longer lists only where the result says they can be raised", async () => {
+    analysis.reply = () => ({ body: answer(analysis.sent.length > 1 ? {} : { status: "MANUAL_REVIEW_REQUIRED",
+      reasons: ["RULE_EXPANSION_LIMIT_EXCEEDED"], proposedRules: [], practical: undefined }) });
+    server();
+    await open();
+    const longer = await screen.findByRole("button", { name: "Analyse again with this limit" });
+    await waitFor(() => expect(longer).toBeEnabled());
+    fireEvent.click(longer);
+    await waitFor(() => expect(analysis.sent).toHaveLength(2));
+    expect(analysis.sent[1].mapping.maxEntries).toBe("1000");
+    await waitFor(() => expect(screen.queryByLabelText("Most entries in one list")).toBeNull());
+  });
+
+  it("never shows the proposals of an earlier rule under another one", async () => {
+    let late: (reply: { body: unknown }) => void = () => {};
+    analysis.reply = () => analysis.sent.length === 1 ? new Promise(resolve => { late = resolve; })
+      : { body: answer({ status: "NO_TRAFFIC_OBSERVED", proposedRules: [], practical: undefined }) };
+    server({ ...LIST, rules: [LIST.rules[0], { ...LIST.rules[0], ruleId: "r4", number: 4, name: "Fourth rule" }] });
+    await open();
+    await waitFor(() => expect(analysis.sent).toHaveLength(1));
+    await closeDrawer();
+    await openRule("Fourth rule");
+    expect(await screen.findByText(/no usable traffic of this rule/)).toBeInTheDocument();
+    await act(async () => { late({ body: answer() }); });
+    expect(screen.queryByRole("group", { name: "Which proposal" })).toBeNull();
+  });
+
+  it.each<[string, Partial<RuleActivityList["rules"][number]>, RuleActivityRun, RegExp]>([
+    ["a disabled rule", { enabled: false }, done("192.0.2.20"), /only an enabled rule that allows traffic/],
+    ["a dropping rule", { action: "drop" }, done("192.0.2.20"), /only an enabled rule that allows traffic/],
+    ["no traffic", {}, run("DONE", { logRows: 0 }), /no traffic was found/],
+    ["day rows that are not there", {}, { ...done("192.0.2.20"), logRows: null, logNote: "The traffic per day is too large." }, /per day is too large/],
+    ["no tcp or udp traffic", {}, { ...done("192.0.2.20"), logRows: 0 }, /no tcp or udp traffic/],
+  ])("shows only the table and one reason for %s", async (_name, over, found, reason) => {
+    const api = server(listWith(over), found);
+    await open();
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Accesses that passed" })).toBeInTheDocument();
+    expect(analysis.sent).toHaveLength(0);
+    expect(api.logs()).toHaveLength(0);
+    expect(screen.queryByRole("button", NARROW)).toBeNull();
+  });
+
+  it("keeps the upload of a log when Splunk is not set up", async () => {
+    const api = stub((_method, url) => url.includes("/policies/") ? { body: { ...ready(), availability: "NOT_SET_UP" } } : undefined);
     await open();
     expect(await screen.findByRole("button", NARROW)).toBeInTheDocument();
     expect(screen.getByText(/Splunk is not set up/)).toBeInTheDocument();
     expect(api.posts()).toHaveLength(0);
-  });
-
-  it("offers it when the use is unknown but accesses were found", async () => {
-    server(listWith({ usage: "UNKNOWN" }), 1);
-    await open();
-    expect(await screen.findByRole("button", NARROW)).toBeInTheDocument();
-  });
-
-  it.each<[string, Partial<RuleActivityList["rules"][number]>, number]>([
-    ["a rule with no hit seen and no access", { usage: "NO_HIT_SEEN" }, 0],
-    ["a disabled rule", { enabled: false }, 1],
-    ["a dropping rule", { action: "drop" }, 1],
-  ])("does not offer it for %s", async (_name, over, found) => {
-    const api = server(listWith(over), found);
-    await open();
-    await screen.findByRole("table", { name: "Accesses that passed" });
-    expect(screen.queryByRole("button", NARROW)).toBeNull();
-    expect(api.calls.filter(call => call.url.includes("/offline-analyses?"))).toHaveLength(0);
-  });
-
-  it("keeps the opened panel through Ask again, also when only the accesses made it appear", async () => {
-    const api = server(listWith({ usage: "UNKNOWN" }), 1);
-    await open();
-    fireEvent.click(await screen.findByRole("button", NARROW));
-    const panel = screen.getByRole("group", NARROW);
-    fireEvent.click(screen.getByRole("button", { name: "Ask again" }));
-    expect(screen.getByRole("group", NARROW)).toBe(panel);
-    await waitFor(() => expect(api.posts()).toHaveLength(2));
-    await screen.findByText("192.0.2.20");
-    expect(screen.getByRole("group", NARROW)).toBe(panel);
-  });
-
-  const openPanel = async (name = "First rule") => {
-    mount();
-    await openRule(name);
-    fireEvent.click(await screen.findByRole("button", NARROW));
-  };
-  const askLog = async () => {
-    await waitFor(() => expect(screen.getByRole("button", ASK_LOG)).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", ASK_LOG));
-  };
-  const logCancels = (api: ReturnType<typeof stub>) => api.cancels().filter(call => call.url.includes("/splunk-log")).map(call => call.body);
-
-  it("asks from the last install until now, with no period to choose", async () => {
-    splunk.asked = () => ({ body: logRun({ state: "FAILED", message: "No answer.", shortened: true }) });
-    const api = server(LIST, 1);
-    await openPanel();
-    expect(await screen.findByText("Period: last install until now")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Period")).toBeNull();
-    await askLog();
-    expect(await screen.findByText(/^This question: .+ to .+\.$/)).toBeInTheDocument();
-    expect(screen.getByText(/Only the last 93 days are asked/)).toBeInTheDocument();
-    expect(api.logPosts().map(call => call.body)).toEqual([{ ruleId: "r1", sinceInstall: true }]);
-  });
-
-  it("needs the start typed for the accesses when the install is unknown, and sends it", async () => {
-    const list = { ...LIST, rules: [{ ...LIST.rules[2], enabled: true, usage: "USED" as const }] };
-    splunk.asked = () => ({ body: logRun({ state: "FAILED", message: "No answer." }) });
-    const api = stub((method, url) => url.startsWith("/api/v2/policy/rule-activity?") ? { body: list }
-      : method === "POST" ? { body: run("DONE", { from: "2026-12-01T09:00:00Z", fromSource: "ENTERED" }) } : undefined);
-    await openPanel("Third rule");
-    expect(await screen.findByText("Enter the start of the period above first.")).toBeInTheDocument();
-    expect(screen.getByRole("button", ASK_LOG)).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Start of the period"), { target: { value: "2026-12-01T12:00" } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Show accesses from this time" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Show accesses from this time" }));
-    await askLog();
-    await waitFor(() => expect(api.logPosts().map(call => call.body))
-      .toEqual([{ ruleId: "r3", sinceInstall: true, from: "2026-12-01T09:00:00Z" }]));
-  });
-
-  it("cannot ask while the accesses question runs", async () => {
-    stub((method, url) => url.endsWith("/cancel") ? { body: run("CANCELLED") } : method === "POST" ? { body: run("RUNNING") } : undefined);
-    await openPanel();
-    await screen.findByText(/part 1 of 2/);
-    expect(await screen.findByRole("button", ASK_LOG)).toBeDisabled();
-  });
-
-  it("cancels its running question when the drawer is closed", async () => {
-    splunk.asked = () => ({ body: logRun() });
-    const api = server(LIST, 1);
-    await openPanel();
-    await askLog();
-    await screen.findByText(/^This question:/);
-    expect(logCancels(api)).toEqual([]);
-    await closeDrawer();
-    await waitFor(() => expect(logCancels(api)).toEqual([{ runId: "log-1" }]));
-  });
-
-  it("cancels a question whose answer arrives after the drawer was closed", async () => {
-    let answer: (reply: { body: unknown }) => void = () => {};
-    splunk.asked = () => new Promise(resolve => { answer = resolve; });
-    const api = server(LIST, 1);
-    await openPanel();
-    await askLog();
-    await waitFor(() => expect(api.logPosts()).toHaveLength(1));
-    await closeDrawer();
-    await act(async () => { answer({ body: logRun({ runId: "log-late" }) }); });
-    await waitFor(() => expect(logCancels(api)).toEqual([{ runId: "log-late" }]));
-  });
-
-  it("does not take a held answer of a number of days for the answer since the install", async () => {
-    splunk.held = logRun({ runId: "log-days", from: null, to: null, fromSource: null, shortened: null });
-    const api = server(LIST, 1);
-    await openPanel();
-    await waitFor(() => expect(screen.getByRole("button", ASK_LOG)).toBeEnabled());
-    expect(screen.queryByText(/Asking Splunk: part 1 of 1/)).toBeNull();
-    await closeDrawer();
-    expect(logCancels(api)).toEqual([]);
   });
 });
 
@@ -499,10 +540,7 @@ describe("Rule activity: a typed install time", () => {
     expect(stored()).toEqual({});
   });
 
-  it("starts both questions of an opened rule at it, without asking for it", async () => {
-    // Held answers since another start are not taken.
-    splunk.held = logRun({ state: "FAILED", message: "An older answer." });
-    splunk.asked = () => ({ body: logRun({ state: "FAILED", message: "No answer.", from: TYPED, fromSource: "ENTERED" }) });
+  it("starts the question of an opened rule at it, without asking for it", async () => {
     const api = serve(typedList);
     mount();
     await openRule("First rule");
@@ -512,11 +550,5 @@ describe("Rule activity: a typed install time", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ask again" }));
     await waitFor(() => expect(api.posts()).toHaveLength(2));
     expect(api.posts()[1].body).toEqual({ ruleId: "r1", from: TYPED });
-    fireEvent.click(await screen.findByRole("button", NARROW));
-    await waitFor(() => expect(screen.getByRole("button", ASK_LOG)).toBeEnabled());
-    expect(screen.queryByText("An older answer.")).toBeNull();
-    fireEvent.click(screen.getByRole("button", ASK_LOG));
-    await waitFor(() => expect(api.logPosts().map(call => call.body))
-      .toEqual([{ ruleId: "r1", sinceInstall: true, from: TYPED }]));
   });
 });

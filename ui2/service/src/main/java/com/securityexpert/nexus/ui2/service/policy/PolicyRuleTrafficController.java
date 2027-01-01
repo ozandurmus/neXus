@@ -67,12 +67,13 @@ public final class PolicyRuleTrafficController {
     }
 
     @GetMapping(PATH + ".csv")
-    public ResponseEntity<byte[]> file(@PathVariable String id, @RequestParam String runId, HttpServletRequest request) {
+    public ResponseEntity<byte[]> file(@PathVariable String id, @RequestParam String runId,
+            @RequestParam(required = false) String kind, HttpServletRequest request) {
         String actor = actor(request);
         if (actor == null) return ResponseEntity.status(403).cacheControl(CacheControl.noStore()).build();
         if (policies.find(id).isEmpty()) return ResponseEntity.status(404).cacheControl(CacheControl.noStore()).build();
         try {
-            PolicyRuleTrafficService.Download download = service.download(actor, runId);
+            PolicyRuleTrafficService.Download download = service.download(actor, runId, kind);
             return ResponseEntity.ok().header("Content-Type", "text/csv;charset=UTF-8")
                     .header("Content-Disposition", "attachment; filename=\"" + download.fileName() + "\"")
                     .cacheControl(CacheControl.noStore()).body(download.content());

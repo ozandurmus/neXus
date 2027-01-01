@@ -115,3 +115,7 @@ MEMORY.md and the latest HANDOVER-*.md.
   artificial intelligence. A file or an example from the PO is a question about the method ("would searching this way be
   good?"), not an order to rebuild the screen: the answer is an addition to Policy Insights or a separately named extra.
   Every Policy Insights proposal says how it serves this purpose.
+- **Co-POs develop and approve development themselves** (PO 2026-12-31 and 2027-01-01). Answer a co-PO seat at once, take its
+  finished branch into the one ship queue, log the approval, and report in chat who did what, what is live and what failed.
+  Keep the seat waiter running. While the Product Owner's session is open only this seat orders, releases and deploys. Who may
+  do what: `docs/design/PO_DECISION_RECORD_2026_12_31_CO_PO_AUTHORITY.md`.

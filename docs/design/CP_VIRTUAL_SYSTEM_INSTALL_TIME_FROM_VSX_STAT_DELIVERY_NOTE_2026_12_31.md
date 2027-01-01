@@ -35,3 +35,24 @@ On the live estate every per-virtual-system `cpstat -f policy fw` read ended wit
    can read as out of date.
 4. Each member prints one time per virtual system; with several members the oldest one counts.
 5. The clock and zone: the time is read as Europe/Istanbul, as for the other gateway policy reads.
+
+## Cut policy names (2026-12-31, follow-up)
+
+The live table cuts long policy names (ending in an ellipsis) and `cpstat` then answers nothing, so the install time in
+the row was thrown away. No new command, gate, schema or route.
+
+- **Stored.** When `cpstat` gives no name, the visible start of the name and the row's parsed time are kept
+  (`cut_policy_name` inside `virtual_system_policies`; older rows read as before). It is never stored as the policy name
+  and never returned by any answer.
+- **Members.** All members show the same start, or a full name that the start fits, else they differ.
+- **Which package.** Candidates are the management domain's packages whose name is longer than the start and begins with
+  it, and that target the virtual system (by name or all targets) or that the stored gateway list names as installed on
+  it. The list's `installed` flag is the management's claim at the time it was read, without an install date. If it names
+  an installed policy, it must be exactly one and a candidate; among several candidates it decides only when the list was
+  read at or after the newest member's install time. Without it only a single candidate counts. Anything else is
+  `UNKNOWN` with a reason.
+- **Shown.** The full package name, with the reason saying it was matched from a cut name.
+
+Limits: a clone that is not stored as a package and that the management does not report as installed cannot be seen. A
+threat policy installed from another package than the access policy makes the management claim name two policies, which
+leaves the virtual system `UNKNOWN`. A member with the full name settles a cut one that fits it.

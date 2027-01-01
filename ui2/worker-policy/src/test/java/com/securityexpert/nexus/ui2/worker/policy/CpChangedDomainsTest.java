@@ -278,6 +278,8 @@ class CpChangedDomainsTest {
             });
             var collector = new CheckPointPolicyCollector(transport, gates, repository, Duration.ofMinutes(5), maximum);
             var a = new PolicyCollectionRepository.Request("source-1", "", false, PolicyCollectionRepository.Mode.FULL, "job-a", 7);
+            // The drain is met at the object pass after the policies: with object reads off, nothing is read ahead of them.
+            if (drain) System.setProperty("ui2.policy.cp.collect-objects", "false");
             if (drain) assertThrows(com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.AdmissionWait.class,
                 () -> collector.collect(run, a, () -> true, snapshot -> {}, failure -> {}));
             else assertEquals(2, collector.collect(run, a, () -> true, snapshot -> {}, failure -> {}).size());
@@ -285,6 +287,7 @@ class CpChangedDomainsTest {
             assertEquals(!gap, saved.get(PolicySnapshot.ref("source-1", "domain-2")).complete());
             assertNotNull(saved.get(container).signalJson());
             commands.clear(); first[0] = false;
+            System.clearProperty("ui2.policy.cp.collect-objects");
             var b = new PolicyCollectionRepository.Request("source-1", "", false, PolicyCollectionRepository.Mode.CHANGED_ONLY, "job-b", 8);
             assertEquals(2, collector.collect(run, b, () -> true, snapshot -> {}, failure -> {}).size());
             var reads = commands.stream().filter(c -> c.contains("rulebase")).toList();

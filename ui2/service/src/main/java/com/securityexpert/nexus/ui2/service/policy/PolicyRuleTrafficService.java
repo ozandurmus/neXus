@@ -35,6 +35,10 @@ import com.securityexpert.nexus.ui2.service.splunk.SplunkSearchJob;
  * (RULE_ACTIVITY_CHECKER_2026_12_30): a Check Point rule by its UID, a Palo Alto rule by its name. One fixed search built
  * from the stored rule and the stored settings, in parts of at most 31 days that run one after the other. All parts are
  * whole or there is no answer. The answer is held in memory for at most ten minutes and never stored or logged.
+ *
+ * <p>The search counts per day, so one question gives both the accesses and, for tcp and udp, the day rows in the file form of
+ * {@link PolicySplunkLogService}, which the narrowing analysis reads. When the per-day answer is larger than one answer
+ * holds, the accesses are asked without days and there are no day rows.</p>
  */
 public final class PolicyRuleTrafficService implements AutoCloseable {
 
@@ -91,6 +95,11 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
         List<Map<String, Object>> rows = List.of();
         /** The CSV of all rows, until its time is over. */
         byte[] file;
+        /** The day rows as the narrowing analysis reads them; null when there is none or none is held. */
+        byte[] logFile;
+        /** How many day rows there are; null when they are not available, and then {@code logNote} says why. */
+        Long logRows;
+        String logNote;
         ScheduledFuture<?> expiry;
 
         Run(String actor, String policyId, String ruleId, String uid, String protoColumn, Instant from, Instant to,
@@ -115,6 +124,19 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
         }
     }
 
+    /** The day rows of one question, built part by part. */
+    private static final class DayLog {
+        final ByteArrayOutputStream file = new ByteArrayOutputStream();
+        long rows;
+        /** False once the day rows are larger than one file holds: then they are dropped and only the accesses go on. */
+        boolean whole = true;
+
+        void drop() {
+            whole = false;
+            file.reset();
+        }
+    }
+
     /** No answer, and why. */
     private static final class NoAnswer extends Exception {
         private static final long serialVersionUID = 1L;
@@ -129,6 +151,7 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
     private final SplunkRunSlots slots;
     private final RuleTrafficStart installs;
     private final SplunkSearchJob job;
+    private final SplunkSearchJob.Limits limits;
     private final int maxRows;
     private final Duration held;
     /** The end of the period is the time of the question. */
@@ -152,6 +175,7 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
         this.slots = slots;
         this.installs = installs;
         this.job = new SplunkSearchJob(connection, limits);
+        this.limits = limits;
         this.maxRows = maxRows;
         this.held = held;
         this.clock = clock;
@@ -198,10 +222,11 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
             throw refusal(409, "NOT_SET_UP", "Splunk is not set up or is switched off.");
         }
         String protoColumn = byName ? "transport" : "proto";
-        SplunkSearchGuard.Checked search = search(byName
+        String asked = byName
                 ? PolicySplunkLogService.PALO_ALTO_LOG + " rule=\"" + rule.name() + "\""
-                : "index=" + settings.cpIndex() + " sourcetype=" + settings.cpSourceType() + " rule_uid=\"" + uid + "\"",
-                protoColumn);
+                : "index=" + settings.cpIndex() + " sourcetype=" + settings.cpSourceType() + " rule_uid=\"" + uid + "\"";
+        SplunkSearchGuard.Checked daily = dailySearch(asked, protoColumn, byName ? "rule" : "rule_uid");
+        SplunkSearchGuard.Checked search = search(asked, protoColumn);
         Run run = new Run(actor, snapshot.metadata().id(), ruleId, uid, protoColumn, from, to,
                 since.fromSource(), since.shortened(),
                 PolicySplunkLogService.fileName(rule, from.atOffset(ZoneOffset.UTC).toLocalDate(),
@@ -226,7 +251,7 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
             if (before != null) drop(before);
             byActor.put(actor, run);
         }
-        Thread thread = new Thread(() -> execute(run, search), "splunk-rule-traffic");
+        Thread thread = new Thread(() -> execute(run, daily, search), "splunk-rule-traffic");
         thread.setDaemon(true);
         thread.start();
         synchronized (this) {
@@ -241,14 +266,29 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
                 + proto + " | table src dest dest_port " + proto + " count first last");
     }
 
-    private void execute(Run run, SplunkSearchGuard.Checked search) {
+    /**
+     * The same question with the day in a field of its own, so that {@code first} and {@code last} stay the real times. It
+     * also groups by the rule and action columns of the day rows; the accesses add those groups together again.
+     */
+    private static SplunkSearchGuard.Checked dailySearch(String rule, String proto, String ruleColumn) {
+        String by = " src dest dest_port " + proto + " " + ruleColumn + " action";
+        return PolicySplunkLogService.checked("search " + rule + " action=allowed | fillnull value=\"" + NONE
+                + "\" src dest dest_port " + proto + " | bin span=1d _time as day | stats count min(_time) as first "
+                + "max(_time) as last by day" + by + " | eval day=floor(day) | table day" + by + " count first last");
+    }
+
+    private void execute(Run run, SplunkSearchGuard.Checked daily, SplunkSearchGuard.Checked search) {
         Map<Flow, Seen> merged = new HashMap<>();
+        DayLog days = new DayLog();
         List<Map<String, Object>> shown = List.of();
         byte[] file = null;
         String message = null;
         Result outcome = Result.FAILED;
         State state = State.FAILED;
+        // Whether Splunk is still asked per day.
+        boolean perDay = true;
         try {
+            PolicySplunkLogService.write(days.file, logColumns(run));
             for (int part = 1; part <= run.parts; part++) {
                 synchronized (this) {
                     run.part = part;
@@ -256,12 +296,20 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
                 // Splunk's latest is exclusive, so two parts share no second.
                 long earliest = run.from.getEpochSecond() + (part - 1) * Duration.ofDays(PART_DAYS).toSeconds();
                 long latest = Math.min(run.to.getEpochSecond(), earliest + Duration.ofDays(PART_DAYS).toSeconds());
-                SplunkSearchJob.Result result =
-                        job.run(run.actor, search, Long.toString(earliest), Long.toString(latest), run.cancel);
+                SplunkSearchJob.Result result = job.run(run.actor, perDay ? daily : search, Long.toString(earliest),
+                        Long.toString(latest), run.cancel);
+                // Days make more rows than the accesses have: this part and the rest are asked without them.
+                if (!result.whole() && perDay
+                        && (result.rows().size() >= limits.rows() || result.bytes() >= limits.bytes())) {
+                    perDay = false;
+                    days.drop();
+                    result = job.run(run.actor, search, Long.toString(earliest), Long.toString(latest), run.cancel);
+                }
                 if (!result.whole()) {
                     throw new NoAnswer("Part " + part + " of " + run.parts + ": " + String.join(" ", result.notes()));
                 }
                 merge(merged, result, part, run);
+                if (perDay && days.whole) appendDays(days, result, part, run);
             }
             List<Map.Entry<Flow, Seen>> ordered = new ArrayList<>(merged.entrySet());
             ordered.sort(ORDER);
@@ -298,6 +346,13 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
                     run.total = merged.size();
                     run.rows = shown;
                     run.file = file;
+                    if (perDay && days.whole) {
+                        run.logRows = days.rows;
+                        if (days.rows > 0) run.logFile = days.file.toByteArray();
+                    } else {
+                        run.logNote = "The traffic per day is more than one answer holds, so no narrower rules can be "
+                                + "worked out from it.";
+                    }
                 }
                 hold(run);
             }
@@ -328,6 +383,56 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
             merged.merge(flow, seen, Seen::plus);
             if (merged.size() > maxRows) throw new NoAnswer(tooLarge());
         }
+    }
+
+    private static List<String> logColumns(Run run) {
+        return run.protoColumn.equals("transport") ? PolicySplunkLogService.PALO_ALTO_COLUMNS
+                : PolicySplunkLogService.COLUMNS;
+    }
+
+    /**
+     * One part's day rows as {@link PolicySplunkLogService} writes them: tcp and udp only, no row without a source,
+     * destination or port, and no row stamped before the start of the period.
+     */
+    private void appendDays(DayLog days, SplunkSearchJob.Result result, int part, Run run) throws NoAnswer {
+        if (result.rows().isEmpty()) return;
+        List<String> columns = logColumns(run);
+        // The search names the day "day"; the file names it "time".
+        int[] at = columns.stream().mapToInt(c -> result.columns().indexOf(c.equals("time") ? "day" : c)).toArray();
+        for (int column : at) {
+            if (column < 0) {
+                throw new NoAnswer("Part " + part + " of " + run.parts + ": Splunk did not return the expected columns.");
+            }
+        }
+        boolean paloAlto = run.protoColumn.equals("transport");
+        List<String> cells = new ArrayList<>(columns.size());
+        for (String[] row : result.rows()) {
+            cells.clear();
+            for (int column : at) cells.add(column < row.length ? row[column] : "");
+            String proto = cells.get(4);
+            boolean tcpOrUdp = paloAlto ? proto.equalsIgnoreCase("tcp") || proto.equalsIgnoreCase("udp")
+                    : proto.equals("6") || proto.equals("17");
+            if (!tcpOrUdp || cells.subList(1, 4).contains(NONE)) continue;
+            if (!EPOCH.matcher(cells.get(0)).matches()) {
+                throw new NoAnswer("Part " + part + " of " + run.parts + ": Splunk returned a row that cannot be read.");
+            }
+            cells.set(0, notBefore(cells.get(0), run.from));
+            PolicySplunkLogService.write(days.file, cells);
+            days.rows++;
+            if (days.rows > maxRows || days.file.size() > OfflineCsv.MAX_BYTES) {
+                days.drop();
+                return;
+            }
+        }
+    }
+
+    /**
+     * The search counts per day, so the first day's row is stamped at the start of that day, before the period; the
+     * analysis would read it as traffic from before the change.
+     */
+    private static String notBefore(String day, Instant start) {
+        return new BigDecimal(day).compareTo(BigDecimal.valueOf(start.getEpochSecond())) < 0
+                ? Long.toString(start.getEpochSecond()) : day;
     }
 
     private static String value(String cell) {
@@ -406,10 +511,13 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
         }
     }
 
-    synchronized Download download(String actor, String runId) {
+    /** {@code kind}: null for the file of the accesses, {@code log} for the day rows of the analysis. */
+    synchronized Download download(String actor, String runId, String kind) {
+        if (kind != null && !kind.equals("log")) throw refusal(400, "KIND_INVALID", "There is no file of this kind.");
         Run run = own(actor, runId);
-        if (run.file == null) throw refusal(409, "NO_FILE", "There is no file for this question.");
-        return new Download(run.fileName, run.file);
+        byte[] content = kind == null ? run.file : run.logFile;
+        if (content == null) throw refusal(409, "NO_FILE", "There is no file for this question.");
+        return new Download(run.fileName, content);
     }
 
     private synchronized void forget(Run run) {
@@ -423,17 +531,22 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
         run.expiry = timer.schedule(() -> forget(run), held.toMillis(), TimeUnit.MILLISECONDS);
         List<Run> files = new ArrayList<>(byActor.values().stream().filter(r -> r.file != null).toList());
         files.sort(Comparator.comparing(r -> r.finished));
-        long total = files.stream().mapToLong(r -> r.file.length).sum();
+        long total = files.stream().mapToLong(PolicyRuleTrafficService::heldBytes).sum();
         for (Run oldest : files) {
             if (total <= HELD_BYTES || oldest == run) break;
-            total -= oldest.file.length;
+            total -= heldBytes(oldest);
             drop(oldest);
         }
+    }
+
+    private static long heldBytes(Run run) {
+        return (long) run.file.length + (run.logFile == null ? 0 : run.logFile.length);
     }
 
     private void drop(Run run) {
         if (run.expiry != null) run.expiry.cancel(false);
         run.file = null;
+        run.logFile = null;
         run.rows = List.of();
         byActor.remove(run.actor, run);
     }
@@ -462,6 +575,8 @@ public final class PolicyRuleTrafficService implements AutoCloseable {
         body.put("shortened", run.shortened);
         body.put("total", run.total);
         body.put("rows", run.rows);
+        body.put("logRows", run.logRows);
+        body.put("logNote", run.logNote);
         return body;
     }
 

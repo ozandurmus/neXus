@@ -249,8 +249,13 @@ public record PolicySnapshot(Metadata metadata, List<Section> sections, Map<Stri
      * resolved by exact uid from the stored object inventory of the same management domain, or of the MDS Global domain:
      * how many snapshot objects came from there, and the oldest inventory collection time used (null when none). The
      * inventory is a separate, earlier management read than the rulebase, so its age is part of the evidence.
+     * {@code tooOldMissing}: objects whose contents stayed missing while the domain's (or Global domain's) inventory was too
+     * old to use when the policy was mapped, with that inventory's collection time in {@code tooOldCollectedAt}; 0 and null
+     * otherwise, and in snapshots stored before these fields.
      */
-    public record InventoryProvenance(int resolvedObjects, String oldestCollectedAt) {}
+    public record InventoryProvenance(int resolvedObjects, String oldestCollectedAt, int tooOldMissing, String tooOldCollectedAt) {
+        public InventoryProvenance(int resolvedObjects, String oldestCollectedAt) { this(resolvedObjects, oldestCollectedAt, 0, null); }
+    }
     /** The two words of a Check Point layer's implicit cleanup action that are known; anything else is not read. */
     public static final String LAYER_END_ACCEPT = "accept", LAYER_END_DROP = "drop";
     /**
