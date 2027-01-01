@@ -18,16 +18,21 @@ import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import java.time.Instant;
 import java.util.*;
-import java.util.function.Supplier;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
+import org.jooq.DSLContext;
+import org.jooq.ExecuteContext;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
+import org.jooq.impl.DefaultExecuteListener;
+import org.jooq.impl.DefaultExecuteListenerProvider;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /**
- * The Rule cleanup report over history written by the real capture trigger on PostgreSQL, and its time at about 40,000
- * disabled rules in 120 policies. Synthetic data only.
+ * The Rule cleanup report over history written by the real capture trigger on PostgreSQL, and its database calls at
+ * about 40,000 disabled rules in 120 policies. Synthetic data only.
  */
 class PolicyRuleCleanupPostgresTest {
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -159,33 +164,54 @@ class PolicyRuleCleanupPostgresTest {
             save(id, p % 2 == 0 ? "CP" : "PAN", T0, before, List.of());
             save(id, p % 2 == 0 ? "CP" : "PAN", T2, after, List.of());
         }
-        var summary = timed("summary", () -> service.summary(service.load(PERIOD, List.of(), NOW)));
+        var calls = new AtomicInteger();
+        var counting = counting(transactions, calls);
+        var counted = new PolicyRuleCleanupService(counting, new PolicyChangesService(counting, JSON,
+                new TopologyNamePseudonymizer(new byte[32]), new SubnetPreservingIpMasker(new byte[32])), JSON);
+        var report = counted.load(PERIOD, List.of(), NOW);
+        var summary = counted.summary(report);
         assertTrue(((Number) ((Map<?, ?>) summary.get("totals")).get("disabled")).intValue() >= SCALE_POLICIES * SCALE_DISABLED);
-        var first = timed("rules page 0", () -> service.rules(service.load(PERIOD, List.of(), NOW), Kind.DISABLED, 0));
-        var later = timed("rules page 300", () -> service.rules(service.load(PERIOD, List.of(), NOW), Kind.DISABLED, 300));
+
+        // A page asks the database the same number of times however many rules it holds.
+        var one = counted.load(PERIOD, List.of(PAN), NOW);
+        calls.set(0);
+        assertEquals(1, ((List<?>) counted.rules(one, Kind.DISABLED, 0).get("rows")).size());
+        assertEquals(3, calls.get(), "page of 1 rule: current rules, previous reads, actor links");
+        calls.set(0);
+        var first = counted.rules(report, Kind.DISABLED, 0);
         assertEquals(100, ((List<?>) first.get("rows")).size());
+        assertEquals(3, calls.get(), "page 0 of 100 rules");
+        calls.set(0);
+        var later = counted.rules(report, Kind.DISABLED, 300);
         assertEquals(100, ((List<?>) later.get("rows")).size());
+        assertEquals(3, calls.get(), "page 300 of 100 rules");
         assertNotEquals(first.get("rows"), later.get("rows"));
-        byte[] file = timed("xlsx", () -> {
-            var report = service.load(PERIOD, List.of(), NOW);
-            var byId = new HashMap<String, PolicyRuleCleanupService.Policy>();
-            report.policies().forEach(policy -> byId.put(policy.info().policyId(), policy));
-            return PolicyRuleCleanupXlsx.workbook(service.summary(report), report.policies().stream().map(x -> x.info().policyId()).toList(),
-                    PolicyRuleCleanupService.listed(report, null).size(), id -> {
-                        var listed = PolicyRuleCleanupService.listed(byId.get(id), null);
-                        return service.details(listed).stream().map(PolicyRuleCleanupXlsx::row).toList();
-                    });
-        });
+
+        var byId = new HashMap<String, PolicyRuleCleanupService.Policy>();
+        report.policies().forEach(policy -> byId.put(policy.info().policyId(), policy));
+        var sheets = new AtomicInteger();
+        byte[] file = PolicyRuleCleanupXlsx.workbook(summary, report.policies().stream().map(x -> x.info().policyId()).toList(),
+                PolicyRuleCleanupService.listed(report, null).size(), id -> {
+                    var listed = PolicyRuleCleanupService.listed(byId.get(id), null);
+                    calls.set(0);
+                    var rows = counted.details(listed).stream().map(PolicyRuleCleanupXlsx::row).toList();
+                    assertTrue(calls.get() <= 6, id + ": " + calls.get() + " database calls for " + listed.size() + " rules");
+                    sheets.incrementAndGet();
+                    return rows;
+                });
         assertTrue(file.length > 0);
+        assertTrue(sheets.get() >= SCALE_POLICIES, "sheets " + sheets.get());
     }
 
-    /** The time goes to the test output; the bound only catches a change of class (a statement per rule). */
-    private static <T> T timed(String what, Supplier<T> work) {
-        long start = System.nanoTime();
-        T result = work.get();
-        long millis = (System.nanoTime() - start) / 1_000_000;
-        System.out.println("RULE_CLEANUP_SCALE " + what + " " + millis + " ms");
-        assertTrue(millis < 120_000, what + " took " + millis + " ms");
-        return result;
+    /** Counts the statements sent through the boundary. */
+    private static TransactionBoundary counting(TransactionBoundary boundary, AtomicInteger calls) {
+        var listener = new DefaultExecuteListener() {
+            @Override public void executeStart(ExecuteContext context) { calls.incrementAndGet(); }
+        };
+        return new TransactionBoundary() {
+            @Override public <T> T inTransaction(Function<DSLContext, T> work) {
+                return boundary.inTransaction(db -> work.apply(db.configuration().derive(new DefaultExecuteListenerProvider(listener)).dsl()));
+            }
+        };
     }
 }
