@@ -39,6 +39,7 @@ final class PolicyCli {
     /** The export of the monthly risky rules: a file path, a month, then any number of policy ids (each sent as {@code policyId}). */
     private static final String MONTHS_XLSX = "policy-risky-months-xlsx";
     private static final int MONTHS_XLSX_MAX_POLICIES = 200;
+    private static final String CLEANUP_XLSX = "policy-rule-cleanup-xlsx";
     private static final String[] WHAT_IF_ARGS = {"placement", "anchorRule", "action", "source", "destination", "service", "application", "fromZones", "toZones"};
 
     /**
@@ -120,6 +121,9 @@ final class PolicyCli {
                     "the rules matching a query and the networks behind the policy's firewalls, saved as an Excel file at destPath; same arguments as policy-rules-csv"),
             new Command(EXPORT_ZIP, "/export.zip", "destPath", 0, new String[] {"contents"},
                     "every stored policy as one CSV each plus index.csv, saved as a ZIP file at destPath; contents=true adds what the objects contain"),
+            new Command("policy-rule-cleanup", "/rule-cleanup", null, 2, new String[] {"from", "to", "policyId"}, "disabled, deleted and enabled-again rule counts per policy for a period (ISO times, at most 366 days); policyId takes ids, comma separated (none: all policies)"),
+            new Command("policy-rule-cleanup-rules", "/rule-cleanup/rules", null, 2, new String[] {"from", "to", "policyId", "kind", "page"}, "the rules of that report, 100 a page: kind DISABLED, DELETED, ENABLED_AGAIN or ALL (default)"),
+            new Command(CLEANUP_XLSX, "/rule-cleanup.xlsx", "destPath", 2, new String[] {"from", "to", "policyId"}, "that report saved as an Excel file at destPath"),
             new Command("policy-tree", "/tree", null, 0, new String[] {"source", "container", "device"}, "the policy tree"),
             new Command("policy-devices", "/devices", null, 0, NONE, "policies and the devices they are installed on, and the distinct rules per management server (distinctRules: COUNTED, NOT_COUNTED_YET or UNKNOWN with a reason)"),
             new Command("policy-device", "/devices/{id}", "deviceId", 0, new String[] {"policy", "page", "q"}, "the policy of one device, one page of rules"),
@@ -224,6 +228,13 @@ final class PolicyCli {
             boolean contents = args.length > 2 && !args[2].equals("-");
             String query = contents ? "?contents=" + URLEncoder.encode(args[2], StandardCharsets.UTF_8) : "";
             return NexusSessionCli.saveTo(cli.call("GET", BASE + command.route() + query, null), Path.of(args[1]));
+        }
+        if (command.name().equals(CLEANUP_XLSX)) {
+            List<String> query = new ArrayList<>();
+            for (int i = 0; i < command.query().length && 2 + i < args.length; i++) {
+                if (!args[2 + i].equals("-")) query.add(command.query()[i] + "=" + URLEncoder.encode(args[2 + i], StandardCharsets.UTF_8));
+            }
+            return NexusSessionCli.saveTo(cli.call("GET", BASE + command.route() + "?" + String.join("&", query), null), Path.of(args[1]));
         }
         if (command.name().equals(RULES_XLSX)) {
             String route = command.route().replace("{id}", SanitizerCli.id(args[1]));

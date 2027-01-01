@@ -242,7 +242,7 @@ final class PolicyRulesXlsx {
         }
     }
 
-    private static SXSSFSheet sheet(SXSSFWorkbook workbook, String name, List<String> header, CellStyle bold) {
+    static SXSSFSheet sheet(SXSSFWorkbook workbook, String name, List<String> header, CellStyle bold) {
         SXSSFSheet sheet = workbook.createSheet(name);
         Row row = sheet.createRow(0);
         for (int c = 0; c < header.size(); c++) {
@@ -256,7 +256,7 @@ final class PolicyRulesXlsx {
     }
 
     /** @return whether a cell was longer than Excel holds and was cut */
-    private static boolean row(SXSSFSheet sheet, int number, List<String> header, List<String> cells) {
+    static boolean row(SXSSFSheet sheet, int number, List<String> header, List<String> cells) {
         Row row = sheet.createRow(number);
         boolean cut = false;
         for (int c = 0; c < cells.size(); c++) {

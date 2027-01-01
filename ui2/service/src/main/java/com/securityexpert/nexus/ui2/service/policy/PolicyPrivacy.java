@@ -154,6 +154,8 @@ public final class PolicyPrivacy {
 
     /** {@code objectIds}: the ids of the stored policy's objects, known to the caller or carried by the body being projected. */
     static Object mask(Object value, String key, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips, Set<String> objectIds) {
+        // Rule cleanup report: its own fail-closed projection.
+        if (value instanceof Map<?, ?> report && report.containsKey("cleanupView")) return PolicyRuleCleanupPrivacy.mask(report, names, ips);
         // I14 (observed narrower): the proposal's own entries are plain observed values (prefixes, port ranges, reused object ids); a masked role
         // gets only the counts that sit beside it (narrowToEntries, reuseObjects), never an entry (ROU-L11).
         if (key.equals("narrowTo")) return Map.of();

@@ -150,6 +150,7 @@ class AiviewRawVersusMaskedSweepTest {
             Map.entry("GET /api/v2/policy/policies/*/rules", Set.of("rule")),
             Map.entry("GET /api/v2/policy/policies/*/history", Set.of("rule")),
             Map.entry("GET /api/v2/policy/changes", Set.of("rule")),
+            Map.entry("GET /api/v2/policy/rule-cleanup/rules", Set.of("rule")),
             Map.entry("GET /api/v2/policy/devices", Set.of("policy", "asa-unit")),
             Map.entry("GET /api/v2/system-logs/*/chunks", Set.of("log-chunk")),
             Map.entry("GET /api/v2/system-logs/chunks/*/text", Set.of("log-line")),
@@ -636,6 +637,14 @@ class AiviewRawVersusMaskedSweepTest {
                         e.policyId(), e.ruleId(), e.ruleId(), Instant.now().minus(1, ChronoUnit.DAYS)
                                 .truncatedTo(ChronoUnit.SECONDS).toString(), e.principal(),
                         JSON.writeValueAsString(List.of(Map.of("field", "name", "before", "old-" + tag(), "after", e.ruleName()))));
+
+                // A rule disabled in the period, for the rule cleanup report.
+                exec(c, "insert into policy_rule_history(policy_id, rule_key, rule_id, identity_fallback, change_type, "
+                        + "collected_at, changed_on, changed_by, changes) values (?, ?, ?, false, 'modified', now(), "
+                        + "?, ?, ?::jsonb)",
+                        e.policyId(), e.ruleId(), e.ruleId(), Instant.now().minus(1, ChronoUnit.DAYS)
+                                .truncatedTo(ChronoUnit.SECONDS).toString(), e.principal(),
+                        JSON.writeValueAsString(List.of(Map.of("field", "enabled", "before", true, "after", false))));
 
                 // A static-route preview on the cluster (the unit is the cluster), requested by the administrator.
                 String preview = "srp-" + UUID.randomUUID();
@@ -1398,7 +1407,14 @@ class AiviewRawVersusMaskedSweepTest {
     }
 
     /** Required (or identity-bearing) query parameters of some routes, so the handler reaches its data. */
+    /** The rule cleanup report needs a period; the last 30 days, like the change views. */
+    private static final String CLEANUP_PERIOD = "from=" + Instant.now().minus(30, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS)
+            + "&to=" + Instant.now().plus(1, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS);
+
     private static final Map<String, String> QUERY = Map.ofEntries(
+            Map.entry("/api/v2/policy/rule-cleanup", CLEANUP_PERIOD),
+            Map.entry("/api/v2/policy/rule-cleanup/rules", CLEANUP_PERIOD),
+            Map.entry("/api/v2/policy/rule-cleanup.xlsx", CLEANUP_PERIOD),
             Map.entry("/api/v2/policy/policies/{id}/rules", "ruleId={rule}"),
             Map.entry("/api/v2/policy/policies/{id}/history", "rule={rule}"),
             Map.entry("/api/v2/policy/risky-months/rules", "policyId={policy}"),

@@ -86,7 +86,12 @@ class PolicyCliParityTest {
     private record Extra(String[] command, String controller, String route) {}
 
     private static List<Extra> extraCommands() {
-        return List.of(new Extra(new String[] {"policy-rule-usage-coverage", POLICY, "K1"}, "RuleUsageCoverageController.java",
+        String from = "2026-12-01T00:00:00Z", to = "2026-12-02T00:00:00Z";
+        return List.of(new Extra(new String[] {"policy-rule-cleanup", from, to}, "PolicyRuleCleanupController.java", "/api/v2/policy/rule-cleanup"),
+            new Extra(new String[] {"policy-rule-cleanup-rules", from, to}, "PolicyRuleCleanupController.java", "/api/v2/policy/rule-cleanup/rules"),
+            new Extra(new String[] {"policy-rule-cleanup-xlsx", Path.of(System.getProperty("java.io.tmpdir"), "rule-cleanup-parity-test.xlsx").toString(), from, to},
+                "PolicyRuleCleanupController.java", "/api/v2/policy/rule-cleanup.xlsx"),
+            new Extra(new String[] {"policy-rule-usage-coverage", POLICY, "K1"}, "RuleUsageCoverageController.java",
             "/api/v2/policy/policies/{id}/rule-usage-coverage"),
             new Extra(new String[] {"policy-rule-usage-ledger-rules", POLICY, "R1"}, "RuleUsageLedgerRulesController.java",
             "/api/v2/policy/policies/{id}/rule-usage-ledger/rules"),
