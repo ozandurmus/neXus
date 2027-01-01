@@ -449,7 +449,7 @@ public final class PolicyPrivacy {
             try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
         }
         if (OPAQUE.contains(key) || key.equals("refs") || key.equals("members") || key.equals("collectedAt")
-                || key.equals("attemptedAt") || key.equals("oldestCollectedAt")) return text;
+                || key.equals("attemptedAt") || key.equals("oldestCollectedAt") || key.equals("tooOldCollectedAt")) return text;
         if (key.equals("status") && Set.of("COLLECTING", "COLLECTED", "REUSED").contains(text)) return text;
         if (key.equals("mode")) return Set.of("ONE_RULE", "WHOLE_POLICY").contains(text) ? text : "UNKNOWN";
         // Rule object usage ledger detail (RouLedgerRuleDetail, ROU-6): closed words, ledger days and counts pass; names go through the pseudonyms above.

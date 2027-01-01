@@ -109,6 +109,9 @@ class CpInventoryResolutionTest {
         var provenance = snapshot.metadata().inventoryProvenance();
         assertEquals(6, provenance.resolvedObjects()); // host-01, net-01, group-02, group-03, host-02, range-01
         assertEquals(COLLECTED.minus(Duration.ofHours(20)).toString(), provenance.oldestCollectedAt());
+        // absent-01 and Host-01 are missing from a fresh inventory: not an age matter.
+        assertEquals(0, provenance.tooOldMissing());
+        assertNull(provenance.tooOldCollectedAt());
         assertEquals(snapshot.metadata(), snapshot.metadata().withInventoryProvenance(provenance));
     }
 
@@ -130,6 +133,9 @@ class CpInventoryResolutionTest {
         assertEquals("UNRESOLVED", late.objects().get(id("host-01")).status());
         assertEquals(0, late.metadata().inventoryProvenance().resolvedObjects());
         assertNull(late.metadata().inventoryProvenance().oldestCollectedAt());
+        // host-01, net-01, group-02 and range-01 are held by the inventory that is now too old; the two nobody holds are not counted.
+        assertEquals(4, late.metadata().inventoryProvenance().tooOldMissing());
+        assertEquals(COLLECTED.minus(Duration.ofHours(20)).toString(), late.metadata().inventoryProvenance().tooOldCollectedAt());
         // Exactly at the bound it is still used.
         var bound = map(resolver(), COLLECTED.minus(Duration.ofHours(20)).plus(CheckPointPolicyMapper.INVENTORY_MAX_AGE));
         assertEquals("RESOLVED", bound.objects().get(id("host-01")).status());
@@ -191,6 +197,7 @@ class CpInventoryResolutionTest {
             new CpInventoryObjects(down, SOURCE, () -> COLLECTED, 1_000).forDomain(DOMAIN));
         assertEquals("UNRESOLVED", unavailable.objects().get(id("net-01")).status());
         assertEquals(0, unavailable.metadata().inventoryProvenance().resolvedObjects());
+        assertEquals(0, unavailable.metadata().inventoryProvenance().tooOldMissing());
     }
 
     @Test void aCustomerDomainFallsBackToTheGlobalDomainInventoryOnlyWhenTheListingNamesOne() throws Exception {
@@ -303,6 +310,59 @@ class CpInventoryResolutionTest {
         assertEquals("RESOLVED", objects.get(id("chain-30")).status());
         assertEquals("UNRESOLVED", objects.get(id("chain-31")).status());
         assertNull(objects.get(id("chain-32")));
+    }
+
+    @Test void anInventoryTooOldToBeDecodedCountsEveryObjectLeftWithoutContents() throws Exception {
+        storeDomain(COLLECTED.minus(Duration.ofHours(60)));
+        var provenance = map(resolver(), COLLECTED).metadata().inventoryProvenance();
+        // host-01, net-01, group-02, absent-01, Host-01 and range-01: none can be ruled out, the documents are not read.
+        assertEquals(new InventoryProvenance(0, null, 6, COLLECTED.minus(Duration.ofHours(60)).toString()), provenance);
+    }
+
+    @Test void aDomainWhoseInventoryWasNeverCollectedCountsNothing() throws Exception {
+        assertEquals(new InventoryProvenance(0, null, 0, null), map(resolver(), COLLECTED).metadata().inventoryProvenance());
+    }
+
+    @Test void withSomeTypesTooOldOnlyTheObjectsStillMissingAreCounted() throws Exception {
+        storeDomain(COLLECTED.minus(Duration.ofHours(2)));
+        store(DOMAIN, "networks", COLLECTED.minus(Duration.ofHours(70)), "RESOLVED",
+            item("net-01", "OBJ-NET-01", "network", List.of(), "subnet4: 198.51.100.0", "mask-length4: 24"));
+        store(DOMAIN, "groups", COLLECTED.minus(Duration.ofHours(50)), "RESOLVED",
+            item("group-02", "OBJ-GROUP-02", "group", List.of()));
+        var provenance = map(resolver(), COLLECTED).metadata().inventoryProvenance();
+        assertEquals(2, provenance.resolvedObjects()); // host-01, range-01
+        assertEquals(4, provenance.tooOldMissing()); // net-01, group-02, absent-01, Host-01
+        // The newest of the documents that were too old.
+        assertEquals(COLLECTED.minus(Duration.ofHours(50)).toString(), provenance.tooOldCollectedAt());
+    }
+
+    @Test void aTooOldGlobalInventoryCountsForACustomerDomain() throws Exception {
+        store(DOMAIN, "hosts", COLLECTED.minus(Duration.ofHours(2)), "RESOLVED",
+            item("host-01", "FW-TANGO-04", "host", List.of(), "ipv4-address: 192.0.2.10"));
+        store(GLOBAL, "networks", COLLECTED.minus(Duration.ofHours(72)), "RESOLVED",
+            item("net-01", "OBJ-GLOBAL-NET", "network", List.of(), "subnet4: 198.51.100.0", "mask-length4: 25"));
+        var resolver = resolver();
+        resolver.domains(json.readTree("""
+            {"objects":[{"uid":"domain-uid-01","name":"DOM-TANGO-01"},{"uid":"domain-uid-global","name":"Global"}]}
+            """));
+        var provenance = map(resolver, COLLECTED).metadata().inventoryProvenance();
+        assertEquals(1, provenance.resolvedObjects());
+        assertEquals(5, provenance.tooOldMissing());
+        assertEquals(COLLECTED.minus(Duration.ofHours(72)).toString(), provenance.tooOldCollectedAt());
+    }
+
+    @Test void aShortGroupCopyWhoseMembersStayUnknownBehindATooOldInventoryIsCounted() throws Exception {
+        store(DOMAIN, "groups", COLLECTED.minus(Duration.ofHours(60)), "RESOLVED",
+            item("group-01", "OBJ-GROUP-01", "group", List.of()));
+        var page = json.readTree("""
+            {"uid":"layer-01","name":"Synthetic access","from":1,"to":1,"total":1,
+             "objects-dictionary":[{"uid":"group-01","type":"group","name":"OBJ-GROUP-01"}],
+             "rulebase":[{"uid":"rule-001","type":"access-rule","rule-number":1,"source":["group-01"]}]}
+            """);
+        var snapshot = new CheckPointPolicyMapper().map(metadata(DOMAIN, COLLECTED), List.of(page), List.of(),
+            resolver().forDomain(DOMAIN));
+        assertEquals("UNRESOLVED", snapshot.objects().get(id("group-01")).status());
+        assertEquals(1, snapshot.metadata().inventoryProvenance().tooOldMissing());
     }
 
     @Test void withoutALookupTheMapperIsUnchangedAndRecordsNoProvenance() throws Exception {

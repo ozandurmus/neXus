@@ -144,6 +144,49 @@ class VirtualSystemPolicyReaderTest {
         assertEquals(Optional.of("Policy-A"), reader.reads().get(4).policyName());
     }
 
+    @Test
+    void aCutNameWithoutACpstatValueKeepsItsVisibleStartAndTimeApartFromThePolicyName() {
+        ScriptedCheckPointInventoryTransport transport = new ScriptedCheckPointInventoryTransport(Map.of(
+                InventoryReadPlan.checkPointVsidPolicyRead("1"), "",
+                InventoryReadPlan.checkPointVsidPolicyRead("2"), "Num. connections: 3\n",
+                InventoryReadPlan.checkPointVsidPolicyRead("3"), ANSWER,
+                InventoryReadPlan.checkPointVsidPolicyRead("4"), "",
+                InventoryReadPlan.checkPointVsidPolicyRead("5"), ""));
+        VirtualSystemPolicyReader reader = reader(transport);
+        reader.read(row("1", "Policy-Long-Na...", "20Sep2019 22:07"));
+        reader.read(row("2", "Policy-Long-Na\u2026", "20Sep2019 22:07"));
+        reader.read(row("3", "Policy-Long-Na...", "20Sep2019 22:07"));
+        reader.read(row("4", "Policy-Long-Na...", "yesterday"));
+        reader.read(row("5", "...", "20Sep2019 22:07"));
+
+        for (VirtualSystemPolicyInstall cut : reader.reads().subList(0, 2)) {
+            assertEquals(Optional.empty(), cut.policyName(), "a cut name is never the policy name");
+            assertEquals(Optional.of("Policy-Long-Na"), cut.cutPolicyName());
+            assertEquals(Optional.of("20Sep2019 22:07"), cut.installedAtText());
+            assertEquals(Optional.of(Instant.parse("2019-09-20T19:07:00Z")), cut.installedAt());
+            assertTrue(cut.unknownReason().orElseThrow().startsWith(VirtualSystemPolicyReader.REASON_NAME_CUT));
+        }
+        assertEquals(Optional.of("PKG-TANGO"), reader.reads().get(2).policyName(), "a full name from cpstat wins");
+        assertEquals(Optional.empty(), reader.reads().get(2).cutPolicyName());
+        for (VirtualSystemPolicyInstall nothing : reader.reads().subList(3, 5)) {
+            assertEquals(Optional.empty(), nothing.cutPolicyName());
+            assertEquals(Optional.empty(), nothing.installedAt());
+        }
+    }
+
+    @Test
+    void aCutNameIsKeptWhenTheDeviceIsNoLongerAsked() {
+        ScriptedCheckPointInventoryTransport transport = new ScriptedCheckPointInventoryTransport(Map.of());
+        transport.timeOutExecChannelEntirely();
+        VirtualSystemPolicyReader reader = reader(transport);
+        List.of("1", "2", "3").forEach(reader::read);
+        reader.read(row("4", "Policy-Long-Na...", "20Sep2019 22:07"));
+
+        assertEquals(3, transport.execCallCount());
+        assertEquals(Optional.of("Policy-Long-Na"), reader.reads().get(3).cutPolicyName());
+        assertTrue(reader.reads().get(3).installedAt().isPresent());
+    }
+
     private static VsxDevice row(String vsid, String policy, String installedAt) {
         return new VsxDevice(vsid, "S", "VS-TANGO", Optional.of(policy), Optional.of(installedAt));
     }

@@ -66,6 +66,7 @@ import { usePolicyScheduleRead } from "./policyScheduleSettingsRead";
 import { DEFAULT_FRESHNESS_NOTE, DEFAULT_FRESHNESS_THRESHOLDS, SnapshotFreshnessContext, useFreshnessThresholds, type FreshnessThresholds } from "./snapshotFreshnessSetting";
 import { plural } from "../../ui-kit/plural";
 import { collectionOutcome, isRunning } from "./policyCollectionOutcome";
+import { inventoryAgeNote } from "./policyInventoryAgeWords";
 import { NOT_ITEMISED, failureLines, failureProblem, failureText, isMapperFailure } from "./policyCollectionFailureWords";
 
 export { collectionOutcome };
@@ -733,6 +734,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   // The header reads the rules page's metadata when it has landed (it is the newer read) and the catalog's meanwhile.
   const headerMetadata = selected ? (data?.metadata.id === selected ? data.metadata : selectedMetadata) : undefined;
   const headerFreshness = headerMetadata ? snapshotFreshness(headerMetadata.collectedAt, now, freshnessSetting.thresholds) : null;
+  const inventoryNote = inventoryAgeNote(headerMetadata?.inventoryProvenance);
   const [linkedDomain] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const sourceId = params.get("source_id"), containerId = params.get("container_id");
@@ -1132,6 +1134,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
               <Typography variant="body2">{treeTerm ? "Clear the search to list every stored container." : device ? "This device has no stored policy snapshot." : "Sources are listed, but nothing has been collected from them yet."}</Typography>
             </Box>)}
             {selected && !data && !error && <Typography role="status">Loading rules…</Typography>}
+            {data && inventoryNote && <Typography role="status" aria-label="Object inventory note" variant="body2" sx={{ color: m3.warningInk }}>{inventoryNote}</Typography>}
             {data && !!data.failures?.length && <Box><Chip color="warning" label={data.failures.every(isUnknownPart) ? "Complete · some parts unknown" : "Partial snapshot · incomplete"} />
                 {data.failures.map(f => isUnknownPart(f)
                   ? <Box key={f.layerRef} role="status"><Typography variant="body2">{UNKNOWN_PART_SENTENCE}</Typography></Box>
