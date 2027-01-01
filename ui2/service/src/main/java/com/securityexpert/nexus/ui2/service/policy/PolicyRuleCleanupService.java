@@ -52,9 +52,10 @@ public final class PolicyRuleCleanupService {
         this.mapper = mapper;
     }
 
-    /** @param ids the chosen policies, empty for all */
-    Report load(Period period, List<String> ids) { return load(period, ids, Instant.now()); }
-
+    /**
+     * @param ids the chosen policies, empty for all
+     * @param now the time of the request, given by the caller: this package does not read the clock
+     */
     Report load(Period period, List<String> ids, Instant now) {
         var infos = repository.policies(ids);
         if (!ids.isEmpty() && infos.size() < new HashSet<>(ids).size()) throw new NoSuchElementException("unknown policy");

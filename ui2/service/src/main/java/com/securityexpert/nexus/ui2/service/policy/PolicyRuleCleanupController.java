@@ -78,7 +78,7 @@ public final class PolicyRuleCleanupController {
         Period period;
         try { period = Period.parse(from, to); } catch (IllegalArgumentException invalid) { return error(HttpStatus.BAD_REQUEST); }
         return heavy.run(() -> {
-            try { return work.apply(cleanup.load(period, ids)); }
+            try { return work.apply(cleanup.load(period, ids, java.time.Instant.now())); }
             catch (NoSuchElementException unknown) { return error(HttpStatus.NOT_FOUND); }
         });
     }
