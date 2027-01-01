@@ -325,6 +325,140 @@ class PolicyInstallMonitoringServiceTest {
         assertEquals(PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_NOT_TIED, other.get("reason"));
     }
 
+    // -- a policy name that the virtual system table printed cut off ----------------------------------------------
+
+    private static final String CUT = "Package-Ec";
+
+    private static VirtualSystemPolicyInstall cutRead(String start, Instant at) {
+        return new VirtualSystemPolicyInstall("2", Optional.empty(), Optional.of(at.toString()), Optional.of(at),
+                Optional.of("the policy name in the virtual system table is cut off; the answer is empty"),
+                Optional.of(INSTALLED), Optional.of(start));
+    }
+
+    private static VirtualSystems bothCut() {
+        return twoMembers(Map.of("m1", List.of(cutRead(CUT, INSTALLED.plusSeconds(60))),
+                "m2", List.of(cutRead(CUT, INSTALLED))));
+    }
+
+    private static PolicySnapshot.Metadata cpPackage(String id, String name, PolicySnapshot.Target... targets) {
+        return new PolicySnapshot.Metadata(id, "mds-1", "MDS-1", "CP", "dom-1", "Domain-One", name, INSTALLED.toString(),
+                "art-" + id, List.of(targets));
+    }
+
+    private static final PolicySnapshot.Metadata ECHO = cpPackage("pkg-echo", "Package-Echo", VS_TARGET);
+    private static final PolicySnapshot.Metadata CLONE = cpPackage("pkg-clone", "Package-Echo_Clone", VS_TARGET);
+
+    /** The gateway list's claim about the virtual system: these packages are installed on it. */
+    private static Map<String, DomainGatewayInventory> managementSays(Instant readAt, String... installed) {
+        CpObjectInventory.Item vs = new CpObjectInventory.Item("obj-vs", "uid-vs-obj", "VS-ECHO", "CpmiVsClusterNetobj",
+                List.of(), List.of(), null, java.util.Arrays.stream(installed)
+                        .map(name -> new CpObjectInventory.Installation(name, true)).toList());
+        return Map.of("mds-1:dom-1", new DomainGatewayInventory(List.of(vs), Map.of(), readAt));
+    }
+
+    private PolicyInstallMonitoringService cutService(List<PolicySnapshot.Metadata> packages,
+            Map<String, DomainGatewayInventory> management, VirtualSystems virtualSystems) {
+        StoredEvidence evidence = new StoredEvidence(packages, management, Map.of("pkg-echo", INSTALLED,
+                "pkg-clone", INSTALLED), Map.of(), List.of(), List.of(), virtualSystems);
+        return new PolicyInstallMonitoringService(() -> evidence, names);
+    }
+
+    private static Map<String, Object> rowOf(PolicyInstallMonitoringService service, String packageId) {
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) service.status(new Request("", "", "", 0), false).get("rows");
+        return rows.stream().filter(r -> packageId.equals(r.get("package_id"))).findFirst().orElseThrow();
+    }
+
+    @Test
+    void aCutNameThatFitsOnePackageShowsItsFullNameAndTheOldestInstallTime() {
+        Map<String, Object> row = rowOf(cutService(List.of(ECHO), Map.of(), bothCut()), "pkg-echo");
+        assertEquals(PolicyInstallMonitoringService.STATE_INSTALLED, row.get("state"));
+        assertEquals("Package-Echo", row.get("policy_name"));
+        assertEquals(INSTALLED.toString(), row.get("installed_at"));
+        assertTrue(row.get("reason").toString().endsWith(PolicyInstallMonitoringService.NOTE_NAME_CUT_MATCHED));
+    }
+
+    @Test
+    void theManagementsInstalledPolicyDecidesBetweenAPackageAndItsClone() {
+        PolicyInstallMonitoringService service = cutService(List.of(ECHO, CLONE),
+                managementSays(INSTALLED.plusSeconds(3600), "Package-Echo_Clone"), bothCut());
+        Map<String, Object> clone = rowOf(service, "pkg-clone");
+        assertEquals(PolicyInstallMonitoringService.STATE_INSTALLED, clone.get("state"));
+        assertEquals("Package-Echo_Clone", clone.get("policy_name"));
+        Map<String, Object> echo = rowOf(service, "pkg-echo");
+        assertEquals(PolicyInstallMonitoringService.STATE_NOT_INSTALLED, echo.get("state"));
+        assertEquals("Package-Echo_Clone", echo.get("policy_name"));
+    }
+
+    @Test
+    void aCutNameThatTheEvidenceDoesNotSettleStaysUnknownWithItsReason() {
+        record Case(List<PolicySnapshot.Metadata> packages, Map<String, DomainGatewayInventory> management, String reason) {
+        }
+        List<Case> cases = List.of(
+                new Case(List.of(ECHO, CLONE), Map.of(), PolicyInstallMonitoringService.REASON_NAME_CUT_SEVERAL),
+                // read before the install: it cannot speak for it
+                new Case(List.of(ECHO, CLONE), managementSays(INSTALLED, "Package-Echo"),
+                        PolicyInstallMonitoringService.REASON_NAME_CUT_NOT_SETTLED),
+                new Case(List.of(ECHO, CLONE), managementSays(INSTALLED.plusSeconds(3600), "Package-Echo", "Package-Echo_Clone"),
+                        PolicyInstallMonitoringService.REASON_NAME_CUT_NOT_SETTLED),
+                new Case(List.of(ECHO), managementSays(INSTALLED.plusSeconds(3600), "Other-Package"),
+                        PolicyInstallMonitoringService.REASON_NAME_CUT_NOT_SETTLED),
+                // the installed one starts alike but is no stored package
+                new Case(List.of(ECHO), managementSays(INSTALLED.plusSeconds(3600), "Package-Echo_New"),
+                        PolicyInstallMonitoringService.REASON_NAME_CUT_NOT_SETTLED),
+                new Case(List.of(cpPackage("pkg-echo", "Other-Package", VS_TARGET)), Map.of(),
+                        PolicyInstallMonitoringService.REASON_NAME_CUT_NONE));
+        for (int i = 0; i < cases.size(); i++) {
+            Case c = cases.get(i);
+            Map<String, Object> row = rowOf(cutService(c.packages(), c.management(), bothCut()), "pkg-echo");
+            assertEquals(PolicyInstallMonitoringService.STATE_UNKNOWN, row.get("state"), "case " + i);
+            assertEquals(c.reason(), row.get("reason"), "case " + i);
+            assertNull(row.get("installed_at"), "case " + i);
+            assertNull(row.get("policy_name"), "case " + i);
+        }
+    }
+
+    @Test
+    void membersMustShowTheSameStartOrAFullNameThatItFits() {
+        Map<String, Object> mixed = rowOf(cutService(List.of(ECHO), Map.of(), twoMembers(Map.of(
+                "m1", List.of(read("2", "Package-Echo", INSTALLED.plusSeconds(90))),
+                "m2", List.of(cutRead(CUT, INSTALLED))))), "pkg-echo");
+        assertEquals(PolicyInstallMonitoringService.STATE_INSTALLED, mixed.get("state"));
+        assertEquals(INSTALLED.toString(), mixed.get("installed_at"));
+
+        for (VirtualSystemPolicyInstall other : List.of(cutRead("Package-E", INSTALLED),
+                read("2", "Other-Package", INSTALLED))) {
+            Map<String, Object> row = rowOf(cutService(List.of(ECHO), Map.of(), twoMembers(Map.of(
+                    "m1", List.of(cutRead(CUT, INSTALLED)), "m2", List.of(other)))), "pkg-echo");
+            assertEquals(PolicyInstallMonitoringService.REASON_VIRTUAL_SYSTEM_MEMBERS_DIFFER, row.get("reason"));
+            assertNull(row.get("installed_at"));
+        }
+    }
+
+    @Test
+    void aNarrowedReadStillSeesTheCloneAndGivesRuleActivityNoTimeForIt() {
+        PolicyInstallMonitoringService ambiguous = cutService(List.of(ECHO, CLONE), Map.of(), bothCut());
+        List<Map<String, Object>> rows = ambiguous.rowsForPackages(Set.of("pkg-echo"));
+        assertEquals(1, rows.size());
+        assertEquals(PolicyInstallMonitoringService.REASON_NAME_CUT_SEVERAL, rows.get(0).get("reason"));
+        PolicyLastInstall.Install unknown = new PolicyLastInstall(ambiguous).of(Set.of("pkg-echo")).get("pkg-echo");
+        assertNull(unknown.lastInstall());
+        assertEquals("A virtual system's own install time is not known.", unknown.warning());
+
+        PolicyLastInstall.Install known = new PolicyLastInstall(cutService(List.of(ECHO), Map.of(), bothCut()))
+                .of(Set.of("pkg-echo")).get("pkg-echo");
+        assertEquals(INSTALLED, known.lastInstall());
+        assertTrue(known.crossChecked());
+    }
+
+    @Test
+    void aCutNameAndItsCompletionNeverAppearInAMaskedAnswer() {
+        for (List<PolicySnapshot.Metadata> packages : List.of(List.of(ECHO), List.of(ECHO, CLONE))) {
+            String masked = cutService(packages, Map.of(), bothCut()).status(new Request("", "", "", 0), true).toString();
+            assertFalse(masked.contains(CUT), "neither the start nor the full name");
+        }
+    }
+
     @Test
     void aiviewMaskingPseudonymizesNamesAndEvaluatesSearchAfterMasking() {
         Instant t10 = Instant.parse("2026-11-17T10:00:00Z");

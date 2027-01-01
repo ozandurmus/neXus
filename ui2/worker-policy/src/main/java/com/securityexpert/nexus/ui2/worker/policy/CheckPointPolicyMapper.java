@@ -38,7 +38,14 @@ public final class CheckPointPolicyMapper {
      */
     static final String GATEWAY_IPV4_FIELD = "nexus-gateway-ipv4", GATEWAY_COMPLETE_FIELD = "nexus-gateway-addresses-complete";
     /** Exact-uid object lookup in the policy's own domain inventory (then the MDS Global domain's); null when absent. */
-    public interface InventoryLookup { InventoryObject find(String uid); }
+    public interface InventoryLookup {
+        InventoryObject find(String uid);
+        /**
+         * The collection time of the newest stored inventory of {@code uid}'s lookup domains (own, then Global) that was
+         * dropped for being older than {@link #INVENTORY_MAX_AGE}; null when none was, or when that cannot be said.
+         */
+        default java.time.Instant tooOld(String uid) { return null; }
+    }
     /**
      * One object of a complete stored inventory, as an object node with the dictionary's field names (uid, name, type,
      * members, {@link #VALUE_FIELDS}); a time object carries the schedule its inventory parse produced from the same reply.
@@ -50,8 +57,8 @@ public final class CheckPointPolicyMapper {
         final Map<String, JsonNode> dictionary = new LinkedHashMap<>();
         final InventoryLookup inventory;
         final java.time.Instant notBefore;
-        int resolved;
-        java.time.Instant oldest;
+        int resolved, tooOldMissing;
+        java.time.Instant oldest, tooOldAt;
         /** Which access layer (vendor uid) each emitted section holds the rules of. */
         final Map<Section, String> layerOf = new IdentityHashMap<>();
         Sources(InventoryLookup inventory, String collectedAt) {
@@ -68,6 +75,21 @@ public final class CheckPointPolicyMapper {
             if (found == null || found.collectedAt() == null || found.node() == null || !uid.equals(found.uid())
                     || !uid.equals(found.node().path("uid").asText(null)) || found.collectedAt().isBefore(notBefore)) return null;
             return found;
+        }
+        /**
+         * Counts an object whose contents stayed missing while an inventory that could have held it was too old. Not
+         * counted: fresh inventories that do not have it, no inventory at all, an unreadable one, resolution off. A too old
+         * inventory is never decoded, so whether it held this very object is not known.
+         */
+        void missing(String uid) {
+            if (inventory == null || notBefore == null) return;
+            InventoryObject found = inventory.find(uid);
+            // A fresh entry that was still not used was refused for another reason.
+            if (found != null && found.collectedAt() != null && !found.collectedAt().isBefore(notBefore)) return;
+            java.time.Instant at = found != null && found.collectedAt() != null ? found.collectedAt() : inventory.tooOld(uid);
+            if (at == null) return;
+            tooOldMissing++;
+            if (tooOldAt == null || at.isAfter(tooOldAt)) tooOldAt = at;
         }
         void used(InventoryObject found) {
             resolved++;
@@ -128,7 +150,8 @@ public final class CheckPointPolicyMapper {
         for (JsonNode page : natPages) nat(metadata, page.path("rulebase"), ref(metadata.id(), "nat"),
                 "NAT", dictionary, objects, sections, keys, 0);
         Metadata mapped = inventory == null ? metadata : metadata.withInventoryProvenance(new InventoryProvenance(dictionary.resolved,
-            dictionary.oldest == null ? null : dictionary.oldest.toString()));
+            dictionary.oldest == null ? null : dictionary.oldest.toString(), dictionary.tooOldMissing,
+            dictionary.tooOldAt == null ? null : dictionary.tooOldAt.toString()));
         // A section that spans several API pages is repeated on each page; join those fragments (ids and rule ids stay as mapped).
         List<Section> merged = PolicySnapshot.mergeAdjacent(sections, keys::get);
         Map<String, List<String>> layerSections = new LinkedHashMap<>();
@@ -291,6 +314,7 @@ public final class CheckPointPolicyMapper {
         InventoryObject inventory = node == null && depth < 32 ? dict.inventory(uid) : null;
         if (node == null && inventory == null) {
             objects.put(id, new PolicyObject(id, uid, "unresolved", List.of(), List.of(), "UNRESOLVED"));
+            if (depth < 32) dict.missing(uid);
             return id;
         }
         if (inventory != null) {
@@ -310,7 +334,10 @@ public final class CheckPointPolicyMapper {
             if (stored != null && nativeType.equals(stored.node().path("type").asText(null))) {
                 memberList = stored.node().path("members");
                 dict.used(stored);
-            } else membersUnknown = true;
+            } else {
+                membersUnknown = true;
+                if (depth < 32) dict.missing(uid);
+            }
         }
         List<String> members = texts(memberList).stream().map(member -> object(meta, member, dict, objects, depth + 1)).toList();
         List<String> values = new ArrayList<>();

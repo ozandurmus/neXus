@@ -94,6 +94,16 @@ public final class PolicyInstallMonitoringService {
     public static final String REASON_VIRTUAL_SYSTEM_MEMBERS_DIFFER =
             "Members of the virtual system report different installed policies";
     public static final String REASON_VIRTUAL_SYSTEM_READ_FAILED = "Policy read of this virtual system gave no value: ";
+    /** Starts every reason for a cut policy name that no one package could be tied to. */
+    public static final String REASON_VIRTUAL_SYSTEM_NAME_CUT = "The policy name of this virtual system is cut off";
+    public static final String REASON_NAME_CUT_SEVERAL = REASON_VIRTUAL_SYSTEM_NAME_CUT + " and fits several packages";
+    public static final String REASON_NAME_CUT_NONE =
+            REASON_VIRTUAL_SYSTEM_NAME_CUT + " and fits no package of this virtual system";
+    public static final String REASON_NAME_CUT_NOT_SETTLED = REASON_VIRTUAL_SYSTEM_NAME_CUT
+            + " and the installed policy that the management reports does not settle which package it is";
+    /** Added to the reason of a row whose package name was completed from a cut one. */
+    public static final String NOTE_NAME_CUT_MATCHED =
+            " (the policy name was cut off in the virtual system table and matched to a package by its start)";
     public static final String REASON_NEEDS_UNAPPROVED_READ_GI2 =
             "needs a read not approved yet (GI-2: Panorama commit-all job history read)";
     public static final String REASON_NEEDS_UNAPPROVED_READ_GI3 =
@@ -137,10 +147,16 @@ public final class PolicyInstallMonitoringService {
             Instant observedAt
     ) {}
 
+    /** {@code collectedAt}: when the oldest of the gateway lists was read; null: not known. */
     public record DomainGatewayInventory(
             List<CpObjectInventory.Item> gateways,
-            Map<String, String> linksByObjectUid
-    ) {}
+            Map<String, String> linksByObjectUid,
+            Instant collectedAt
+    ) {
+        public DomainGatewayInventory(List<CpObjectInventory.Item> gateways, Map<String, String> linksByObjectUid) {
+            this(gateways, linksByObjectUid, null);
+        }
+    }
 
     /**
      * What a Check Point virtual system is read from (GI-1): the exact name its gateways report for a VSID
@@ -160,8 +176,23 @@ public final class PolicyInstallMonitoringService {
             Map<String, DevicePolicyInstall> deviceInstalls,
             List<AsaInput> asaGateways,
             List<FortiGateInput> fortinetDevices,
-            VirtualSystems virtualSystems
+            VirtualSystems virtualSystems,
+            /* Every stored package, also outside a narrowed read; null: {@code snapshots} is all of them. */
+            List<PolicySnapshot.Metadata> allPackages
     ) {
+        public StoredEvidence(
+                List<PolicySnapshot.Metadata> snapshots,
+                Map<String, DomainGatewayInventory> cpDomainGateways,
+                Map<String, Instant> packageLastChangeAt,
+                Map<String, DevicePolicyInstall> deviceInstalls,
+                List<AsaInput> asaGateways,
+                List<FortiGateInput> fortinetDevices,
+                VirtualSystems virtualSystems
+        ) {
+            this(snapshots, cpDomainGateways, packageLastChangeAt, deviceInstalls, asaGateways, fortinetDevices,
+                    virtualSystems, null);
+        }
+
         public StoredEvidence(
                 List<PolicySnapshot.Metadata> snapshots,
                 Map<String, DomainGatewayInventory> cpDomainGateways,
@@ -176,9 +207,15 @@ public final class PolicyInstallMonitoringService {
 
     /**
      * One virtual system's read over its members: {@code install} when every reporting member read the same policy,
-     * otherwise the reason why not; {@code neverRead} when no member has any stored read of it.
+     * otherwise the reason why not; {@code neverRead} when no member has any stored read of it. {@code cutName} is set
+     * when every member saw only that start of the name: {@code install} then has no policy name yet.
      */
-    record VirtualSystemRead(DevicePolicyInstall install, String unknownReason, boolean neverRead) {}
+    record VirtualSystemRead(DevicePolicyInstall install, String unknownReason, boolean neverRead, String cutName,
+            Instant newestInstall) {
+        VirtualSystemRead(DevicePolicyInstall install, String unknownReason, boolean neverRead) {
+            this(install, unknownReason, neverRead, null, null);
+        }
+    }
 
     private final TransactionBoundary transactions;
     private final PolicySnapshotRepository snapshotRepository;
@@ -461,11 +498,19 @@ public final class PolicyInstallMonitoringService {
      */
     public List<Map<String, Object>> rowsForPackages(Set<String> packageIds) {
         StoredEvidence all = scopedEvidence.apply(Set.copyOf(packageIds));
+        List<PolicySnapshot.Metadata> everyPackage = allPackages(all);
         List<PolicySnapshot.Metadata> snapshots = (all.snapshots() == null ? List.<PolicySnapshot.Metadata>of() : all.snapshots()).stream()
                 .filter(m -> packageIds.contains(m.id())).toList();
         StoredEvidence narrowed = new StoredEvidence(snapshots, all.cpDomainGateways(), all.packageLastChangeAt(), all.deviceInstalls(),
-                List.of(), List.of(), all.virtualSystems());
+                List.of(), List.of(), all.virtualSystems(), everyPackage);
         return buildRows(narrowed, false);
+    }
+
+    private static List<PolicySnapshot.Metadata> allPackages(StoredEvidence evidence) {
+        if (evidence.allPackages() != null) {
+            return evidence.allPackages();
+        }
+        return evidence.snapshots() == null ? List.of() : evidence.snapshots();
     }
 
     private static boolean matchesSearch(Map<String, Object> row, String needle) {
@@ -488,7 +533,8 @@ public final class PolicyInstallMonitoringService {
             String snapshotVendor = snapshot.vendor() == null ? "" : snapshot.vendor();
             Instant pkgLastChange = lastChanges.get(snapshot.id());
             if ("CP".equalsIgnoreCase(snapshotVendor)) {
-                buildCheckPointRowsForPackage(snapshot, cpDomains, installs, evidence.virtualSystems(), pkgLastChange, masked, rows);
+                buildCheckPointRowsForPackage(snapshot, allPackages(evidence), cpDomains, installs, evidence.virtualSystems(),
+                        pkgLastChange, masked, rows);
             } else if ("PAN".equalsIgnoreCase(snapshotVendor)) {
                 buildPaloAltoRowsForDeviceGroup(snapshot, installs, pkgLastChange, masked, rows);
             }
@@ -599,6 +645,7 @@ public final class PolicyInstallMonitoringService {
 
     private void buildCheckPointRowsForPackage(
             PolicySnapshot.Metadata snapshot,
+            List<PolicySnapshot.Metadata> everyPackage,
             Map<String, DomainGatewayInventory> cpDomains,
             Map<String, DevicePolicyInstall> installs,
             VirtualSystems virtualSystems,
@@ -608,6 +655,10 @@ public final class PolicyInstallMonitoringService {
     ) {
         String domainKey = snapshot.sourceId() + ":" + snapshot.containerId();
         DomainGatewayInventory domainInv = cpDomains.get(domainKey);
+        DomainPackages domain = new DomainPackages(everyPackage.stream()
+                .filter(m -> "CP".equalsIgnoreCase(m.vendor()) && Objects.equals(m.sourceId(), snapshot.sourceId())
+                        && Objects.equals(m.containerId(), snapshot.containerId()))
+                .toList(), domainInv);
         Map<String, PolicySnapshot.Target> targetsByDeviceId = new LinkedHashMap<>();
         Map<String, PolicySnapshot.Target> targetsByName = new LinkedHashMap<>();
         for (PolicySnapshot.Target target : snapshot.targets() == null ? List.<PolicySnapshot.Target>of() : snapshot.targets()) {
@@ -637,7 +688,7 @@ public final class PolicyInstallMonitoringService {
                     }
                     String context = matchedTarget != null && matchedTarget.context() != null ? matchedTarget.context() : "";
                     CheckPointRead read = checkPointRead(snapshot.name(), context, inst.installed(), deviceId, gw.name(),
-                            installs, virtualSystems, pkgLastChange);
+                            installs, virtualSystems, pkgLastChange, domain);
                     DevicePolicyInstall direct = read.install();
                     DerivedStatus derived = read.derived();
                     String targetKey = deviceId != null && !deviceId.isBlank() ? deviceId : gw.uid();
@@ -678,7 +729,7 @@ public final class PolicyInstallMonitoringService {
             }
             Boolean mgmtClaimed = isManagementClaimedInstalled(target.syncStatus());
             CheckPointRead read = checkPointRead(snapshot.name(), context, mgmtClaimed, deviceId, target.name(),
-                    installs, virtualSystems, pkgLastChange);
+                    installs, virtualSystems, pkgLastChange, domain);
             DevicePolicyInstall direct = read.install();
             DerivedStatus derived = read.derived();
             String targetKey = deviceId != null ? deviceId : (target.name() == null ? "unknown" : target.name());
@@ -712,7 +763,8 @@ public final class PolicyInstallMonitoringService {
      * (the rule of {@code VirtualSystemTie}, PO 2026-12-26).
      */
     private static CheckPointRead checkPointRead(String packageName, String context, Boolean claimed, String deviceId,
-            String targetName, Map<String, DevicePolicyInstall> installs, VirtualSystems virtualSystems, Instant lastChange) {
+            String targetName, Map<String, DevicePolicyInstall> installs, VirtualSystems virtualSystems, Instant lastChange,
+            DomainPackages domain) {
         boolean virtualSystem = requiresCheckPointPerVsRead(context)
                 || virtualSystems != null && targetName != null
                         && (deviceId == null || !virtualSystems.devicesWithInventory().contains(deviceId))
@@ -722,6 +774,18 @@ public final class PolicyInstallMonitoringService {
             return new CheckPointRead(direct, deriveCheckPointState(packageName, context, claimed, direct, lastChange));
         }
         VirtualSystemRead read = virtualSystemRead(targetName, virtualSystems);
+        if (read.cutName() != null) {
+            CutNameMatch match = domain.match(targetName, read.cutName(), read.newestInstall());
+            if (match.packageName() == null) {
+                return new CheckPointRead(null, new DerivedStatus(STATE_UNKNOWN, null, match.unknownReason()));
+            }
+            DevicePolicyInstall cut = read.install();
+            DevicePolicyInstall matched = new DevicePolicyInstall(cut.deviceId(), Optional.of(match.packageName()),
+                    cut.installedAtText(), cut.installedAt(), cut.sourceRead(), cut.observedAt());
+            DerivedStatus derived = deriveCheckPointState(packageName, "", claimed, matched, lastChange);
+            return new CheckPointRead(matched,
+                    new DerivedStatus(derived.state(), derived.haParity(), derived.reason() + NOTE_NAME_CUT_MATCHED));
+        }
         if (read.unknownReason() == null) {
             return new CheckPointRead(read.install(), deriveCheckPointState(packageName, "", claimed, read.install(), lastChange));
         }
@@ -756,20 +820,86 @@ public final class PolicyInstallMonitoringService {
                     + " of " + members.size() + " members", false);
         }
         for (VirtualSystemPolicyInstall read : reads) {
-            if (read.policyName().isEmpty()) {
+            if (read.policyName().isEmpty() && read.cutPolicyName().isEmpty()) {
                 return new VirtualSystemRead(null,
                         REASON_VIRTUAL_SYSTEM_READ_FAILED + read.unknownReason().orElse("no policy name"), false);
             }
         }
-        if (reads.stream().map(r -> r.policyName().orElseThrow().trim()).distinct().count() != 1) {
+        // Every member must show the same full name, the same cut start, or a full name that the cut start fits.
+        List<String> fullNames = reads.stream().flatMap(r -> r.policyName().stream()).map(String::trim).distinct().toList();
+        List<String> cutNames = reads.stream().filter(r -> r.policyName().isEmpty())
+                .flatMap(r -> r.cutPolicyName().stream()).distinct().toList();
+        if (fullNames.size() > 1 || cutNames.size() > 1
+                || !fullNames.isEmpty() && !cutNames.isEmpty() && !completes(fullNames.get(0), cutNames.get(0))) {
             return new VirtualSystemRead(null, REASON_VIRTUAL_SYSTEM_MEMBERS_DIFFER, false);
         }
         VirtualSystemPolicyInstall oldest = reads.stream().allMatch(r -> r.installedAt().isPresent())
                 ? reads.stream().min(Comparator.comparing((VirtualSystemPolicyInstall r) -> r.installedAt().orElseThrow())).orElseThrow()
                 : reads.stream().filter(r -> r.installedAt().isEmpty()).findFirst().orElseThrow();
         Optional<Instant> observed = reads.stream().flatMap(r -> r.observedAt().stream()).min(Comparator.naturalOrder());
-        return new VirtualSystemRead(new DevicePolicyInstall(members.get(0), oldest.policyName(), oldest.installedAtText(),
-                oldest.installedAt(), "cp_cpstat_policy_vs", observed), null, false);
+        DevicePolicyInstall install = new DevicePolicyInstall(members.get(0), fullNames.stream().findFirst(),
+                oldest.installedAtText(), oldest.installedAt(), "cp_cpstat_policy_vs", observed);
+        if (!fullNames.isEmpty()) {
+            return new VirtualSystemRead(install, null, false);
+        }
+        Instant newest = reads.stream().flatMap(r -> r.installedAt().stream()).max(Comparator.naturalOrder()).orElse(null);
+        return new VirtualSystemRead(install, null, false, cutNames.get(0), newest);
+    }
+
+    private static boolean completes(String fullName, String cutName) {
+        return fullName.length() > cutName.length() && fullName.startsWith(cutName);
+    }
+
+    /** The package a cut name stands for, or why none is named. */
+    private record CutNameMatch(String packageName, String unknownReason) {}
+
+    /** Every stored package of one management domain and its gateway list: what a cut policy name is completed from. */
+    private record DomainPackages(List<PolicySnapshot.Metadata> packages, DomainGatewayInventory inventory) {
+
+        /**
+         * Candidates are the packages whose name the cut start fits and that target this virtual system (by its exact
+         * name, or all targets) or that the gateway list names as installed on it. An installed policy named there must be
+         * exactly one and one of the candidates; among several candidates it decides only when the list was read at or
+         * after the newest install time, because an older list cannot speak for a later install. Without it only a single
+         * candidate counts.
+         */
+        CutNameMatch match(String virtualSystem, String cutName, Instant newestInstall) {
+            Set<String> installed = new HashSet<>();
+            if (inventory != null && inventory.gateways() != null) {
+                for (CpObjectInventory.Item gateway : inventory.gateways()) {
+                    if (virtualSystem.equals(gateway.name())) {
+                        gateway.policyInstallations().stream()
+                                .filter(i -> Boolean.TRUE.equals(i.installed()) && !i.policyName().isBlank())
+                                .forEach(i -> installed.add(i.policyName()));
+                    }
+                }
+            }
+            Set<String> candidates = new HashSet<>();
+            for (PolicySnapshot.Metadata pkg : packages) {
+                if (pkg.name() == null || !completes(pkg.name(), cutName)) {
+                    continue;
+                }
+                boolean targeted = pkg.targets() != null && pkg.targets().stream()
+                        .anyMatch(t -> virtualSystem.equals(t.name()) || "ALL".equals(t.name()));
+                if (targeted || installed.contains(pkg.name())) {
+                    candidates.add(pkg.name());
+                }
+            }
+            if (candidates.isEmpty()) {
+                return new CutNameMatch(null, REASON_NAME_CUT_NONE);
+            }
+            if (installed.isEmpty()) {
+                return candidates.size() == 1
+                        ? new CutNameMatch(candidates.iterator().next(), null)
+                        : new CutNameMatch(null, REASON_NAME_CUT_SEVERAL);
+            }
+            String reported = installed.size() == 1 ? installed.iterator().next() : null;
+            boolean current = inventory.collectedAt() != null && newestInstall != null
+                    && !inventory.collectedAt().isBefore(newestInstall);
+            return reported != null && candidates.contains(reported) && (candidates.size() == 1 || current)
+                    ? new CutNameMatch(reported, null)
+                    : new CutNameMatch(null, REASON_NAME_CUT_NOT_SETTLED);
+        }
     }
 
     private static Boolean isManagementClaimedInstalled(String syncStatus) {
@@ -935,9 +1065,11 @@ public final class PolicyInstallMonitoringService {
     /** {@code onlyPackages == null}: everything the P1 screen shows; otherwise the Check Point / Palo Alto packages named only. */
     private StoredEvidence load(Set<String> onlyPackages) {
         List<PolicySnapshot.Metadata> snapshots = new ArrayList<>();
+        List<PolicySnapshot.Metadata> everyPackage = new ArrayList<>();
         for (String json : snapshotRepository.catalog()) {
             try {
                 PolicySnapshot.Metadata parsed = mapper.readValue(json, PolicySnapshot.Metadata.class);
+                everyPackage.add(parsed);
                 if (onlyPackages == null || onlyPackages.contains(parsed.id())) {
                     snapshots.add(parsed);
                 }
@@ -951,11 +1083,18 @@ public final class PolicyInstallMonitoringService {
                 String domainKey = m.sourceId() + ":" + m.containerId();
                 if (!cpDomains.containsKey(domainKey)) {
                     List<CpObjectInventory.Item> gateways = new ArrayList<>();
+                    List<Instant> listsReadAt = new ArrayList<>();
+                    boolean ageKnown = true;
                     for (String invJson : snapshotRepository.inventories(m.sourceId(), m.containerId())) {
                         try {
                             CpObjectInventory inv = mapper.readValue(invJson, CpObjectInventory.class);
                             if ("gateways-and-servers".equals(inv.type()) && inv.objects() != null) {
                                 gateways.addAll(inv.objects());
+                                Instant readAt = parsedInstant(inv.collectedAt());
+                                ageKnown &= readAt != null;
+                                if (readAt != null) {
+                                    listsReadAt.add(readAt);
+                                }
                             }
                         } catch (IOException ignored) {
                         }
@@ -969,7 +1108,8 @@ public final class PolicyInstallMonitoringService {
                             links.putIfAbsent(link.name(), link.deviceId());
                         }
                     }
-                    cpDomains.put(domainKey, new DomainGatewayInventory(gateways, links));
+                    cpDomains.put(domainKey, new DomainGatewayInventory(gateways, links,
+                            ageKnown ? listsReadAt.stream().min(Comparator.naturalOrder()).orElse(null) : null));
                 }
             }
         }
@@ -1070,9 +1210,21 @@ public final class PolicyInstallMonitoringService {
                     installs,
                     asaGateways,
                     fortinetDevices,
-                    virtualSystems
+                    virtualSystems,
+                    everyPackage
             );
         });
+    }
+
+    private static Instant parsedInstant(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        try {
+            return Instant.parse(text);
+        } catch (java.time.format.DateTimeParseException unreadable) {
+            return null;
+        }
     }
 
     private static Instant toInstant(Object raw) {

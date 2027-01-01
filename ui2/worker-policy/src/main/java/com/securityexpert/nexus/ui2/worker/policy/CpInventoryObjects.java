@@ -38,7 +38,8 @@ final class CpInventoryObjects {
     /** One retained object; members and values in their stored order. */
     private record Entry(String uid, String name, String type, List<String> members, List<String> values,
             PolicySchedule schedule, Instant collectedAt, CpObjectInventory.GatewayAddresses gateway) {}
-    private record Domain(Map<String, Entry> objects, Set<String> ambiguous) {
+    /** {@code tooOld}: the newest collection time among the documents dropped for their age, null when none was. */
+    private record Domain(Map<String, Entry> objects, Set<String> ambiguous, Instant tooOld, boolean unreadable) {
         int size() { return objects.size(); }
     }
 
@@ -81,7 +82,24 @@ final class CpInventoryObjects {
 
     /** The lookup for one policy's domain (container reference). */
     CheckPointPolicyMapper.InventoryLookup forDomain(String container) {
-        return uid -> find(container, uid);
+        return new CheckPointPolicyMapper.InventoryLookup() {
+            @Override public CheckPointPolicyMapper.InventoryObject find(String uid) {
+                return CpInventoryObjects.this.find(container, uid);
+            }
+            @Override public Instant tooOld(String uid) { return CpInventoryObjects.this.tooOld(container); }
+        };
+    }
+
+    /** See {@link CheckPointPolicyMapper.InventoryLookup#tooOld}; null when the policy's own domain could not be read. */
+    synchronized Instant tooOld(String container) {
+        Domain own = domain(container, container);
+        if (own.unreadable()) return null;
+        Instant at = own.tooOld();
+        if (globalDomain != null && !globalDomain.isEmpty() && !globalDomain.equals(container)) {
+            Instant global = domain(globalDomain, container).tooOld();
+            if (global != null && (at == null || global.isAfter(at))) at = global;
+        }
+        return at;
     }
 
     synchronized CheckPointPolicyMapper.InventoryObject find(String container, String uid) {
@@ -144,13 +162,18 @@ final class CpInventoryObjects {
         Map<String, Entry> objects = new HashMap<>();
         Set<String> ambiguous = new HashSet<>();
         int types = 0, rejected = 0;
+        Instant[] tooOld = new Instant[1];
         Instant notBefore = clock.get().minus(CheckPointPolicyMapper.INVENTORY_MAX_AGE);
         try {
             int[] counts = new int[2];
             repository.readInventories(sourceId, container, document -> {
                 if (NOT_A_SOURCE.contains(document.objectType())) return;
                 // An inventory already too old for any snapshot of this run is not decoded at all.
-                if (document.collectedAt() == null || document.collectedAt().isBefore(notBefore)) { counts[1]++; return; }
+                if (document.collectedAt() == null) { counts[1]++; return; }
+                if (document.collectedAt().isBefore(notBefore)) {
+                    if (tooOld[0] == null || document.collectedAt().isAfter(tooOld[0])) tooOld[0] = document.collectedAt();
+                    counts[1]++; return;
+                }
                 List<Entry> parsed = parse(document, container);
                 if (parsed == null) { counts[1]++; return; }
                 counts[0]++;
@@ -170,7 +193,7 @@ final class CpInventoryObjects {
             + " ambiguous=" + ambiguous.size();
         com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note", note);
         System.getLogger(CpInventoryObjects.class.getName()).log(System.Logger.Level.INFO, note);
-        return new Domain(objects, ambiguous);
+        return new Domain(objects, ambiguous, rejected < 0 ? null : tooOld[0], rejected < 0);
     }
 
     /** The type's projected objects, or null when this document must not be used (incomplete, foreign, unreadable). */
