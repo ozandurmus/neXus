@@ -201,7 +201,7 @@ replica would double them.
 - **Real.** The answers are CLASS 2, "local-only": hostnames, addresses, serials, topology, rules. The receiving system
   becomes a second place that holds them and must be protected like Overwatch. Choosing it needs a reason and is audited.
 - The choice belongs to the account; no request can change it, and if it cannot be read the request is refused. Changing
-  masked to real revokes the account's keys. AI agents keep to the AIView rule of `AGENTS.md`: masked accounts only.
+  masked to real revokes the account's keys. AI agents: the choice on the account decides (Amendment B-2027-01-01).
 
 ## 7. Records: every request
 
@@ -361,3 +361,13 @@ checked in lane 5: <https://doc.traefik.io/traefik/reference/install-configurati
 7. **Keys stay.** Adding or taking away a feature revokes no key. (Masked to real still does, section 6.)
 8. **A feature closes routes, not facts.** An answer of one feature can carry facts that another feature also shows. No field is cut
    for that; `READ_ONLY_API_ACCOUNT_FEATURES_DELIVERY_NOTE_2026_12_30.md` lists them for the Product Owner to decide.
+
+## Amendment B-2027-01-01: the choice made on the account is the permission
+
+`FROZEN` -- PO APPROVED 2027-01-01: "API tarafında ben user yaratıyorsam ve canlı veri seçiyorsam izin vardır seçmiyorsam yoktur
+kafana göre ek kısıt uygulama" ("On the API side, if I create a user and choose live data, there is permission; if I do not choose
+it, there is none; do not apply extra restrictions of your own").
+
+When the account is set to real names, its key may be used with real names by whoever holds it, an AI agent included; no second
+approval is asked. When it is set to masked, the answers are masked. This is an exception under `AGENTS.md`, "Product Owner
+exceptions", for the API port only.
