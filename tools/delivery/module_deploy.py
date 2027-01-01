@@ -74,6 +74,22 @@ RULE_JOB_IN_RUN_SQL = ("select count(*) from rule_change_job where state='RUNNIN
                        "(state='WAITING_FOR_PERSON' and state_reason='WAITING_FOR_VALIDATION_ANSWER')")
 RULE_JOB_WAIT_LIMIT_S = 45 * 60
 RULE_JOB_POLL_S = 30
+# A rollout that replaces `service` first waits for running Splunk questions (PO 2027-01-01: at most 10 minutes). The
+# service holds their number in memory (SplunkRunSlots); every question writes one audit row before it is sent and one with
+# its end, so the open ones are counted from those rows. Rows from before the running service container started belong to
+# a process that is gone, and a question whose end row was lost is forgotten after 3 hours. Only a count leaves the database.
+LOG_QUESTIONS_SQL = """
+select coalesce(sum(greatest(n, 0)), 0) from (
+  select count(*) filter (where action_id ~ '^splunk_(rule_)?search_started ')
+       - count(*) filter (where action_id ~ '^splunk_(rule_)?search_(done|partial|failed|cancelled) ') as n
+  from audit_log
+  where table_name = 'splunk_setting' and row_pk = 'splunk'
+    and occurred_at > greatest(now() - interval '3 hours', timestamptz '{since}')
+  group by actor_fingerprint, split_part(action_id, '_search_', 1)
+) per_person
+"""
+LOG_QUESTION_WAIT_LIMIT_S = 10 * 60
+LOG_QUESTION_POLL_S = 15
 _print_lock = threading.Lock()
 
 
@@ -118,9 +134,9 @@ def run(*args, input=None, timeout=660):
     return result.stdout.strip()
 
 
-def query(sql):
+def query(sql, **limits):
     command = 'psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-$POSTGRESQL_USER}" -d ui2 -Atc ' + shlex.quote(sql)
-    return run("kubectl", "-n", "ui2", "exec", "ui2-db-0", "--", "sh", "-c", command)
+    return run("kubectl", "-n", "ui2", "exec", "ui2-db-0", "--", "sh", "-c", command, **limits)
 
 
 def literal(value):
@@ -136,27 +152,54 @@ def rule_jobs_in_run():
     return int(value) if value.isdigit() else None
 
 
-def wait_for_rule_jobs(sleep=time.sleep, clock=time.monotonic):
-    """Hold the rollout while a rule change job is in a run, at most RULE_JOB_WAIT_LIMIT_S; never refuses the release.
+def log_questions_running():
+    """How many Splunk questions the running service still works on, or None when that is unreadable."""
+    try:
+        started = run("kubectl", "-n", "ui2", "get", "pods", "-l",
+                      "app.kubernetes.io/part-of=nexus-ui2,app.kubernetes.io/component=service", "-o",
+                      "jsonpath={.items[*].status.containerStatuses[*].state.running.startedAt}", timeout=30).split()
+        if not started:
+            return 0  # no service process runs, so no question does
+        if not all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value) for value in started):
+            return None
+        value = query(LOG_QUESTIONS_SQL.replace("{since}", min(started)), timeout=30)
+    except Blocked:
+        return None
+    return int(value) if value.isdigit() else None
+
+
+def hold_rollout(read, subject, tag, held, still, unreadable, limit, poll, sleep, clock):
+    """Hold the rollout while `read` counts something that is running, at most `limit` seconds; never refuses the release.
 
     The first line starts with "Module waiting" so hosta_deploy.sh does not count the wait against its time limit; it
-    forwards the "rule change" lines to the ship log at the end. The `change` drain barrier still follows."""
+    forwards these lines to the deploy log at the end. None from `read` is unreadable: the rollout goes on."""
     started = clock()
-    count = rule_jobs_in_run()
+    count = read()
     if count:
-        print("Module waiting for rule change: %d job(s) in a run; rollout held, at most %d min"
-              % (count, RULE_JOB_WAIT_LIMIT_S // 60), flush=True)
+        print("Module waiting for %s: %s; rollout held, at most %d min" % (subject, held % count, limit // 60),
+              flush=True)
     while count:
-        if clock() - started >= RULE_JOB_WAIT_LIMIT_S:
-            print("ALERT rule-change: %d job(s) still in a run after %d min; rollout goes on"
-                  % (count, RULE_JOB_WAIT_LIMIT_S // 60), flush=True)
+        if clock() - started >= limit:
+            print("ALERT %s: %s after %d min; rollout goes on" % (tag, still % count, limit // 60), flush=True)
             return
-        sleep(RULE_JOB_POLL_S)
-        count = rule_jobs_in_run()
+        sleep(max(0, min(poll, limit - (clock() - started))))
+        count = read()
         if count == 0:
-            print("WAIT rule-change: ended after %d s; rollout goes on" % round(clock() - started), flush=True)
+            print("WAIT %s: ended after %d s; rollout goes on" % (tag, round(clock() - started)), flush=True)
     if count is None:
-        print("ALERT rule-change: job state unreadable; rollout goes on without waiting", flush=True)
+        print("ALERT %s: %s unreadable; rollout goes on without waiting" % (tag, unreadable), flush=True)
+
+
+def wait_for_rule_jobs(sleep=time.sleep, clock=time.monotonic):
+    """Wait for rule change jobs that are in a run. The `change` drain barrier still follows."""
+    hold_rollout(rule_jobs_in_run, "rule change", "rule-change", "%d job(s) in a run", "%d job(s) still in a run",
+                 "job state", RULE_JOB_WAIT_LIMIT_S, RULE_JOB_POLL_S, sleep, clock)
+
+
+def wait_for_log_questions(sleep=time.sleep, clock=time.monotonic):
+    """Wait for running Splunk questions: replacing the service ends them and the person gets nothing."""
+    hold_rollout(log_questions_running, "log question", "log-question", "%d running", "%d still running",
+                 "running state", LOG_QUESTION_WAIT_LIMIT_S, LOG_QUESTION_POLL_S, sleep, clock)
 
 
 def audit(snapshot):
@@ -1419,6 +1462,9 @@ def main():
         for index, step in enumerate(steps):
             if stopped:
                 break
+            # Right before the service is replaced, not earlier: a question can start while another module drains.
+            if "service" in step and not args.rollback:
+                wait_for_log_questions()
             run_e2e = e2e_after_step(index, len(steps), e2e_mode)
             if len(step) > 1:
                 # Resolve every image before any member starts (a missing rollback digest must change nothing).

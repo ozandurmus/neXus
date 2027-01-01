@@ -31,3 +31,26 @@ read-only and returns a count only. "In a run" means state `RUNNING`, or `WAITIN
   ownership; the pod's `terminationGracePeriodSeconds` is 900 s. It does not end the run cleanly. A pod stopped
   outside the drain barrier (manual delete, node restart) therefore kills a run that needs longer than about 14
   minutes, and a validation wait can be longer. Nothing was changed there.
+
+## A running Splunk question (G3095, Product Owner 2027-01-01: at most 10 minutes)
+
+A forward rollout whose targets include `service` asks right before the service is replaced whether a Splunk question is
+running (`wait_for_log_questions`, the same hold as above, `hold_rollout`).
+
+| Answer | Rollout | Deploy log lines |
+|---|---|---|
+| 0 | goes on | nothing |
+| 1 or more | asks again every 15 s, at most 10 min | `Module waiting for log question: ...`, then `WAIT log-question: ...` |
+| still 1 or more after 10 min | goes on | `ALERT log-question: ...` |
+| unreadable | goes on | `ALERT log-question: running state unreadable ...` |
+
+- **How the number is read.** The service holds it in memory only. Every question already writes an audit row before it
+  is sent and one with its end, so the deploy counts the start rows without an end row, per person and kind, read-only.
+  A count is all that is returned. No new table, column or endpoint, and no change of the service.
+- **A killed service.** Only rows written since the running service container started are counted, so a question that
+  died with its process delays nothing. An end row that could not be written is forgotten after 3 hours; until then one
+  release waits at most the 10 minutes.
+- A question started during the last seconds before the replacement is not seen. A rollback does not wait.
+- `hosta_deploy.sh` forwards the lines. The ship log and the runner log do not show them yet:
+  `standalone_orchestrate.py` and `ops/ship-runner.sh` forward the `rule-change` lines only.
+
