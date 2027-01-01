@@ -84,6 +84,9 @@ class AuditCoverageCompletenessTest {
             Map.entry("policy_counter_sample", Set.of("tr_audit_policy_counter_sample", "tr_audit_policy_counter_sample_delete")),
             // V411 Policy Insights S4 insight counts: statement-level, count-only audit of the write-once headers (one audit_log row per policy and statement)
             Map.entry("policy_insight_count_collection", Set.of("tr_audit_policy_insight_count_collection")),
+            // V507 Monthly risky rules: statement-level, count-only audit of the month headers (one audit_log row per policy and statement), never a rule name
+            Map.entry("policy_risky_month", Set.of("tr_audit_policy_risky_month_insert", "tr_audit_policy_risky_month_update",
+                    "tr_audit_policy_risky_month_delete")),
             // V283: operator reclassification of a template in a DRAFT catalog version (insert-only record)
             Map.entry("log_template_reclassification", Set.of("tr_audit_log_template_reclassification")),
             // event trigger claim column and settings: the kill-switch rows, changed only through the audited security_admin path
@@ -159,6 +162,8 @@ class AuditCoverageCompletenessTest {
             Map.entry("policy_insight_count", "V411: write-once count rows of a policy_insight_count_collection header, written only in the "
                     + "same audited transaction as their header (tr_audit_policy_insight_count_collection) and removed only by its cascade; "
                     + "counts and closed words, never operator-written"),
+            Map.entry("policy_risky_month_rule", "V507: rule rows of a policy_risky_month header, collected facts written and removed only in "
+                    + "the same audited transaction as their header (tr_audit_policy_risky_month_*) or by its cascade; never operator-written"),
             Map.entry("switch_read_run", "V442: collected answers of a switch read job, never operator-written; the jobs row is audited"),
             Map.entry("switch_read_row", "V442: collected answers of a switch read job, never operator-written; the jobs row is audited"),
             Map.entry("switch_vrf", "V442: collected answers of a switch read job, never operator-written; the jobs row is audited"),

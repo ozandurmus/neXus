@@ -212,7 +212,6 @@ class AiviewRawVersusMaskedSweepTest {
     @BeforeAll
     static void bootAndSeed() throws Exception {
         fixture = Ui2PostgresFixture.createAndMigrate("aiview_sweep");
-        com.securityexpert.nexus.ui2.integration.support.RiskyMonthSchema.apply(fixture);
         work = Files.createTempDirectory("ui2-aiview-sweep-");
         byte[] storeKey = new byte[32];
         RANDOM.nextBytes(storeKey);

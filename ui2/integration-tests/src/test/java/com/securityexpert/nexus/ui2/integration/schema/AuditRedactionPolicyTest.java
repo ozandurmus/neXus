@@ -1215,6 +1215,11 @@ class AuditRedactionPolicyTest {
             "policy_target_binding.context", 2,
             // Counter samples (S7): digests of a rule key (rule text for a rule without a uuid) and of the counter target reference; tier 2 per the migration.
             "policy_counter_sample.rule_key", 2, "policy_counter_sample.target_ref", 2,
+            // V507 monthly risky rules: rule keys (rule text for a rule without a uuid), rule, section and object names.
+            "policy_risky_month_rule.match_key", 2, "policy_risky_month_rule.rule_key", 2,
+            "policy_risky_month_rule.rule_uid", 2, "policy_risky_month_rule.rule_name", 2,
+            "policy_risky_month_rule.section_name", 2, "policy_risky_month_rule.source_names", 2,
+            "policy_risky_month_rule.destination_names", 2, "policy_risky_month_rule.service_names", 2,
             // V229: a firewall's virtual-system reference and its zone names.
             "pan_vsys_zone_set.vsys", 2, "pan_vsys_zone_set.zone_names", 2,
             // V252: static route R0 preview -- target prefix, next hop, representative host, before path and both command plans.

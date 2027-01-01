@@ -168,3 +168,5 @@ api_account	platform-shared	OWNED	service	V502; granted through the module grant
 api_account_key	platform-shared	OWNED	service	V502; granted through the module grant function; their keys, digest only; the service updates the revocation columns only
 api_account_key_address	platform-shared	OWNED	service	V504; granted through the module grant function; the first use of a key from an address
 api_account_usage	platform-shared	OWNED	service	V504; granted through the module grant function; one row per request on the read-only API port; no update and no delete
+policy_risky_month	policy	OWNED	service	V507: month headers of the monthly risky rules, written by the service writer tick and read by the report routes; granted by its migration and the module grant function
+policy_risky_month_rule	policy	OWNED	service	V507: the listed rules of a month header, written in the same transaction; granted by its migration and the module grant function

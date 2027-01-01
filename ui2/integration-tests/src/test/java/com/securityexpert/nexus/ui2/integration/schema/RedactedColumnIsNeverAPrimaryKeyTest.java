@@ -40,7 +40,10 @@ class RedactedColumnIsNeverAPrimaryKeyTest {
      * {@code trg_audit_*} row trigger, so the exemption cannot outlive its reason.
      */
     private static final Set<String> COUNT_ONLY_AUDITED_KEY_COLUMNS = Set.of(
-            "policy_counter_sample.rule_key", "policy_counter_sample.target_ref");
+            "policy_counter_sample.rule_key", "policy_counter_sample.target_ref",
+            // V507 monthly risky rules: the month's rule rows are keyed by the rule key (plus the rule id when not unique). The table has
+            // no audit trigger at all; its header table is audited by statement-level, count-only triggers whose row_pk is the policy id.
+            "policy_risky_month_rule.match_key");
 
     private static Ui2PostgresFixture fixture;
 

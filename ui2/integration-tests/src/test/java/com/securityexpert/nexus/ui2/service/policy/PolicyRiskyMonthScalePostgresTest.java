@@ -3,7 +3,6 @@ package com.securityexpert.nexus.ui2.service.policy;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.securityexpert.nexus.ui2.integration.support.RiskyMonthSchema;
 import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
 import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
@@ -43,7 +42,6 @@ class PolicyRiskyMonthScalePostgresTest {
 
     @BeforeAll static void create() {
         fixture = Ui2PostgresFixture.createAndMigrate("policy_risky_month_scale");
-        RiskyMonthSchema.apply(fixture);
         tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
     }
     @AfterAll static void drop() { if (fixture != null) fixture.close(); }

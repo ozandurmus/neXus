@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.securityexpert.nexus.ui2.integration.support.RiskyMonthSchema;
 import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
 import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
@@ -19,8 +18,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
@@ -51,8 +48,6 @@ class PolicyRiskyMonthPostgresTest {
 
     @BeforeAll static void create() {
         fixture = Ui2PostgresFixture.createAndMigrate("policy_risky_month");
-        RiskyMonthSchema.apply(fixture);
-        RiskyMonthSchema.apply(fixture); // repeatable
         tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
     }
     @AfterAll static void drop() { if (fixture != null) fixture.close(); }
@@ -226,11 +221,5 @@ class PolicyRiskyMonthPostgresTest {
     private static PolicyRiskyMonthWriter writer(Clock clock) {
         return new PolicyRiskyMonthWriter(PolicyRiskyMonthWriter.Store.of(new PolicyRiskyMonthRepository(tx)),
             PolicyRiskyMonthWriter.Engine.of(query()), new PolicyBackgroundLock(), clock);
-    }
-
-    @Test void theDesignNoteHoldsTheSameSql() throws Exception {
-        String note = Files.readString(Path.of("..", "..", "docs", "design", "MONTHLY_RISKY_RULES_2027_01_01.md"));
-        int start = note.indexOf("```sql\n") + 7;
-        assertEquals(RiskyMonthSchema.sql().strip(), note.substring(start, note.indexOf("\n```", start)).strip());
     }
 }
