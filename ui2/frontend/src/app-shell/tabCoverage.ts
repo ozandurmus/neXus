@@ -19,7 +19,7 @@ export interface TabCoverageRow {
   readonly onEntityPage?: boolean;
 }
 export const TAB_COVERAGE: readonly TabCoverageRow[] = [
-  { screen: "reports", tabList: "Reports sections", labels: ["Catalog", "Run & preview", "History", "Tufin query", "Splunk search"] },
+  { screen: "reports", tabList: "Reports sections", labels: ["Catalog", "Run & preview", "History", "Tufin query", "Splunk search", "Monthly risky rules", "Rule cleanup"] },
   { screen: "inventory", tabList: "Lifecycle view", labels: ["Fleet", "Catalog", "Vulnerabilities", "Recent upgrades"],
     href: "/m/inventory/lifecycle", query: "screen=inventory&view=lifecycle", heading: "Lifecycle and security" },
   { screen: "inventory", tabList: "Labels sections", labels: ["Firewalls", "Policies", "Networks", "Groups and labels"],
