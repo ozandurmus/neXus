@@ -79,6 +79,9 @@ export interface RuleActivityRun {
   readonly shortened: boolean;
   readonly total: number;
   readonly rows: readonly RuleAccessRow[];
+  /** The day rows the narrowing analysis can read; null when they are not available, then {@code logNote} says why. */
+  readonly logRows?: number | null;
+  readonly logNote?: string | null;
 }
 
 export interface RuleActivityState {
@@ -100,9 +103,9 @@ export const askRuleActivity = (policy: string, ruleId: string, from?: string) =
 export const cancelRuleActivity = (policy: string, runId: string) =>
   apiCall<RuleActivityRun>(`${base(policy)}/cancel`, "POST", { runId });
 
-/** The CSV of a finished question; a large file may take minutes. */
-export async function fetchRuleActivityCsv(policy: string, runId: string): Promise<string> {
-  const response = await fetchWithTimeout(`${base(policy)}.csv?runId=${encodeURIComponent(runId)}`,
+/** The CSV of a finished question, with {@code log} its day rows for the analysis; a large file may take minutes. */
+export async function fetchRuleActivityCsv(policy: string, runId: string, kind?: "log"): Promise<string> {
+  const response = await fetchWithTimeout(`${base(policy)}.csv?runId=${encodeURIComponent(runId)}${kind ? `&kind=${kind}` : ""}`,
     { method: "GET", credentials: "include" }, 300_000);
   if (!response.ok) throw { status: response.status };
   return response.text();

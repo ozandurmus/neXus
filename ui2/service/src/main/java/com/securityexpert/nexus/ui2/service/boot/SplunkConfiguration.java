@@ -95,9 +95,8 @@ public class SplunkConfiguration {
 
     @Bean(destroyMethod = "close")
     public PolicySplunkLogService policySplunkLogService(SplunkConnection connection,
-            TransactionBoundary transactionBoundary, SplunkRunSlots slots, ObjectProvider<RuleTrafficStart> starts) {
-        return new PolicySplunkLogService(connection, new JooqSplunkSearchLog(transactionBoundary), slots,
-                lastInstall(starts));
+            TransactionBoundary transactionBoundary, SplunkRunSlots slots) {
+        return new PolicySplunkLogService(connection, new JooqSplunkSearchLog(transactionBoundary), slots);
     }
 
     @Bean(destroyMethod = "close")

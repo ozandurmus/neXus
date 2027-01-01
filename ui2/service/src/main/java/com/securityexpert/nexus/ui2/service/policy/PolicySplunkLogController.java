@@ -25,16 +25,15 @@ import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 
 /**
  * "Ask Splunk for this rule": who may upload a log for a policy may ask for the traffic of one of its rules; never the
- * replay viewer. The browser sends the policy, the rule id and the period (a number of days, or since the last
- * install); no search text and no UID.
+ * replay viewer. The browser sends the policy, the rule id and the period (a number of days); no search text and
+ * no UID.
  */
 @RestController
 public final class PolicySplunkLogController {
 
     static final String PATH = "/api/v2/policy/policies/{id}/splunk-log";
 
-    /** {@code days}, or {@code sinceInstall} with an optional {@code from} for an unknown or an older known install. */
-    public record AskRequest(String ruleId, Integer days, Boolean sinceInstall, String from) {
+    public record AskRequest(String ruleId, Integer days) {
     }
 
     public record CancelRequest(String runId) {
@@ -59,16 +58,8 @@ public final class PolicySplunkLogController {
     @PostMapping(PATH)
     public ResponseEntity<Map<String, Object>> ask(@PathVariable String id, @RequestBody AskRequest body,
             HttpServletRequest request) {
-        return ofPolicy(id, request, (actor, snapshot) -> {
-            if (!Boolean.TRUE.equals(body.sinceInstall())) {
-                return service.start(actor, snapshot, body.ruleId(), body.days() == null ? 0 : body.days());
-            }
-            if (body.days() != null) {
-                throw new PolicySplunkLogService.Refusal(400, "PERIOD_INVALID",
-                        "Choose a number of days or the time since the last install, not both.");
-            }
-            return service.startSinceInstall(actor, snapshot, body.ruleId(), body.from());
-        });
+        return ofPolicy(id, request, (actor, snapshot) ->
+                service.start(actor, snapshot, body.ruleId(), body.days() == null ? 0 : body.days()));
     }
 
     @PostMapping(PATH + "/cancel")
