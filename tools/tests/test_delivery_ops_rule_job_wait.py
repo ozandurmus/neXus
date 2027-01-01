@@ -1,5 +1,7 @@
 """G3062: a rollout that includes `change` waits while a rule change job is in a run (module_deploy.wait_for_rule_jobs),
-and the wait's lines reach the ship log and the ship runner's log."""
+and the wait's lines reach the ship log and the ship runner's log.
+
+G3095: the same hold for running Splunk questions before `service` is replaced (module_deploy.wait_for_log_questions)."""
 from __future__ import annotations
 
 import re
@@ -79,6 +81,7 @@ def test_the_query_is_a_count_of_running_jobs_and_in_run_waits_only():
 def test_only_a_forward_rollout_of_change_waits_and_before_any_replacement(monkeypatch, tmp_path, targets, extra, waits):
     events = []
     monkeypatch.setattr(deploy, "wait_for_rule_jobs", lambda: events.append("wait"))
+    monkeypatch.setattr(deploy, "wait_for_log_questions", lambda: None)
     monkeypatch.setattr(deploy, "replace", lambda target, *a, **kw: events.append(target))
     monkeypatch.setattr(deploy, "rollback_targets", lambda manifest, chosen: chosen)
     monkeypatch.setattr(deploy, "rollback_image", lambda manifest, target: IMAGE)
@@ -115,3 +118,90 @@ def test_the_ship_runner_logs_the_hold_and_the_alert(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "WAIT rule-change batch/R1: 1 job(s) in a run; rollout held, at most 45 min" in result.stdout
     assert "ALERT rule-change batch/R1: 1 job(s) still in a run after 45 min; rollout goes on" in result.stdout
+
+
+STARTED_AT = "2027-01-01T08:00:00Z"
+
+
+def run_question_wait(monkeypatch, capsys, answers, started=STARTED_AT):
+    """Each count takes the next answer (the last one repeats); a fake clock advances with every sleep."""
+    seen, slept, now = [], [], [0.0]
+
+    def run(*args, **limits):
+        assert args[:5] == ("kubectl", "-n", "ui2", "get", "pods") and limits == {"timeout": 30}
+        if isinstance(started, Exception):
+            raise started
+        return started
+
+    def query(sql, **limits):
+        seen.append(sql)
+        answer = answers[min(len(seen), len(answers)) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def sleep(seconds):
+        slept.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(deploy, "run", run)
+    monkeypatch.setattr(deploy, "query", query)
+    deploy.wait_for_log_questions(sleep=sleep, clock=lambda: now[0])
+    return capsys.readouterr().out.splitlines(), seen, slept
+
+
+def test_no_running_question_says_nothing_and_goes_on_at_once(monkeypatch, capsys):
+    lines, seen, slept = run_question_wait(monkeypatch, capsys, ["0"])
+    assert lines == [] and slept == [] and len(seen) == 1
+    assert "timestamptz '%s'" % STARTED_AT in seen[0] and "{since}" not in seen[0]
+
+
+def test_a_question_that_ends_is_waited_for(monkeypatch, capsys):
+    lines, _, slept = run_question_wait(monkeypatch, capsys, ["2", "1", "0"])
+    assert slept == [15, 15]
+    assert lines == ["Module waiting for log question: 2 running; rollout held, at most 10 min",
+                     "WAIT log-question: ended after 30 s; rollout goes on"]
+
+
+def test_after_10_minutes_the_release_goes_on_with_an_alert(monkeypatch, capsys):
+    lines, _, slept = run_question_wait(monkeypatch, capsys, ["1"])
+    assert sum(slept) == 600 and set(slept) == {15}
+    assert lines[1:] == ["ALERT log-question: 1 still running after 10 min; rollout goes on"]
+
+
+@pytest.mark.parametrize("answers,started", [
+    ([deploy.Blocked("unavailable")], STARTED_AT), (["not a count"], STARTED_AT), (["1", deploy.Blocked("gone")], STARTED_AT),
+    (["1"], deploy.Blocked("no cluster")), (["1"], "x'; select 1")])
+def test_an_unreadable_running_state_never_blocks_the_rollout(monkeypatch, capsys, answers, started):
+    lines, _, _ = run_question_wait(monkeypatch, capsys, answers, started)
+    assert lines[-1] == "ALERT log-question: running state unreadable; rollout goes on without waiting"
+    assert sum(line.startswith("ALERT") for line in lines) == 1
+
+
+def test_with_no_running_service_nothing_is_asked(monkeypatch, capsys):
+    lines, seen, slept = run_question_wait(monkeypatch, capsys, ["1"], started="")
+    assert lines == seen == slept == []
+
+
+@pytest.mark.parametrize("targets,extra,expected", [
+    ("service worker", [], ["wait", "service", "worker"]),
+    ("worker service", [], ["worker", "wait", "service"]),
+    ("worker", [], ["worker"]),
+    ("service", ["--rollback"], ["service"])])
+def test_only_a_forward_rollout_of_the_service_waits_and_right_before_it(monkeypatch, tmp_path, targets, extra, expected):
+    events = []
+    monkeypatch.setattr(deploy, "wait_for_log_questions", lambda: events.append("wait"))
+    monkeypatch.setattr(deploy, "replace", lambda target, *a, **kw: events.append(target))
+    monkeypatch.setattr(deploy, "rollback_targets", lambda manifest, chosen: chosen)
+    monkeypatch.setattr(deploy, "rollback_image", lambda manifest, target: IMAGE)
+    monkeypatch.setattr(snapshot, "load_snapshot", lambda directory: {"runtime": {"compatible_runtime": True}})
+    argv = ["module_deploy.py", "--snapshot", str(tmp_path / "snap"), "--targets", targets, "--image", IMAGE]
+    monkeypatch.setattr(sys, "argv", argv + extra)
+    deploy.main()
+    assert events == expected
+
+
+def test_the_deploy_script_forwards_the_log_question_lines_and_does_not_count_the_wait():
+    script = (ROOT / "tools/delivery/hosta_deploy.sh").read_text()
+    assert "Module waiting for log question|WAIT log-question|ALERT log-question" in script
+    assert "grep -q '^Module waiting'" in script

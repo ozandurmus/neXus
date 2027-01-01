@@ -224,6 +224,9 @@ class PolicySplunkLogServiceTest {
             service.start("actor", checkPoint(), "r1", 31);
             assertEquals("Splunk: disk full", finished(service, "actor").get("message"));
             assertTrue(splunk.requests.stream().anyMatch(r -> r.startsWith("DELETE ")), splunk.requests.toString());
+            // Both failed questions have their end row, so neither counts as running (the deploy counts these rows).
+            awaitAudit(4);
+            assertEquals(2, audit.stream().filter(line -> line.startsWith("actor FAILED ")).count(), audit.toString());
         }
     }
 

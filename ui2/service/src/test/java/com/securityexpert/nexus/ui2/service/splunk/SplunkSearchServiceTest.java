@@ -244,6 +244,9 @@ class SplunkSearchServiceTest {
             view = finished(service, "actor", service.start("actor", SEARCH, "24h", null, null));
             assertEquals("Splunk: disk full", view.get("message"));
             awaitRequest("DELETE /services/search/jobs/1700000000.7");
+            // Both failed questions have their end row, so neither counts as running (the deploy counts these rows).
+            awaitAudit(4);
+            assertEquals(2, audit.stream().filter(row -> row.contains(" FAILED ")).count(), audit.toString());
         }
     }
 
