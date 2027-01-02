@@ -28,3 +28,12 @@ yetmiyor."
    written unaltered). Claude/Fable consultations keep their existing `scripts/consult_claude_*.py` / `consult_fable_*`.
 5. **Choice per task** stays with the orchestrator: judgement-heavy, cross-cutting or security-boundary work stays with
    Claude; well-specified implementation lanes with a parity or test oracle are good Argon lanes.
+
+## Addendum 2027-01-01 — Codex CLI is a second lane engine for development
+
+**RATIFIED — PRODUCT OWNER, 2027-01-01**, in chat: "Eğer kullanılabilir durumunda ise codex cli üzerinden gpt 6.2 sol ve
+6.1 terra 6 luna var onları da deploymente dahil edebilir miyiz? Orayı da aktif kullanalım geliştirme için".
+
+Codex is retired as an external reviewer (PO 2026-10-15); development lanes may run on the Codex CLI through the lane
+runner (`engine=codex`, PO 2027-01-01). This amends this record and the 2026-12-22 rule (every lane on Claude) for
+development lanes only; external reviews stay as they are. Models and routing: `docs/operations/delivery/MODEL_ROUTING.md`.

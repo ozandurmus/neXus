@@ -253,7 +253,7 @@ def test_the_reset_time_is_read_from_the_line(ops, line, expected):
 def test_the_loop_waits_while_usage_paused():
     src = (OPS_DIR / "lane-runner.sh").read_text()
     loop = src[src.index("lane_main() {"):]
-    assert loop.index("if usage_paused; then sleep 60; continue; fi") < loop.index("start_next_lane")
+    assert loop.index("if usage_paused; then start_next_lane codex-only; sleep 60; continue; fi") < loop.index("start_next_lane")
 
 
 def test_a_running_lane_is_left_alone(ops):

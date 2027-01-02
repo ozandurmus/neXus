@@ -74,3 +74,25 @@ not touch the Antigravity quota). Default per job:
 A model that causes repeated repair turns on a job class is recorded here and that class moves one tier up.
 The two lanes started 2026-12-11 03:0x (G2305 class 53, G2302 refill) run on the agent default (PO: not restarted).
 - 2026-12-11 03:5x: gemini-4-carbon as a Copilot general-purpose sub-agent returned an empty result after 114 s with no file written (design lane G2310). Design drafts on Copilot move to claude-opus-5.5 until a Gemini sub-agent is proven to complete multi-step work.
+
+## 2027-01-01 (PO: Codex CLI is a second lane engine for development)
+
+Development lanes only; external reviews are unchanged. A lane asks for Codex with `engine=codex`, `codex_model=` (default
+`gpt-6.1-terra`) and `effort=` (default `medium`) in its `.meta`.
+
+| Job | Engine and model |
+|---|---|
+| well-specified features, fixes and tests | Codex `gpt-6.1-terra` |
+| small mechanical lanes | Codex `gpt-6-luna` |
+| security, device writes, failover, migrations of security tables, contract judgement | Claude Opus (stays) |
+| `gpt-6.2-sol` | used when the account offers it |
+
+Measured 2027-01-01 (codex-cli 0.160.0, business account): `gpt-6.1-terra` and `gpt-6-luna` answer; `gpt-6.2-sol` is refused
+("model is not supported when using Codex with a ChatGPT account"). The machine's default model is the refused one, so the
+runner always names the model.
+
+- A Codex usage limit or a refused model puts the brief back for Claude Sonnet and rests Codex until the reset time the
+  message names, else one hour (`lane-queue/CODEX_RESTS_UNTIL`). Claude lanes are never paused by it; a Claude usage limit
+  still lets `engine=codex` lanes start.
+- `lane-queue/CODEX_OFF` turns the engine off; waiting `engine=codex` lanes run on Claude Sonnet.
+- `lane-queue/ENGINE_CLAUDE` (the Antigravity switch) does not move `engine=codex` lanes.

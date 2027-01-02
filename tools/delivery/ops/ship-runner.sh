@@ -1013,7 +1013,7 @@ ship_iteration() {
     # Gather: with lanes still running, give a short batch up to 3 minutes to fill (was 10; PO 2026-11-22 fast fixes) before
     # shipping it. An express, group or single ship never waits for company.
     age=$(( $(date +%s) - $(file_mtime "${SEL[0]}") ))
-    if [ "$SEL_MODE" = batch ] && [ ${#SEL[@]} -lt "$BATCH" ] && [ "$age" -lt 180 ] && pgrep -f "claude_task[.]sh|argon_task_neon[.]py" >/dev/null; then sleep 60; return 0; fi
+    if [ "$SEL_MODE" = batch ] && [ ${#SEL[@]} -lt "$BATCH" ] && [ "$age" -lt 180 ] && pgrep -f "claude_task[.]sh|codex_task[.]sh|argon_task_neon[.]py" >/dev/null; then sleep 60; return 0; fi
     [ "$SEL_MODE" = express ] && log "EXPRESS $(field name "${SEL[0]}"): frontend-only, ships alone ahead of the batches"
     sel=("${SEL[@]}")
     book_finished

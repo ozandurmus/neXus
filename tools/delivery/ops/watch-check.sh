@@ -6,7 +6,7 @@ LAUNCHCTL=${NEXUS_LAUNCHCTL:-launchctl}
 J=$OPS_STATE; SQ=$J/ship-queue; LQ=$J/lane-queue; L=$J/logs
 now=$(date +%s)
 echo "time $(date '+%F %T')"
-echo "lanes running: $(ps -axo command | grep -E '^/bin/bash .*claude_task\.sh' | grep -v grep | wc -l | tr -d ' ') claude, $(ps -axo command | grep -E '^/.*Python .*argon_task_neon\.py' | grep -v grep | wc -l | tr -d ' ') agy; briefs waiting: $(ls $LQ/*.brief 2>/dev/null | wc -l | tr -d ' ')"
+echo "lanes running: $(ps -axo command | grep -E '^/bin/bash .*claude_task\.sh' | grep -v grep | wc -l | tr -d ' ') claude, $(ps -axo command | grep -E '^/bin/bash .*codex_task\.sh' | grep -v grep | wc -l | tr -d ' ') codex, $(ps -axo command | grep -E '^/.*Python .*argon_task_neon\.py' | grep -v grep | wc -l | tr -d ' ') agy; briefs waiting: $(ls $LQ/*.brief 2>/dev/null | wc -l | tr -d ' ')"
 echo "ship queue: $(ls $SQ/*.ship 2>/dev/null | wc -l | tr -d ' '); inflight: $(ls $SQ/inflight 2>/dev/null | tr '\n' ' '); held: $(ls $SQ/held 2>/dev/null | tr '\n' ' ')"
 # Self-healing (PO 2026-11-23 "kontrol askıda kalırsan diye; hat kendi kendine devam etmeli"): this script runs from
 # launchd every 30 minutes, independent of any Claude session, and resumes what it safely can.
