@@ -59,11 +59,14 @@ public class ChangeConfiguration {
                 new JooqProtectedSiteSettingsRepository(transactionBoundary));
     }
 
-    /** The job made from a narrowing's preview; the Policy screens reach it through the platform interface. */
+    /** The job made from a narrowing's or a merge's preview; the Policy screens reach it through the platform interface. */
     @Bean
-    public RuleChangeWriteService ruleChangeWriteService(TransactionBoundary transactionBoundary) {
-        return new RuleChangeWriteService(new RuleChangeJobRepository(transactionBoundary),
-                new RuleChangeSettingsRepository(transactionBoundary), delivery(transactionBoundary), Clock.systemUTC());
+    public RuleChangeWriteService ruleChangeWriteService(TransactionBoundary transactionBoundary,
+            ObjectProvider<ProtectedSitesService> sites) {
+        return RuleChangeWriteService.withProtectedSites(new RuleChangeJobRepository(transactionBoundary),
+                new RuleChangeSettingsRepository(transactionBoundary), delivery(transactionBoundary), Clock.systemUTC(),
+                () -> sites.getObject().networksForRuleChanges(),
+                new JooqProtectedSiteSettingsRepository(transactionBoundary));
     }
 
     /** Without the artefact store key the rule copies cannot be read; everything else works. */

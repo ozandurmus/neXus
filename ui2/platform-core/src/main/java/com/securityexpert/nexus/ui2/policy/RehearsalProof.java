@@ -62,8 +62,10 @@ public final class RehearsalProof {
                 needed.put("T4 " + type + "_READ_BACK_SAME", "a new " + word + " reads back as sent");
             }
         }
+        boolean merge = order.merge() != null;
         if (!order.rules().isEmpty()) {
-            needed.put("T6 PLACED_ABOVE", "a new rule lands directly above the narrowed rule");
+            needed.put("T6 PLACED_ABOVE", merge ? "the merged rule lands directly above the first old rule"
+                    : "a new rule lands directly above the narrowed rule");
             needed.put("T6 NAME_KEPT", "a new rule keeps its name");
             needed.put("T6 COMMENT_KEPT", "a comment is kept in full");
             needed.put("T6 UNSENT_TIME_IS_ANY", "a time that is not sent is Any");
@@ -73,9 +75,16 @@ public final class RehearsalProof {
         if (order.anchorComment() != null) {
             needed.put("T7 LOCK_SEEN_BY_OTHERS", "another session sees the narrowed rule locked");
         }
+        if (merge) {
+            needed.put("T6 DISABLED_BESIDE_NEW_RULE", "an old rule can be disabled in the session that holds the new rule");
+            needed.put("T6 OLD_RULES_ONLY_DISABLED", "an old rule changes only in its enabled state and its comment");
+            needed.put("T7 LOCK_SEEN_BY_OTHERS", "another session sees the old rules locked");
+        }
         needed.put("T9 LOCK_RELEASED", "a discard frees the lock");
         needed.put("T9 RULES_GONE", "a discard removes the new rules");
-        needed.put("T9 OBJECTS_GONE", "a discard removes the new objects");
+        if (!merge) {
+            needed.put("T9 OBJECTS_GONE", "a discard removes the new objects");
+        }
 
         List<String> open = new ArrayList<>();
         needed.forEach((key, question) -> {
@@ -85,6 +94,10 @@ public final class RehearsalProof {
                 open.add(sentence(key, question, value));
             }
         });
+        if (merge) {
+            // A merge creates no object, and an object its proofs need and cannot read stops every run by itself.
+            return List.copyOf(open);
+        }
         // An object that could not be read was one the rehearsal looked at, so the order depends on it.
         seen.facts().entrySet().stream()
                 .filter(fact -> fact.getKey().startsWith("T2 ") && !needed.containsKey(fact.getKey())

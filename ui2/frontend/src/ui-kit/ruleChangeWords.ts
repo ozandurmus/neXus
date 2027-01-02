@@ -101,6 +101,18 @@ const REASONS: Readonly<Record<string, Explanation>> = {
   VALIDATE_WARNING_NOT_ANSWERED: { happened: "The manager's validation gave a warning and nobody answered in time, so everything was taken back.", next: "Read the validation lines on the job page, then prepare a new job." },
   VALIDATE_WARNING_TAKEN_BACK: { happened: "The manager's validation gave a warning and a person chose to stop, so everything was taken back.", next: "Read the validation lines on the job page, then prepare a new job." },
   APPROVAL_NO_LONGER_FITS: { happened: "The last approval no longer fits this job. Nothing was sent.", next: "Approve again." },
+  OLD_RULE_MOVED: { happened: "The old rules of the merge do not stand in the approved order. Nothing was changed.", next: "Collect the policy again and prepare a new job." },
+  RULES_BETWEEN_CHANGED: { happened: "The enabled rules between the old rules are not those of the approval. Nothing was changed.", next: "Collect the policy again and prepare a new job." },
+  ACTION_SETTINGS_NOT_SHOWN: { happened: "The manager does not show the action settings of an old rule, so they cannot be compared. Nothing was changed.", next: "Look at the rule on the manager." },
+  ACTION_SETTINGS_DIFFER: { happened: "The old rules have different action settings, such as a bandwidth limit. Nothing was changed.", next: "Look at the rules on the manager; they cannot be merged as they are." },
+  OLD_RULES_DIFFER: { happened: "The old rules differ in action, track or install-on. Nothing was changed.", next: "Collect the policy again and prepare a new job." },
+  PLACE_NOT_SAFE: { happened: "A rule between the old rules decides traffic that the merged rule would accept first.", next: "Read the window below; these rules cannot be merged as they stand." },
+  PLACE_CANNOT_TELL: { happened: "It cannot be told whether a rule between the old rules decides traffic that the merged rule would accept first.", next: "Read the window below; an object of that rule cannot be read as addresses or ports." },
+  DISABLE_ANSWER_LOST: { happened: "The answer to a disable was lost, so a warning from the manager cannot be ruled out. Nothing was published.", next: "Prepare a new job." },
+  ENABLE_ANSWER_LOST: { happened: "The answer to an enable was lost, so a warning from the manager cannot be ruled out. Nothing was published.", next: "Take the merge back again from its job." },
+  OLD_RULE_GONE: { happened: "An old rule of the merge was deleted since, so it cannot be enabled again. The merged rule was not touched.", next: "Read the name of the rule in the window below and decide on the manager." },
+  MERGED_RULE_GONE: { happened: "The merged rule is not on the manager any more. Nothing was changed.", next: "Look at the old rules on the manager." },
+  MERGED_RULE_CHANGED: { happened: "The merged rule is not what the merge wrote. Nothing was changed.", next: "Read the window below and decide on the manager." },
   CANCELLED: { happened: "The job was cancelled.", next: "Prepare a new job for any rule that is still to be changed." },
 };
 

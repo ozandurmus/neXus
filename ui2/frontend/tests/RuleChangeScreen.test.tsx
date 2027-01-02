@@ -101,6 +101,15 @@ describe("the job list", () => {
     expect(screen.queryByRole("button", { name: "New job" })).not.toBeInTheDocument();
   });
 
+  it("names a merge and its take back, and every other job as before", async () => {
+    const row = (jobId: string, action: string, merge?: boolean) => ({ jobId, name: `Job ${jobId}`, action, state: "CHECKED", lineCount: 0, selectedRules: 3, partCount: 1, digest: "x", createdAt: "2026-12-30T10:00:00Z", updatedAt: "2026-12-30T10:00:00Z", checkedAt: null, ...(merge ? { merge } : {}) });
+    api({ "GET /api/v2/change/rule-jobs": () => ({ body: { more: 0, jobs: [row("a", "WRITE", true), row("b", "TAKE_BACK", true), row("c", "WRITE"), row("d", "TAKE_BACK")] } }) });
+    at("/m/change/rule-jobs");
+    await screen.findByRole("link", { name: "Job a" });
+    const kind = (jobId: string) => screen.getByRole("link", { name: `Job ${jobId}` }).closest("tr")!.querySelectorAll("td")[1].textContent;
+    expect([kind("a"), kind("b"), kind("c"), kind("d")]).toEqual(["Merge rules", "Take back of a merge", "Write new rules", "Take back"]);
+  });
+
   it("says a failed read and a refused read apart", async () => {
     api({ "GET /api/v2/change/rule-jobs": () => ({ status: 500, body: { error: "BOOM" } }) });
     const first = at("/m/change/rule-jobs");

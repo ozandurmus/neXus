@@ -337,8 +337,9 @@ def test_ship_runner_treats_e2e_infra_as_infra_requeue_no_blame():
     """ship-runner.sh matches {"e2e": "INFRA"} and E2E: INFRA as INFRA (re-queue, no blame, no fix lane)."""
     src = (ROOT / "tools/delivery/ops/ship-runner.sh").read_text(encoding="utf-8")
     assert '"e2e": "INFRA"|E2E: INFRA' in src
-    # Verify the actual grep regex from ship-runner.sh matches both forms.
-    m = re.search(r'echo "\$why" \| grep -qiE \'([^\']+)\'', src)
+    # Verify the actual grep regex from ship-runner.sh matches both forms, and that the infra branch uses it.
+    assert 'echo "$why" | grep -qiE "$SHIP_INFRA_WHY"; then\n    infra=$((infra + 1))' in src
+    m = re.search(r"^SHIP_INFRA_WHY='([^']+)'$", src, re.MULTILINE)
     assert m is not None
     pattern = m.group(1)
     for sample in (

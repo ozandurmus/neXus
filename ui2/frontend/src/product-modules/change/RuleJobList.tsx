@@ -12,9 +12,14 @@ import { ACTION_WORDS, RULE_JOBS_PATH, errorText, isRefused, plural, ruleJobPath
 
 const PAGE = 50;
 
+const kindWords = (j: RuleJobSummary): string => (j.merge
+  ? j.action === "TAKE_BACK" ? "Take back of a merge" : "Merge rules"
+  : ACTION_WORDS[j.action] ?? j.action);
+
 const COLUMNS: ReadonlyArray<DataColumn<RuleJobSummary>> = [
   { key: "name", header: "Name", render: (j) => <a href={ruleJobPath(j.jobId)}>{j.name}</a>, title: (j) => j.name },
-  { key: "action", header: "Action", width: 90, render: (j) => ACTION_WORDS[j.action] ?? j.action },
+  // The words of a merge are longer than the column: they wrap, so they are read in full.
+  { key: "action", header: "Action", width: 90, title: kindWords, render: (j) => (j.merge ? <span style={{ whiteSpace: "normal" }}>{kindWords(j)}</span> : kindWords(j)) },
   { key: "policies", header: "Policies", width: 90, render: (j) => j.partCount },
   { key: "rules", header: "Rules selected", width: 150, render: (j) => (j.action === "WRITE" || j.action === "TAKE_BACK" ? plural(j.selectedRules, "rule") : `${j.selectedRules} of ${j.lineCount} lines`) },
   { key: "state", header: "State", width: 160, render: (j) => stateWord(j.state) },

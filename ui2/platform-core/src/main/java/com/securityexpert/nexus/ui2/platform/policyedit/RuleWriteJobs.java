@@ -29,6 +29,26 @@ public interface RuleWriteJobs {
             Map<String, String> labels, Settings settings);
 
     /**
+     * A job that writes the merge of one finding: the merged rule is created, then the old rules are disabled
+     * (docs/design/RULE_MERGE_WRITE_CONTRACT_2026_12_30.md). Only a proven plan becomes a job. {@code Settings.level} is not
+     * used: a merge has none. An implementation that writes no merge refuses it.
+     */
+    default Answer createMerge(MergeOrder order, PolicySnapshot snapshot, List<CpObjectInventory> inventories,
+            NameFormats formats, Settings settings) {
+        return new Answer(409, Map.of("code", "MERGE_WRITING_OFF", "error", "MERGE_WRITING_OFF",
+                "message", "Writing a merge is not available here."));
+    }
+
+    /**
+     * Why no job for a merge of this domain can be made and approved as things stand, as a code word for the screen; null
+     * when nothing is in the way. It only tells the preview what to offer: every check of the job and of its approval
+     * stays where it is.
+     */
+    default String whyNoMerge(String managerId, String domain) {
+        return "MERGE_WRITING_OFF";
+    }
+
+    /**
      * The same for a policy of a Panorama device group (docs/design/RULE_WRITING_PALO_ALTO_REQUESTS_2026_12_27.md): only
      * its rehearsal can be made while the real run is switched off. An implementation that writes no Panorama policy
      * refuses it.

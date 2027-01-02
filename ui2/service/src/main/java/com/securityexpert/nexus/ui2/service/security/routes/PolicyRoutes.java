@@ -89,6 +89,8 @@ public final class PolicyRoutes {
             Map.entry("POST /api/v2/policy/policies/*/rule-tightening/write-job", ActionRegistry.POLICY_OFFLINE_WRITE),
             // What writing the merged rule of one I5 insight would do; read-only, with the permission of the write preview.
             Map.entry("POST /api/v2/policy/policies/*/merge-preview", ActionRegistry.POLICY_OFFLINE_WRITE),
+            // The job made from that preview, with the two permissions of the narrowing's write job.
+            Map.entry("POST /api/v2/policy/policies/*/merge-job", ActionRegistry.POLICY_OFFLINE_WRITE),
             // "Ask Splunk for this rule" (PO 2026-12-27): the upload's own action; the controller refuses aiview again.
             Map.entry("GET /api/v2/policy/policies/*/splunk-log", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("POST /api/v2/policy/policies/*/splunk-log", ActionRegistry.POLICY_OFFLINE_WRITE),

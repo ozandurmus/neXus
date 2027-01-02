@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -34,6 +35,7 @@ import com.securityexpert.nexus.ui2.service.device.inventory.ClusterInventoryMer
 import com.securityexpert.nexus.ui2.service.device.inventory.InventoryCollectService;
 import com.securityexpert.nexus.ui2.service.device.inventory.InventoryQueryService;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
+import com.securityexpert.nexus.ui2.service.security.ReadOnlyApiCaller;
 
 /**
  * {@code GET /devices/{id}/inventory}, {@code GET /clusters/{cluster_
@@ -61,9 +63,18 @@ public final class InventoryController {
         this.inventoryCollectService = inventoryCollectService;
     }
 
+    public ResponseEntity<Map<String, Object>> getDeviceInventory(String deviceId) {
+        return getDeviceInventory(deviceId, vendor -> true);
+    }
+
+    /** On the read-only API port a device of a kind the account may not read is not found. */
     @GetMapping("/devices/{deviceId}/inventory")
-    public ResponseEntity<Map<String, Object>> getDeviceInventory(@PathVariable String deviceId) {
-        InventoryQueryService.DeviceInventoryOutcome outcome = inventoryQueryService.deviceInventory(deviceId);
+    public ResponseEntity<Map<String, Object>> getDeviceInventory(@PathVariable String deviceId, HttpServletRequest request) {
+        return getDeviceInventory(deviceId, ReadOnlyApiCaller.readableKinds(request));
+    }
+
+    private ResponseEntity<Map<String, Object>> getDeviceInventory(String deviceId, Predicate<String> readable) {
+        InventoryQueryService.DeviceInventoryOutcome outcome = inventoryQueryService.deviceInventory(deviceId, readable);
         if (outcome instanceof InventoryQueryService.DeviceInventoryOutcome.NotFound) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(notFoundBody());
         }
@@ -183,9 +194,20 @@ public final class InventoryController {
         return body;
     }
 
+    public ResponseEntity<Map<String, Object>> getClusterInventory(String clusterMemberRef) {
+        return getClusterInventory(clusterMemberRef, vendor -> true);
+    }
+
+    /** On the read-only API port a cluster with a member of a kind the account may not read is not found. */
     @GetMapping("/clusters/{clusterMemberRef}/inventory")
-    public ResponseEntity<Map<String, Object>> getClusterInventory(@PathVariable String clusterMemberRef) {
-        InventoryQueryService.ClusterInventoryOutcome outcome = inventoryQueryService.clusterInventory(clusterMemberRef);
+    public ResponseEntity<Map<String, Object>> getClusterInventory(@PathVariable String clusterMemberRef,
+            HttpServletRequest request) {
+        return getClusterInventory(clusterMemberRef, ReadOnlyApiCaller.readableKinds(request));
+    }
+
+    private ResponseEntity<Map<String, Object>> getClusterInventory(String clusterMemberRef, Predicate<String> readable) {
+        InventoryQueryService.ClusterInventoryOutcome outcome =
+                inventoryQueryService.clusterInventory(clusterMemberRef, readable);
         if (outcome instanceof InventoryQueryService.ClusterInventoryOutcome.NotFound) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(notFoundBody());
         }

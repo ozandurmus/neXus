@@ -19,7 +19,9 @@ import java.sql.Connection;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
@@ -33,6 +35,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.integration.support.ReadOnlyApiTestApplication;
 import com.securityexpert.nexus.ui2.integration.support.ReadOnlyApiTestApplication.Account;
 import com.securityexpert.nexus.ui2.integration.support.Ui2Rows;
+import com.securityexpert.nexus.ui2.persistence.device.GenericDevices;
 import com.securityexpert.nexus.ui2.service.apiaccount.ApiAccountService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyBulkhead;
 import com.securityexpert.nexus.ui2.service.security.ReadOnlyApiRoutes;
@@ -334,18 +337,25 @@ class ReadOnlyApiPortTest {
             String address = "192.0.2." + (20 + feature.ordinal());
             Account account = app.account("REAL", List.of(feature.name()), address, 6000, 600, 8);
             int refused = 0;
+            int hidden = 0;
             for (var target : app.targets().entrySet()) {
                 String path = target.getKey().replaceAll("#.*", "");
-                boolean open = ReadOnlyApiRoutes.all().stream().filter(route -> route.path().equals(path)).findFirst().orElseThrow()
-                        .feature() == feature;
+                var route = ReadOnlyApiRoutes.all().stream().filter(one -> one.path().equals(path)).findFirst().orElseThrow();
+                // The seeded device of the single-device routes is a firewall: the other kind asks them and does not find it.
+                boolean open = route.feature() == feature;
+                boolean asked = route.openedBy(feature);
                 var answer = getFrom(address, target.getValue(), account);
-                assertEquals(open ? 200 : 403, answer.statusCode(), feature + " " + target.getKey());
-                if (!open) {
+                assertEquals(open ? 200 : asked ? 404 : 403, answer.statusCode(), feature + " " + target.getKey());
+                if (!asked) {
                     refused++;
                     assertEquals(unknown, answer.body(), feature + " " + target.getKey());
+                } else if (!open) {
+                    hidden++;
+                    assertEquals("{\"error\":\"NOT_FOUND\"}", answer.body(), feature + " " + target.getKey());
                 }
             }
             assertEquals(refused, rows(account, "result = 'FEATURE_NOT_ALLOWED' and status = 403 and route is not null"));
+            assertEquals(hidden, rows(account, "result = 'FEATURE_NOT_ALLOWED' and status = 404 and route is not null"));
         }
 
         String own = "192.0.2.30";
@@ -358,6 +368,109 @@ class ReadOnlyApiPortTest {
                 accountView(none).path("revision").asInt(), "Synthetic: firewalls");
         assertEquals(200, getFrom(own, "/devices", none).statusCode(), "the key still works and the next request sees the change");
         assertEquals(403, getFrom(own, "/api/v2/policy/tree", none).statusCode());
+    }
+
+    /** Status, body and headers, without the two that differ between any two requests. */
+    private static String whole(HttpResponse<String> answer) {
+        var headers = new TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER);
+        headers.putAll(answer.headers().map());
+        headers.remove("Date");
+        headers.remove("X-Request-Id");
+        return answer.statusCode() + answer.body() + headers;
+    }
+
+    private static List<String> ids(HttpResponse<String> list) throws Exception {
+        List<String> ids = new ArrayList<>();
+        JSON.readTree(list.body()).path("devices").forEach(device -> ids.add(device.path("device_id").asText()));
+        return ids;
+    }
+
+    /**
+     * Amendment A-2026-12-31: the single-device routes separate firewalls from other devices as the two lists do, for every
+     * kind; a device of a kind that is not chosen is answered like one that does not exist.
+     */
+    @Test
+    void aSingleDeviceFollowsItsKindAsTheListsDo() throws Exception {
+        Map<String, String> devices = new LinkedHashMap<>();
+        for (String vendor : GenericDevices.VENDORS) devices.put(app.seedDevice(vendor, null), vendor);
+        for (String vendor : List.of("check_point", "palo_alto", "fortinet", "cisco_asa", "radware", "infoblox", "bluecoat")) {
+            devices.put(app.seedDevice(vendor, null), vendor);
+        }
+        int number = 40;
+        for (List<String> features : List.of(List.of("FIREWALLS"), List.of("OTHER_DEVICES"),
+                List.of("FIREWALLS", "OTHER_DEVICES"), List.<String>of())) {
+            String address = "192.0.2." + number++;
+            Account account = app.account("REAL", features, address, 6000, 600, 8);
+            boolean firewalls = features.contains("FIREWALLS");
+            boolean others = features.contains("OTHER_DEVICES");
+            List<String> listed = new ArrayList<>();
+            if (firewalls) listed.addAll(ids(getFrom(address, "/devices", account)));
+            if (others) listed.addAll(ids(getFrom(address, "/api/v2/generic-devices", account)));
+            int hidden = 0;
+            int unknown = 0;
+            for (String suffix : List.of("", "/inventory")) {
+                String none = null;
+                if (firewalls || others) {
+                    none = whole(getFrom(address, "/devices/no-such-device" + suffix, account));
+                    assertTrue(none.startsWith("404{\"error\":\"NOT_FOUND\"}"), none);
+                    unknown++;
+                }
+                for (var device : devices.entrySet()) {
+                    boolean generic = GenericDevices.isGeneric(device.getValue());
+                    boolean covered = generic ? others : firewalls;
+                    String what = features + " " + device.getValue() + " " + suffix;
+                    var answer = getFrom(address, "/devices/" + device.getKey() + suffix, account);
+                    assertEquals(covered, listed.contains(device.getKey()), "the list " + what);
+                    if (features.isEmpty()) {
+                        assertEquals(403, answer.statusCode(), what);
+                        assertEquals("{\"error\":\"API_ROUTE_NOT_ALLOWED\"}", answer.body(), what);
+                    } else if (covered) {
+                        assertEquals(200, answer.statusCode(), what);
+                    } else {
+                        assertEquals(none, whole(answer), what);
+                        hidden++;
+                    }
+                }
+            }
+            assertEquals(hidden, rows(account, "result = 'FEATURE_NOT_ALLOWED' and status = 404 and route is not null"));
+            assertEquals(unknown, rows(account, "result = 'NOT_FOUND' and status = 404"));
+            if (others) {
+                var none = whole(getFrom(address, "/api/v2/generic-devices/no-such-device", account));
+                for (var device : devices.entrySet()) {
+                    if (GenericDevices.isGeneric(device.getValue())) continue;
+                    assertEquals(none, whole(getFrom(address, "/api/v2/generic-devices/" + device.getKey(), account)),
+                            device.getValue());
+                }
+            }
+        }
+    }
+
+    /** A cluster is read only when the kind of every member is chosen; otherwise it is a reference nobody carries. */
+    @Test
+    void aClusterFollowsTheKindOfItsMembers() throws Exception {
+        String firewallPair = "cluster-synthetic-fw";
+        String otherPair = "cluster-synthetic-sw";
+        String mixed = "cluster-synthetic-mixed";
+        app.seedDevice("check_point", firewallPair);
+        app.seedDevice("check_point", firewallPair);
+        app.seedDevice("cisco_nxos", otherPair);
+        app.seedDevice("cisco_nxos", otherPair);
+        app.seedDevice("check_point", mixed);
+        app.seedDevice("f5_bigip", mixed);
+
+        Account firewalls = app.account("REAL", List.of("FIREWALLS"), "192.0.2.50", 600, 30, 4);
+        var none = whole(getFrom("192.0.2.50", "/clusters/no-such-cluster/inventory", firewalls));
+        assertTrue(none.startsWith("404{\"error\":\"NOT_FOUND\"}"), none);
+        assertEquals(200, getFrom("192.0.2.50", "/clusters/" + firewallPair + "/inventory", firewalls).statusCode());
+        for (String cluster : List.of(otherPair, mixed)) {
+            assertEquals(none, whole(getFrom("192.0.2.50", "/clusters/" + cluster + "/inventory", firewalls)), cluster);
+        }
+        assertEquals(2, rows(firewalls, "result = 'FEATURE_NOT_ALLOWED' and status = 404 and route = '/clusters/*/inventory'"));
+
+        Account both = app.account("REAL", List.of("FIREWALLS", "OTHER_DEVICES"), "192.0.2.51", 600, 30, 4);
+        for (String cluster : List.of(firewallPair, otherPair, mixed)) {
+            assertEquals(200, getFrom("192.0.2.51", "/clusters/" + cluster + "/inventory", both).statusCode(), cluster);
+        }
     }
 
     /** All threads of the API port wait; the screens do not notice. */

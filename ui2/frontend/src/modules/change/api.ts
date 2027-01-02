@@ -84,6 +84,8 @@ export interface RuleJobSummary {
   readonly jobId: string; readonly name: string; readonly action: RuleJobAction; readonly state: string;
   readonly lineCount: number; readonly selectedRules: number; readonly partCount: number; readonly digest: string;
   readonly createdAt: string; readonly updatedAt: string; readonly checkedAt: string | null;
+  /** True for a job that merges rules and for its take back; absent for every other job. */
+  readonly merge?: boolean;
 }
 
 export interface RuleJobList { readonly jobs: readonly RuleJobSummary[]; readonly more: number }
@@ -141,6 +143,8 @@ export interface RuleJobTakeBack {
   readonly sourceJobId: string; readonly requestNumber: string; readonly layer: string | null;
   readonly anchorNumber: number | null; readonly anchorName: string | null;
   readonly rules: readonly { readonly name: string | null; readonly state: string; readonly note: string | null }[];
+  /** Only for the take back of a merge: `rules` then holds the merged rule alone. */
+  readonly merge?: RuleJobMerge | null;
   /** `restored`: the comment before the write; empty when there was none, null when not known. */
   readonly comment: { readonly restored: string | null; readonly state: string; readonly note: string | null } | null;
   readonly objects: RuleJobWrite["objects"];
@@ -155,8 +159,24 @@ export interface RuleWriteJobRule {
   /** Of a refused item: what the manager said, withheld in the masked view; also below. */
   readonly managerWords?: string | null;
 }
+/**
+ * The merge part of a write job that merges rules, or of its take back; the one new rule of the order is then the merged
+ * rule. `unionCell`: its cell that holds the objects of all old rules.
+ */
+export interface RuleJobMerge {
+  readonly unionCell: "source" | "destination" | "service" | string; readonly rulesBetween: number;
+  readonly oldRules: readonly RuleJobMergeOldRule[];
+}
+/** `comment`: what the job writes with the disable, in a take back what it puts back; null when not known. */
+export interface RuleJobMergeOldRule {
+  readonly uid: string; readonly number: number | null; readonly name: string | null; readonly comment: string | null;
+  readonly source: RuleWriteJobCell | null; readonly destination: RuleWriteJobCell | null; readonly service: RuleWriteJobCell | null;
+  readonly state: string; readonly note: string | null; readonly managerWords?: string | null;
+}
 /** The order of a write job: every new rule goes directly above the narrowed rule. */
 export interface RuleJobWrite {
+  /** Only for a merge. */
+  readonly merge?: RuleJobMerge | null;
   readonly rehearsal: boolean; readonly realRunAllowed: boolean; readonly requestNumber: string; readonly layer: string | null;
   /** While a real run is not allowed: what keeps it shut, one sentence per open fact. */
   readonly realRunBlockedBy?: readonly string[];
@@ -207,7 +227,7 @@ export interface RuleRunRule {
   readonly batch: number; readonly line: number; readonly uid: string | null; readonly name: string | null;
   readonly state: string; readonly note: string | null;
   /** RULE, or OBJECT or LABEL for those items of a job that writes new rules; absent means RULE. */
-  readonly kind?: "RULE" | "OBJECT" | "LABEL";
+  readonly kind?: "RULE" | "OBJECT" | "LABEL" | "OLD_RULE";
   /** The existing object used in place of creating a new one. */
   readonly usedName?: string | null;
   /** Of a CREATE job only: the UID the manager gave the rule it created again; `uid` stays the old one. */

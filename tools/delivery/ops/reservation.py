@@ -19,6 +19,7 @@ NEXUS_OPS_STATE (local seed files), NEXUS_MIGRATION_DIR, NEXUS_RESERVATION_TRIES
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import random
 import re
@@ -33,6 +34,8 @@ from pathlib import Path
 README = ("This branch is machine-written: it hands out migration numbers and lane/batch counters through Git. "
           "Never edit it by hand and never force-push it.\n")
 DEFAULT_MIG_DIR = "ui2/service/src/main/resources/db/migration/"
+VERSION = re.compile(r"/V(\d+)__")
+TIP_CACHE = "migration-tip-cache.json"
 
 
 class ReservationError(Exception):
@@ -96,6 +99,30 @@ def seed_files(state: Path, user: str, day: str) -> tuple[str, dict[str, int]]:
         counters[f"{k}.total"] = read_int(cdir / f"{k}.total")
         counters[f"{k}-{day}"] = read_int(cdir / f"{k}-{day}")
     return "".join(rows), counters
+
+
+def top_version(names: list[str]) -> int:
+    return max((int(m.group(1)) for m in (VERSION.search("/" + n) for n in names) if m), default=0)
+
+
+def read_tip_cache(path: Path, mig_dir: str) -> dict[str, list]:
+    """{tip: [fork points, number]}; empty (so it is built again) when missing, damaged or made for another directory."""
+    try:
+        data = json.loads(path.read_text())
+        if data["dir"] != mig_dir:
+            return {}
+        return {t: v for t, v in data["tips"].items() if isinstance(v[0], str) and type(v[1]) is int}
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return {}
+
+
+def write_tip_cache(path: Path, mig_dir: str, tips: dict[str, list]) -> None:
+    tmp = path.with_name(f"{path.name}.{os.getpid()}")
+    try:
+        tmp.write_text(json.dumps({"dir": mig_dir, "tips": tips}))
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)  # a cache that cannot be written only costs time
 
 
 class Reserver:
@@ -181,20 +208,73 @@ class Reserver:
             git(self.scratch, "update-ref", "-d", self.private_ref, check=False)
 
     def highest_v(self) -> int:
+        """The highest migration number on origin/main or added by an open lane/fix branch (origin/main...branch)."""
         mig_dir = os.environ.get("NEXUS_MIGRATION_DIR", DEFAULT_MIG_DIR)
         git(self.repo, "fetch", "-q", "origin", "main", check=False)
-        pat = re.compile(r"/V(\d+)__")
-        best = 0
         names = git(self.repo, "ls-tree", "--name-only", "origin/main", mig_dir, check=False).splitlines()
-        for b in git(self.repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/lane/", "refs/heads/fix/",
-                     check=False).split():
-            names += git(self.repo, "diff", "--name-only", "--diff-filter=A", f"origin/main...{b}", "--", mig_dir,
-                         check=False).splitlines()
-        for n in names:
-            m = pat.search("/" + n)
-            if m:
-                best = max(best, int(m.group(1)))
-        return best
+        return max([top_version(names), *self.tip_versions(mig_dir).values()])
+
+    def tip_versions(self, mig_dir: str) -> dict[str, int]:
+        """{branch tip: highest added migration} of the branches not merged into origin/main. The answer per tip is kept in
+        a cache beside the reservations, so only new tips are diffed, all in one git call."""
+        listing = ("for-each-ref", "--format=%(objectname)", "refs/heads/lane/", "refs/heads/fix/")
+        try:
+            tips = set(git(self.repo, *listing, "--no-merged", "origin/main").split())
+        except ReservationError:
+            tips = set(git(self.repo, *listing, check=False).split())
+        bases = self.fork_points(tips)
+        path = self.state / TIP_CACHE
+        cache = read_tip_cache(path, mig_dir)
+        # A kept answer holds while the tip forks from main at the same commits (part of a branch reaching main moves them).
+        found = {t: cache[t][1] for t in tips if t in bases and t in cache and cache[t][0] == ",".join(bases[t])}
+        batch = {t: bases[t][0] for t in tips - set(found) if len(bases.get(t, ())) == 1}
+        if batch:
+            try:
+                out = git(self.repo, "diff-tree", "--stdin", "-r", "-M", "--name-only", "--diff-filter=A", "--", mig_dir,
+                          inp="".join(f"{t} {b}\n" for t, b in batch.items()))
+                added: dict[str, list[str]] = {t: [] for t in batch}
+                tip = ""
+                for line in out.splitlines():
+                    if line in batch:
+                        tip = line
+                    elif tip:
+                        added[tip].append(line)
+                found.update({t: top_version(n) for t, n in added.items()})
+            except ReservationError:
+                pass  # each of them is diffed on its own below
+        for t in tips - set(found):
+            try:
+                found[t] = top_version(git(self.repo, "diff", "--name-only", "--diff-filter=A", f"origin/main...{t}", "--",
+                                           mig_dir).splitlines())
+            except ReservationError:
+                continue  # never kept: asked again next time
+        write_tip_cache(path, mig_dir, {t: [",".join(bases[t]), v] for t, v in found.items() if t in bases})
+        return found
+
+    def fork_points(self, tips: set[str]) -> dict[str, list[str]]:
+        """{tip: the commits of origin/main its own commits start from}, from one walk; {} when git cannot answer."""
+        if not tips:
+            return {}
+        try:
+            out = git(self.repo, "rev-list", "--parents", "--stdin",
+                      inp="".join(f"{t}\n" for t in sorted(tips)) + "^origin/main\n")
+        except ReservationError:
+            return {}
+        parents = {f[0]: f[1:] for f in (line.split() for line in out.splitlines()) if f}
+        result = {}
+        for tip in tips:
+            if tip not in parents:
+                continue
+            seen, stack, edge = {tip}, [tip], set()
+            while stack:
+                for p in parents[stack.pop()]:
+                    if p not in parents:
+                        edge.add(p)
+                    elif p not in seen:
+                        seen.add(p)
+                        stack.append(p)
+            result[tip] = sorted(edge)
+        return result
 
     def migration(self, lane: str) -> int:
         floor = self.highest_v()

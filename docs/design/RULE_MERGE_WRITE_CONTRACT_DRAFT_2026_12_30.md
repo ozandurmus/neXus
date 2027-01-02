@@ -2,7 +2,7 @@
 
 ## Status
 
-`DRAFT -- DO NOT FREEZE` (2026-12-30). Not implementation authority.
+`SUPERSEDED` (2026-12-30) by `RULE_MERGE_WRITE_CONTRACT_2026_12_30.md`, which the Product Owner approved. Historical only.
 
 It approves no request, gate row, job type, migration or setting. Nothing in the product writes a merge.
 

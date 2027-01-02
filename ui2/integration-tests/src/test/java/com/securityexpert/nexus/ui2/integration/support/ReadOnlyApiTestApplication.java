@@ -192,6 +192,27 @@ public final class ReadOnlyApiTestApplication implements AutoCloseable {
         Ui2Rows.insertEndpoint(db, id);
     }
 
+    /** One more stored device of a vendor, in a cluster when a reference is given. */
+    public String seedDevice(String vendor, String clusterReference) throws Exception {
+        String id = Ui2Rows.opaqueId("dev");
+        try (Connection db = fixture.migrateConnection()) {
+            device(db, id, vendor, "unit-" + tag() + "-synthetic-01", Ui2Rows.insertCredentialReference(db));
+            if (clusterReference != null) {
+                db.setAutoCommit(false);
+                Ui2Rows.setAuditContext(db, Ui2Rows.ACTOR, Ui2Rows.ACTION);
+                try (PreparedStatement update = db.prepareStatement(
+                        "update devices set cluster_member_ref = ? where device_id = ?")) {
+                    update.setString(1, clusterReference);
+                    update.setString(2, id);
+                    update.executeUpdate();
+                }
+                db.commit();
+                db.setAutoCommit(true);
+            }
+        }
+        return id;
+    }
+
     /** An estate of the size the product is made for, for the look at times and sizes. */
     public void seedMany(int firewalls, int switches, int routesOfOneSwitch) throws Exception {
         try (Connection db = fixture.migrateConnection()) {

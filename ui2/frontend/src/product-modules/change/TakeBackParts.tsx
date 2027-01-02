@@ -19,7 +19,7 @@ import { ManagerWords } from "./RunDone";
 import { errorText, plural, ruleJobPath } from "./ruleChangeModel";
 import { counted, explain, isRule, noteWords } from "./runWords";
 
-const RULE_WORDS: Readonly<Record<string, string>> = {
+export const RULE_WORDS: Readonly<Record<string, string>> = {
   PLANNED: "Not removed yet", INTENT: "Being removed", WRITTEN: "Removed, not yet proven", PROVEN: "Removed and proven",
   TAKEN_BACK: "Not removed: the change was discarded", SKIPPED: "Left as it is", REFUSED: "Refused", UNCLEAR: "Unclear",
 };
@@ -28,7 +28,7 @@ const COMMENT_WORDS: Readonly<Record<string, string>> = {
   TAKEN_BACK: "not put back: the change was discarded", SKIPPED: "left as it is", REFUSED: "refused", UNCLEAR: "unclear",
 };
 /** The note says why something was left or failed; a proven or discarded state says it all by itself. */
-function stateWords(words: Readonly<Record<string, string>>, state: string, note: string | null): string {
+export function stateWords(words: Readonly<Record<string, string>>, state: string, note: string | null): string {
   const why = note && ["SKIPPED", "REFUSED", "UNCLEAR"].includes(state) ? `: ${noteWords(note)}` : "";
   return `${words[state] ?? state}${why}`;
 }
@@ -101,9 +101,13 @@ export function TakeBackOrder({ order }: { readonly order: RuleJobTakeBack }) {
 export function TakeBackResult({ run }: { readonly run: RuleRunView }) {
   const removed = counted(run, "PROVEN");
   const total = run.rules.filter(isRule).length;
+  // Only a merge has old rules: its take back enables them and removes the merged rule.
+  const merge = run.rules.some((rule) => rule.kind === "OLD_RULE");
   const stopped = explain(run.reason);
   const line = run.state === "DONE"
     ? run.reason === "NOTHING_TO_TAKE_BACK" ? "Nothing was written: nothing of the write job was left to take back."
+      : merge ? removed === total ? "The old rules are enabled again and the merged rule is removed. Published, not installed."
+        : "Published, not installed. Not every rule of the merge is proven back."
       : removed === total ? "The new rules were removed. Published, not installed."
       : "Published, not installed. Not every new rule was removed."
     : run.state === "STOPPED" ? `Stopped. ${stopped.happened} ${stopped.next}` : "Cancelled.";
@@ -112,7 +116,8 @@ export function TakeBackResult({ run }: { readonly run: RuleRunView }) {
       <Typography component="h3" sx={{ ...TYPE.section }}>Result</Typography>
       <Typography role="status" sx={{ ...TYPE.body }}><strong>{line}</strong></Typography>
       {run.state === "DONE" && run.reason !== "NOTHING_TO_TAKE_BACK" ? <Typography sx={{ ...TYPE.body }}>
-        {removed} of {plural(total, "new rule")} removed and proven. A person installs the policy.
+        {merge ? `${removed} of ${plural(total, "rule")} proven: the merged rule removed and the old rules enabled.`
+          : `${removed} of ${plural(total, "new rule")} removed and proven.`} A person installs the policy.
       </Typography> : null}
       <ManagerWords run={run} />
     </Card>
@@ -123,6 +128,7 @@ export function TakeBackResult({ run }: { readonly run: RuleRunView }) {
 export function TakeBackButton({ view }: { readonly view: RuleJobView }) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
+  const merge = !!view.write?.merge;
   const make = async () => {
     setBusy(true);
     setRefused(null);
@@ -136,8 +142,10 @@ export function TakeBackButton({ view }: { readonly view: RuleJobView }) {
   };
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1, alignItems: "flex-start" }}>
-      <M3Button emphasis="outlined" disabled={busy} onClick={() => void make()}>Take back these rules</M3Button>
-      <Typography sx={{ ...TYPE.body }}>Makes a take back job that you check and approve first. Nothing is sent before that.</Typography>
+      <M3Button emphasis="outlined" disabled={busy} onClick={() => void make()}>{merge ? "Take back this merge" : "Take back these rules"}</M3Button>
+      <Typography sx={{ ...TYPE.body }}>{merge
+        ? "Makes a take back job that enables the old rules again and removes the merged rule. You check and approve it first. Nothing is sent before that."
+        : "Makes a take back job that you check and approve first. Nothing is sent before that."}</Typography>
       {refused ? <StatePanel variant="error" title="The take back job was not made" body={refused} /> : null}
     </Box>
   );

@@ -331,7 +331,12 @@ public final class ReadOnlyApiFilter extends OncePerRequestFilter implements Ord
             reply = "ANSWER_FAILED".equals(result) ? Reply.refusal(500, "API_ANSWER_FAILED", 0)
                     : Reply.refusal(status, code, status == 503 ? retryAfter(held) : 0);
         }
-        recorder.accepted(call.usage(result, reply, reply.answer() == null ? null : answer.rows()));
+        // A device of a kind the account may not read got the answer of an unknown one; only the record says why.
+        if (status == 404 && inner.getAttribute(ReadOnlyApiCaller.HIDDEN_DEVICE_ATTRIBUTE) != null) {
+            recorder.refused(call.usage("FEATURE_NOT_ALLOWED", reply, null));
+        } else {
+            recorder.accepted(call.usage(result, reply, reply.answer() == null ? null : answer.rows()));
+        }
         return reply;
     }
 
