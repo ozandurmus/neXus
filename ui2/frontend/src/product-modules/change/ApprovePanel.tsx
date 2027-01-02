@@ -10,7 +10,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import {
-  approveRuleJob, getRuleApproval, type RuleApprovalPreview, type RuleJobView, type RuleJobWrite, type RuleRunView,
+  approveRuleJob, getRuleApproval, type RuleApprovalPreview, type RuleJobMerge, type RuleJobView, type RuleJobWrite, type RuleRunView,
 } from "../../modules/change/api";
 import { getRuleSettings, listRuleAccounts, type RuleAccount, type RuleChangeSettings } from "../../modules/platform-shared/api";
 import { m3 } from "../../theme/m3Theme";
@@ -53,6 +53,34 @@ function writePlan(order: RuleJobWrite, managers: string, targets: string, paloA
   ];
 }
 
+/** What a merge will do: the merged rule first, then the old rules are disabled; all or nothing, one publish. */
+function mergePlanLines(order: RuleJobWrite, merge: RuleJobMerge, managers: string, targets: string): string[] {
+  const above = order.anchorNumber ? `rule ${order.anchorNumber}` : `rule ${order.anchorName ?? "UNKNOWN"}`;
+  return [
+    `Overwatch signs in to ${managers} with the account you choose and checks locks and pending changes of ${targets}.`,
+    "It reads the old rules again, proves again that the merged rule is not wider than they are and loses nothing, and stores a copy.",
+    `It creates the merged rule above ${above}, reads it back and then disables ${plural(merge.oldRules.length, "old rule")}: `
+      + `${plural(order.changes, "change")}. The old rules are disabled, not deleted.`,
+    order.rehearsal ? "This is a rehearsal: it then discards everything. Nothing is published."
+      : "It publishes once and reads the rules back to prove them. Nothing is installed on a firewall.",
+    "The hit count of the merged rule starts at zero; the logs stay with the old rules.",
+    "One refused or warned change discards all of them.",
+    "It starts at once.",
+  ];
+}
+
+/** What the take back of a merge will do. */
+function mergeTakeBackLines(merge: RuleJobMerge, managers: string, targets: string): string[] {
+  return [
+    `Overwatch signs in to ${managers} with the account you choose and checks locks and pending changes of ${targets}.`,
+    `It reads the merged rule and ${plural(merge.oldRules.length, "old rule")} again. If one of them changed since the merge, nothing is changed.`,
+    "It enables the old rules with their old comments, reads them, and only then deletes the merged rule.",
+    "It publishes once and reads the result back to prove it. Nothing is installed on a firewall.",
+    "One refused or warned change discards all of them.",
+    "It starts at once.",
+  ];
+}
+
 /** What the take back of a write job will do: what is still as written goes, all or nothing, one publish. */
 function takeBackPlan(view: RuleJobView, count: number, managers: string, targets: string): string[] {
   return [
@@ -69,8 +97,14 @@ function takeBackPlan(view: RuleJobView, count: number, managers: string, target
 function plan(view: RuleJobView, count: number): string[] {
   const managers = [...new Set(view.parts.map((p) => p.manager))].join(", ");
   const targets = [...new Set(view.parts.map((p) => p.target))].join(", ");
-  if (view.write) return writePlan(view.write, managers, targets, isPaloAlto(view));
-  if (view.action === "TAKE_BACK") return takeBackPlan(view, count, managers, targets);
+  if (view.write) {
+    return view.write.merge ? mergePlanLines(view.write, view.write.merge, managers, targets)
+      : writePlan(view.write, managers, targets, isPaloAlto(view));
+  }
+  if (view.action === "TAKE_BACK") {
+    return view.takeBack?.merge ? mergeTakeBackLines(view.takeBack.merge, managers, targets)
+      : takeBackPlan(view, count, managers, targets);
+  }
   const rules = plural(count, "rule");
   const text = view.settings.description ? ` and writes the text "${view.settings.description}" into each` : "";
   const what = view.action === "DISABLE" ? `turns off ${rules}${text}`

@@ -18,6 +18,9 @@
 #   30 NO_CHANGE     -> nothing to ship
 #   50 harness error -> retried once, then queued with harness=ERROR (the ship pretest still runs; never blocks on us)
 #   other            -> queued with harness=ERROR (same: the pretest gates it)
+# Class 9: a gate whose tests run on HOST-A waits (no slot held) while the test server cannot be reached and goes on by
+# itself; a run that lost the server in the middle is INFRA: no ship or held record, no repair turn, it runs again.
+# NEXUS_REACH_POLL_S: seconds between two looks while waiting (default 30; the check itself is kept 60 s).
 # Harness runs that test on the Mac are serialized (one mkdir lock); runs carried to HOST-A use up to three slots.
 # Class 21 (G1611): HOST-A carries all test load by default (the harness's own default carrier is hosta; the off switch
 # below now says `--carrier mac` explicitly). The Mac fallback is gone (PO 2026-12-09): a failed HOST-A call is retried
@@ -216,15 +219,44 @@ gate_repair() {
   GATE_REPAIR_NAME=$rn
 }
 
+# gate_needs_server <worktree>: 0 when this lane's harness run has a remote part.
+gate_needs_server() { [ "$(gate_carrier "$1")" = "--carrier hosta" ] || [ "$(gate_integration "$1")" = hosta ]; }
+# gate_lost_server <exit code> <report>: 0 = the run did not end because of the lane: the test server does not answer, or
+# the connection broke off (the host gave no result) and it answers again -- the second case once (GATE_CUT).
+gate_lost_server() {
+  local alert
+  case "$1" in 0|12|30) return 1;; esac
+  alert=$(gate_infra_alert "$2")
+  [ "$1" = 20 ] && [ -z "$alert" ] && return 1   # held for a guarded path: a real verdict
+  server_gate gate glog fresh || return 0
+  [ "$GATE_CUT" = 0 ] || return 1
+  case "$alert" in *no_host_result*) GATE_CUT=1; return 0;; esac
+  return 1
+}
+
 # gate_main <name>: run the harness on a finished lane and act on its typed exit code.
 gate_main() {
-  local n=$1 wt meta report t0 rc secs tag fails note alert verdict
+  local n=$1 wt meta report t0 rc secs tag fails note alert verdict remote=0
+  GATE_CUT=0
   wt=$OPS_CODO/nexus-q-$n; meta=$Q/done/$n.meta; [ -e "$meta" ] || meta=$Q/started/$n.meta
   mkdir -p "$L" "$SQ"
-  gate_lock "$wt"; trap gate_unlock EXIT
-  report=$L/harness-$n.json; t0=$(date +%s)
-  rc=$(gate_run_harness "$n" "$wt" "$meta" "$report")
-  [ "$rc" = 50 ] && { glog "HARNESS $n error 50, retrying once"; rm -f "$report"; rc=$(gate_run_harness "$n" "$wt" "$meta" "$report"); }
+  gate_needs_server "$wt" && remote=1
+  report=$L/harness-$n.json
+  trap gate_unlock EXIT
+  while :; do
+    while [ "$remote" = 1 ] && ! server_gate gate glog; do sleep "${NEXUS_REACH_POLL_S:-30}"; done
+    gate_lock "$wt"
+    # The wait for a slot can be long: look again before the run starts.
+    if [ "$remote" = 1 ] && ! server_gate gate glog; then gate_unlock; continue; fi
+    t0=$(date +%s)
+    rc=$(gate_run_harness "$n" "$wt" "$meta" "$report")
+    if [ "$rc" = 50 ] && { [ "$remote" = 0 ] || server_gate gate glog fresh; }; then
+      glog "HARNESS $n error 50, retrying once"; rm -f "$report"; rc=$(gate_run_harness "$n" "$wt" "$meta" "$report")
+    fi
+    [ "$remote" = 1 ] && gate_lost_server "$rc" "$report" || break
+    glog "HARNESS INFRA $n: the run lost the test server; it runs again once the server answers (no repair turn)"
+    rm -f "$report"; gate_unlock
+  done
   secs=$(( $(date +%s) - t0 ))
   case "$rc" in
     0|12|50)

@@ -178,10 +178,13 @@ public interface ApprovedJobs {
                     Optional.empty(), Optional.empty());
         }
 
-        /** The rules of a job that has an order instead of a rule list; empty for a job with a rule list. */
+        /**
+         * The rules of a job that has an order instead of a rule list, in a merge the old ones too; empty for a job with a
+         * rule list.
+         */
         public Optional<Integer> orderedRules() {
-            return write.map(order -> order.order().rules().size())
-                    .or(() -> takeBack.map(order -> order.order().rules().size()));
+            return write.map(order -> order.order().touchedRules())
+                    .or(() -> takeBack.map(order -> order.order().touchedRules()));
         }
 
         @Override

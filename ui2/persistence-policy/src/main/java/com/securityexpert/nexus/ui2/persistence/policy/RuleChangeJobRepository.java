@@ -166,6 +166,14 @@ public final class RuleChangeJobRepository {
                 .map(row -> row.get("job_id", String.class))));
     }
 
+    /** The jobs that merge rules and the take backs of such jobs: their stored order has a merge part. */
+    public Set<String> mergeJobIds() {
+        return transactions.inTransaction(db -> Set.copyOf(db.fetch("select job_id from rule_change_write "
+                + "where jsonb_typeof(plan -> 'write' -> 'merge') = 'object' "
+                + "or jsonb_typeof(plan -> 'takeBack' -> 'merge') = 'object'")
+                .map(row -> row.get("job_id", String.class))));
+    }
+
     /** What the rehearsal of this same order showed ({@link RuleChangeRunRepository#rehearsal}); empty: there is none. */
     public Optional<RehearsalProof.Rehearsal> rehearsal(String managerId, String layer, List<String> requestLines,
             String planJson) {

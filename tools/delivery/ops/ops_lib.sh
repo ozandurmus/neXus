@@ -75,6 +75,44 @@ stamp_entry() {
   touch -r "$f" "$keep" && echo "$k=$v" >> "$f" && touch -r "$keep" "$f"; rm -f "$keep"
 }
 
+# ---- nothing starts while the test server cannot be reached (failure class 9) ----------------------------------------
+# The test server is the one the existing ssh path uses (NEXUS_HOST, else the first line of ~/.config/nexus/hosta); with
+# none configured there is nothing to check. The answer of one short ssh is kept 60 s in $OPS_STATE/.reach
+# ("<checked epoch> <up|down> <down since>"). Host, account and address are never printed.
+ops_epoch() { date +%s; }
+# server_reachable [fresh]: 0 = reachable. `fresh` asks again instead of using the kept answer.
+server_reachable() {
+  local host=${NEXUS_HOST:-} cache=$OPS_STATE/.reach now at="" ans="" since="" new=up
+  [ -n "$host" ] || host=$(head -1 "$HOME/.config/nexus/hosta" 2>/dev/null)
+  [ -n "$host" ] || return 0
+  now=$(ops_epoch)
+  read -r at ans since 2>/dev/null < "$cache" || true
+  if [ "${1:-}" != fresh ] && [ -n "$at" ] && [ $((now - at)) -lt 60 ]; then [ "$ans" = up ]; return; fi
+  if ssh -n -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "$host" true >/dev/null 2>&1; then
+    since=""
+  else
+    new=down; [ "$ans" = down ] && [ -n "$since" ] || since=$(date '+%F %T')
+  fi
+  mkdir -p "$OPS_STATE" 2>/dev/null
+  echo "$now $new $since" > "$cache.$$" && mv "$cache.$$" "$cache"
+  [ "$new" = up ]
+}
+# server_gate <who> <log function> [fresh]: server_reachable that writes one line into <who>'s log when an outage starts
+# and one when it ends, however often it is asked in between. No ALERT, no record, no PAUSED file.
+server_gate() {
+  local mark=$OPS_STATE/.reach-wait-$1 since="" at ans
+  if server_reachable "${3:-}"; then
+    if mv "$mark" "$mark.$$" 2>/dev/null; then
+      since=$(cat "$mark.$$"); rm -f "$mark.$$"
+      "$2" "WAIT test server unreachable since $since ended: reachable again"
+    fi
+    return 0
+  fi
+  read -r at ans since 2>/dev/null < "$OPS_STATE/.reach" || true
+  if (set -C; echo "$since" > "$mark") 2>/dev/null; then "$2" "WAIT test server unreachable since $since"; fi
+  return 1
+}
+
 # PAUSED ownership guard (ship failure classes 54/55). Only the pipeline may remove a pause it created.
 pause_pipeline() {
   local pause=$1 reason=${2:-INFRA pipeline paused} expiry

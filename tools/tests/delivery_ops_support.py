@@ -59,6 +59,22 @@ class OpsEnv:
         path.chmod(path.stat().st_mode | stat.S_IEXEC)
         return path
 
+    def test_server(self) -> str:
+        """A configured test server behind a fake ssh and a fake clock (never a real host). $OPS_TMP/server holds up|down,
+        $OPS_TMP/clock the epoch, ssh-calls one line per ssh. Returns the shell prelude that puts the clock in place:
+        put it after the sourced script, where `sleep` then only moves the clock."""
+        self.env.update({"NEXUS_HOST": "test-server.invalid", "OPS_TMP": str(self.tmp)})
+        (self.tmp / "server").write_text("up\n")
+        (self.tmp / "clock").write_text("1000\n")
+        self.fake("ssh", 'echo "$*" >> "$OPS_TMP/ssh-calls"; grep -q up "$OPS_TMP/server" || exit 255')
+        return ('ops_epoch() { cat "$OPS_TMP/clock"; }\n'
+                'tick() { echo $(( $(cat "$OPS_TMP/clock") + $1 )) > "$OPS_TMP/clock"; }\n'
+                'sleep() { tick "${1%.*}"; }\n')
+
+    def ssh_calls(self) -> list:
+        f = self.tmp / "ssh-calls"
+        return f.read_text().splitlines() if f.exists() else []
+
     def bash(self, script: str, cwd: Path | None = None, extra_env: dict | None = None, timeout: int = 120):
         env = dict(self.env, **(extra_env or {}))
         return subprocess.run(["bash", "-c", script], cwd=str(cwd or self.tmp), env=env, capture_output=True, text=True,

@@ -3,6 +3,7 @@ counter.sh). The tests use a local bare repository as origin in a temp dir: no n
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -168,3 +169,116 @@ def test_callers_checkout_is_untouched(tmp_path):
              _git(w.a, "for-each-ref", "refs/heads"), _git(w.a, "diff", "--cached"))
     assert before == after
     assert _git(w.a, "for-each-ref", "refs/nexus-reservations") == ""
+
+
+def old_highest_v(repo: Path) -> int:
+    """The way before the tip cache: one diff per lane/fix branch."""
+    names = _git(repo, "ls-tree", "--name-only", "origin/main", MIG + "/").splitlines()
+    for b in _git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/lane/", "refs/heads/fix/").split():
+        names += _git(repo, "diff", "--name-only", "--diff-filter=A", f"origin/main...{b}", "--", MIG + "/").splitlines()
+    return max([int(m.group(1)) for n in names for m in [re.search(r"/V(\d+)__", "/" + n)] if m], default=0)
+
+
+def new_highest_v(w: World, monkeypatch) -> tuple[int, list[str]]:
+    """highest_v() and the names of the git commands it ran."""
+    monkeypatch.syspath_prepend(str(OPS))
+    import reservation
+    monkeypatch.setenv("NEXUS_OPS_REPO", str(w.a))
+    monkeypatch.setenv("NEXUS_OPS_STATE", str(w.state))
+    monkeypatch.delenv("NEXUS_MIGRATION_DIR", raising=False)
+    calls: list[str] = []
+    real = reservation.git
+
+    def spy(repo, *args, **kwargs):
+        calls.append(args[0])
+        return real(repo, *args, **kwargs)
+
+    monkeypatch.setattr(reservation, "git", spy)
+    try:
+        return reservation.Reserver().highest_v(), calls
+    finally:
+        monkeypatch.setattr(reservation, "git", real)
+
+
+def branch(w: World, name: str, change, base: str = "main") -> None:
+    _git(w.a, "checkout", "-q", "-b", name, base)
+    change()
+    _git(w.a, "add", "-A")
+    _git(w.a, "commit", "-q", "-m", name)
+    _git(w.a, "checkout", "-q", "main")
+
+
+def add(w: World, *versions: int):
+    def change():
+        (w.a / MIG).mkdir(parents=True, exist_ok=True)
+        for v in versions:
+            (w.a / MIG / f"V{v}__x{v}.sql").write_text(f"create table t{v}(id int, name text, note text);\n")
+    return change
+
+
+def push_main(w: World) -> None:
+    _git(w.a, "push", "-q", "origin", "main")
+    _git(w.a, "fetch", "-q", "origin")
+
+
+def test_the_cached_way_gives_the_same_number_as_one_diff_per_branch(tmp_path, monkeypatch):
+    w = World(tmp_path)
+
+    def same(expected: int) -> list[str]:
+        got, calls = new_highest_v(w, monkeypatch)
+        assert (got, old_highest_v(w.a)) == (expected, expected)
+        return calls
+
+    branch(w, "lane/merged", add(w, 7))
+    _git(w.a, "merge", "-q", "--no-ff", "-m", "ship", "lane/merged")
+    push_main(w)
+    same(7)
+    branch(w, "lane/open", add(w, 12))
+    branch(w, "fix/open", add(w, 11))
+    # a migration of main renamed on a branch is a rename, not an added file: neither way counts it
+    branch(w, "lane/renamed", lambda: _git(w.a, "mv", f"{MIG}/V5__base.sql", f"{MIG}/V40__base.sql"))
+    branch(w, "lane/deleted", add(w, 30))
+    branch(w, "other/not-a-lane", add(w, 90))
+    first = same(30)
+    assert first.count("diff-tree") == 1 and "diff" not in first        # every new tip in one call
+    again = same(30)
+    assert "diff-tree" not in again and "diff" not in again             # nothing new: answered from the cache
+    _git(w.a, "branch", "-q", "-D", "lane/deleted")
+    same(12)
+    _git(w.a, "branch", "-q", "-m", "lane/open", "lane/open-renamed")
+    assert "diff-tree" not in same(12)                                  # a renamed branch keeps its tip
+    branch(w, "lane/later", add(w, 15), base="lane/open-renamed")       # stacked on an open branch
+    same(15)
+    # part of a branch reaches main: the same tip is counted from its new fork point
+    _git(w.a, "checkout", "-q", "-b", "lane/part", "main")
+    add(w, 50)()
+    _git(w.a, "add", "-A")
+    _git(w.a, "commit", "-q", "-m", "part one")
+    part = _git(w.a, "rev-parse", "HEAD").strip()
+    add(w, 20)()
+    _git(w.a, "add", "-A")
+    _git(w.a, "commit", "-q", "-m", "part two")
+    _git(w.a, "checkout", "-q", "main")
+    same(50)
+    _git(w.a, "merge", "-q", "--no-ff", "-m", "ship part", part)
+    (w.a / MIG / "V50__x50.sql").unlink()
+    _git(w.a, "commit", "-q", "-am", "main drops it")
+    push_main(w)
+    same(20)
+    # main has merged into a branch: two fork points, diffed on its own
+    _git(w.a, "checkout", "-q", "lane/later")
+    _git(w.a, "merge", "-q", "--no-ff", "-m", "update from main", "main")
+    _git(w.a, "checkout", "-q", "main")
+    same(20)
+
+
+@pytest.mark.parametrize("damage", ["", "{", "[]", '{"dir": 1}', '{"dir": "%s/", "tips": {"x": []}}' % MIG, None])
+def test_a_damaged_or_missing_tip_cache_is_built_again(tmp_path, monkeypatch, damage):
+    w = World(tmp_path)
+    branch(w, "lane/open", add(w, 9))
+    assert new_highest_v(w, monkeypatch)[0] == 9
+    cache = w.state / "migration-tip-cache.json"
+    good = cache.read_text()
+    cache.unlink() if damage is None else cache.write_text(damage)
+    got, calls = new_highest_v(w, monkeypatch)
+    assert got == 9 and "diff-tree" in calls and cache.read_text() == good

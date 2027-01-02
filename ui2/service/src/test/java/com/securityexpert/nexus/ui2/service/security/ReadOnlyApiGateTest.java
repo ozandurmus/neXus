@@ -85,7 +85,7 @@ class ReadOnlyApiGateTest {
             for (String method : List.of("GET", "HEAD")) {
                 for (var feature : ReadOnlyApiRoutes.Feature.values()) {
                     var verdict = gate.decide(request(API_PORT, method, concrete(route.path()), caller(true, Set.of(feature))), false);
-                    assertEquals(feature == route.feature(), verdict.permitted(), method + " " + route.path() + " " + feature);
+                    assertEquals(route.openedBy(feature), verdict.permitted(), method + " " + route.path() + " " + feature);
                     if (!verdict.permitted()) assertEquals(unknown, verdict, route.path());
                 }
                 for (var nothing : java.util.Arrays.asList(Set.<ReadOnlyApiRoutes.Feature>of(), null)) {

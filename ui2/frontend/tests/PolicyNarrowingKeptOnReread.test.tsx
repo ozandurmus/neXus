@@ -5,7 +5,7 @@ import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyScreen } from "../src/product-modules/policy/PolicyScreen";
 import { RuleActivityScreen } from "../src/product-modules/policy/RuleActivityScreen";
 import type { PolicyInsight, PolicyMetadata, PolicyRule } from "../src/auth/adminApi";
-import { expandByText, openPicker, findButtonByText, findByAria } from "./fastQueries";
+import { expandByText, openPicker, findButtonByText, findByAria, getByAria, getFieldByLabel } from "./fastQueries";
 
 /**
  * The stored policy is read again while a rule is being narrowed from a log: the panel of the rule stays as it was, says that
@@ -42,34 +42,41 @@ function narrowing(state: Stored, url: string, init?: RequestInit): Response | u
     distinctFlows: rules.length, canSendToCleanup: true, resultSha256: "a".repeat(64), proposedRules: rules });
 }
 
+// Text, aria-label and <label> lookups: role-with-name queries over the whole page are too slow on a busy test host (fastQueries).
 async function analyse(entries = "900") {
-  const open = await screen.findByRole("button", NARROW);
-  fireEvent.click(open);
+  fireEvent.click(await findButtonByText("Narrow this rule from a log"));
   const text = "src,dst,dport,proto,rule,time\n192.0.2.10,198.51.100.1,443,tcp,rule-1,2026-10-01T10:00:00Z\n";
   const file = new File([text], "log.csv", { type: "text/csv" });
   // jsdom has no Blob.text(); the preview reads the slice it takes of the picked file.
   vi.spyOn(file, "slice").mockReturnValue({ size: file.size, text: async () => text } as Blob);
-  fireEvent.change(screen.getByLabelText("Traffic log CSV file"), { target: { files: [file] } });
-  const confirm = await screen.findByRole("checkbox", { name: "I confirm the columns" });
+  fireEvent.change(getByAria(document.body, "Traffic log CSV file"), { target: { files: [file] } });
+  const confirm = (await screen.findByText("I confirm the columns")).closest("label")!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   await waitFor(() => expect(confirm).toBeEnabled());
   fireEvent.click(confirm);
-  fireEvent.change(screen.getByRole("spinbutton", { name: "Most entries in one list" }), { target: { value: entries } });
-  const find = screen.getByRole("button", { name: "Find narrower rules" });
+  fireEvent.change(getFieldByLabel("Most entries in one list"), { target: { value: entries } });
+  const find = await findButtonByText("Find narrower rules");
   await waitFor(() => expect(find).toBeEnabled());
   fireEvent.click(find);
-  await screen.findByRole("region", { name: "Narrower rules" });
+  await findByAria("Narrower rules");
 }
-const tickOf = (position: number) => screen.getByRole("checkbox", { name: `Send rule ${position}` }) as HTMLInputElement;
+const tickOf = (position: number) => getByAria(document.body, `Send rule ${position}`) as HTMLInputElement;
 async function untick(position: number) {
   await waitFor(() => expect(tickOf(position)).toBeEnabled());
   fireEvent.click(tickOf(position));
   expect(tickOf(position).checked).toBe(false);
 }
+/** The older-result warning goes away as soon as the computation starts; the new result is there only when it is shown again. */
+async function resultIsCurrent() {
+  await waitFor(() => {
+    expect(screen.queryByText(OLDER)).toBeNull();
+    expect(getByAria(document.body, "Narrower rules").closest("[hidden]")).toBeNull();
+  });
+}
 async function analyseAgain() {
-  const again = await screen.findByRole("button", { name: "Analyse again" });
+  const again = await findButtonByText("Analyse again");
   await waitFor(() => expect(again).toBeEnabled());
   fireEvent.click(again);
-  await waitFor(() => expect(screen.queryByText(OLDER)).toBeNull());
+  await resultIsCurrent();
 }
 /** File, columns, confirmation, entry limit, result and ticks are all as they were. */
 function asItWas(panel: HTMLElement) {
@@ -170,10 +177,10 @@ describe("The rules table reads the policy again", () => {
     state.narrowed = [OLD_RULES, OLD_RULES];
     refresh();
     await screen.findByText(OLDER);
-    const find = screen.getByRole("button", { name: "Find narrower rules" });
+    const find = await findButtonByText("Find narrower rules");
     await waitFor(() => expect(find).toBeEnabled());
     fireEvent.click(find);
-    await waitFor(() => expect(screen.queryByText(OLDER)).toBeNull());
+    await resultIsCurrent();
     expect([1, 2, 3].map(n => tickOf(n).checked)).toEqual([true, false, true]);
     expect(screen.queryByText(/dropped/)).toBeNull();
   });
@@ -267,19 +274,20 @@ describe("Policy Insights reads the policy again", () => {
     state.collectedAt = SECOND;
     refresh();
     await analyseAgain();
-    const send = screen.getByRole("button", { name: "Send to approval" });
+    const send = await findButtonByText("Send to approval");
     await waitFor(() => expect(send).toBeEnabled());
     fireEvent.click(send);
-    const dialog = await screen.findByRole("dialog", { name: "Send to approval" });
-    fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "Synthetic reason for the test" } });
-    const confirm = within(dialog).getByRole("button", { name: "Send" });
+    const dialog = (await screen.findByText("Send to approval", { selector: "h2" })).closest<HTMLElement>('[role="dialog"]')!;
+    // The first textarea of a multiline field is the one typed in; the second only measures its height.
+    fireEvent.change(dialog.querySelector("textarea")!, { target: { value: "Synthetic reason for the test" } });
+    const confirm = within(dialog).getByText("Send", { selector: "button" });
     await waitFor(() => expect(confirm).toBeEnabled());
     fireEvent.click(confirm);
-    const openRun = await screen.findByRole("button", { name: "Open cleanup run" });
+    const openRun = await findButtonByText("Open cleanup run");
     await waitFor(() => expect(openRun).toBeEnabled());
     fireEvent.click(openRun);
-    await settle();
-    expect(document.querySelector("[data-cleanup-runs]")).not.toBeNull();
+    // Waited for, not looked at after a fixed pause: on a busy test host the view can take longer than any pause.
+    await waitFor(() => expect(document.querySelector("[data-cleanup-runs]")).not.toBeNull());
   });
 
   it("starts empty after the detail was closed", async () => {

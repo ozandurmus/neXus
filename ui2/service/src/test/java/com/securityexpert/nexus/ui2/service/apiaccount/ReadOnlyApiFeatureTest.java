@@ -13,6 +13,8 @@ import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import com.securityexpert.nexus.ui2.persistence.device.GenericDevices;
+import com.securityexpert.nexus.ui2.service.security.ReadOnlyApiCaller;
 import com.securityexpert.nexus.ui2.service.security.ReadOnlyApiRoutes;
 import com.securityexpert.nexus.ui2.service.security.ReadOnlyApiRoutes.Feature;
 
@@ -42,7 +44,7 @@ class ReadOnlyApiFeatureTest {
                 String target = route.path().replace("*", "id-1");
                 var answer = send(method, target);
                 String what = method + " " + route.path() + " with " + features;
-                if (features.contains(route.feature())) {
+                if (features.stream().anyMatch(route::openedBy)) {
                     assertEquals(200, answer.getStatus(), what);
                     assertEquals(List.of(target), port.served, what);
                 } else {
@@ -61,6 +63,39 @@ class ReadOnlyApiFeatureTest {
             port.allow(List.of(feature.name()));
             opensOnly(Set.of(feature));
         }
+    }
+
+    /** A device of a kind the account may not read gets the answer of an unknown device; only the row says why. */
+    @Test
+    void aDeviceOfAnotherKindIsAnsweredLikeAnUnknownDevice() throws Exception {
+        port.allow(List.of("FIREWALLS"));
+        port.service = (request, response) -> {
+            if (request.getServletPath().endsWith("/other")) {
+                assertEquals(false, ReadOnlyApiCaller.readableKinds(request).test("cisco_nxos"));
+            }
+            ReadOnlyApiPort.json(response, 404, "{\"error\":\"NOT_FOUND\"}");
+        };
+        var unknown = everything(send("GET", "/devices/none"));
+        assertEquals("NOT_FOUND", port.last().result());
+        assertEquals(unknown, everything(send("GET", "/devices/other")));
+        assertEquals(List.of("FEATURE_NOT_ALLOWED", 404, "/devices/*", "account-1"), List.of(port.last().result(),
+                port.last().status(), port.last().route(), port.last().accountId()));
+    }
+
+    /** One rule for the two kinds, the one of the device lists; a request of a person is never narrowed. */
+    @Test
+    void theKindOfADeviceIsTheOneOfTheLists() {
+        var firewalls = new ReadOnlyApiCaller("account-1", "key", true, Set.of(Feature.FIREWALLS));
+        var others = new ReadOnlyApiCaller("account-1", "key", true, Set.of(Feature.OTHER_DEVICES));
+        for (String vendor : GenericDevices.VENDORS) {
+            assertEquals(List.of(false, true), List.of(firewalls.mayReadKind(vendor), others.mayReadKind(vendor)), vendor);
+        }
+        for (String vendor : List.of("check_point", "palo_alto", "fortinet", "cisco_asa", "radware", "infoblox")) {
+            assertEquals(List.of(true, false), List.of(firewalls.mayReadKind(vendor), others.mayReadKind(vendor)), vendor);
+        }
+        var person = new org.springframework.mock.web.MockHttpServletRequest();
+        assertEquals(true, ReadOnlyApiCaller.readableKinds(person).test("cisco_nxos"));
+        assertEquals(null, person.getAttribute(ReadOnlyApiCaller.HIDDEN_DEVICE_ATTRIBUTE));
     }
 
     @Test

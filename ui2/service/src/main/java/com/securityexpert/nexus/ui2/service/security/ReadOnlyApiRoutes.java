@@ -57,7 +57,7 @@ public final class ReadOnlyApiRoutes {
     }
 
     /**
-     * @param feature         an account reads the route only when this feature is chosen for it
+     * @param feature         an account reads the route only when this feature is chosen for it; see {@link #openedBy}
      * @param path            the route with {@code *} for a path variable
      * @param parameters      the only query parameters
      * @param wholeDeviceList counts against "whole lists of all devices a minute"
@@ -75,6 +75,15 @@ public final class ReadOnlyApiRoutes {
             return "GET " + path;
         }
 
+        /**
+         * Whether the feature lets an account ask the route at all. A route of one device follows the kind of that device
+         * (Amendment A-2026-12-31): {@code OTHER_DEVICES} asks it too, and {@link ReadOnlyApiCaller#mayReadKind} decides
+         * which devices it answers.
+         */
+        public boolean openedBy(Feature chosen) {
+            return chosen == feature || chosen == Feature.OTHER_DEVICES && ONE_DEVICE.contains(path);
+        }
+
         /** The values in the place of the path variables. */
         public List<String> ids(String servletPath) {
             String[] pattern = path.split("/", -1);
@@ -86,6 +95,8 @@ public final class ReadOnlyApiRoutes {
             return ids;
         }
     }
+
+    private static final Set<String> ONE_DEVICE = Set.of("/devices/*", "/devices/*/inventory");
 
     private static final Map<String, Route> ROUTES = new LinkedHashMap<>();
 

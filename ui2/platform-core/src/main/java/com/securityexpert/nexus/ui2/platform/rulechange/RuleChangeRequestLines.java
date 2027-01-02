@@ -83,4 +83,22 @@ public final class RuleChangeRequestLines {
         if (comment) lines.add("W9");
         return lines.stream().map(line -> "rule_change_" + line.toLowerCase(Locale.ROOT)).toList();
     }
+
+    /**
+     * The lines a merge can send, no others, as their gate ids (RULE_MERGE_WRITE_CONTRACT section 7): sign-in, reads,
+     * publish or discard, the search for an earlier session, the value read, the merged rule and the disable of the old
+     * ones. No object is created or searched by name.
+     */
+    public static List<String> merge() {
+        return gates("C1", "C2", "C7", "W10", "W2", "W8", "C3");
+    }
+
+    /** The lines the take back of a merge can send, no others: sign-in, reads, enable, delete, publish or discard. */
+    public static List<String> mergeTakeBack() {
+        return gates("C1", "C2", "C4", "C5", "C7");
+    }
+
+    private static List<String> gates(String... lines) {
+        return List.of(lines).stream().map(line -> "rule_change_" + line.toLowerCase(Locale.ROOT)).toList();
+    }
 }

@@ -1556,3 +1556,127 @@ def test_a_failed_test_or_a_fail_verdict_is_still_blamed(ops, log_lines):
     failed_batch(ops, "C4", LANE, log_lines)
     run_finish(ops, "C4")
     assert (ops.sq / "failed" / f"{LANE}.ship").exists() and len(list(ops.lq.glob("*-fix-*.brief"))) == 1
+
+
+# ---- class 9: nothing starts while the test server cannot be reached ------------------------------------------------
+
+def server_down(ops):
+    prelude = ops.test_server()
+    (ops.tmp / "server").write_text("down\n")
+    return prelude
+
+
+def untouched(ops):
+    """No failed or held record, no fix lane, no PAUSED file."""
+    assert not list((ops.sq / "failed").glob("*")) and not list((ops.sq / "held").glob("*"))
+    assert list(ops.lq.glob("*.brief")) == [] and not (ops.sq / "PAUSED").exists()
+
+
+def test_the_reachability_answer_is_kept_for_60_seconds_and_never_names_the_server(ops):
+    prelude = ops.test_server()
+    body = ('server_reachable && echo A; tick 59; server_reachable && echo B; echo down > "$OPS_TMP/server"\n'
+            'server_reachable && echo C; tick 1; server_reachable || echo D; server_reachable fresh || echo E')
+    r = ops.source("ops_lib.sh", prelude + body)
+    assert r.stdout.split() == ["A", "B", "C", "D", "E"] and len(ops.ssh_calls()) == 3, r.stdout + r.stderr
+    assert "test-server.invalid" not in r.stdout + r.stderr
+
+
+def test_without_a_configured_test_server_there_is_nothing_to_check(ops):
+    ops.fake("ssh", "exit 255")
+    assert ops.source("ops_lib.sh", "server_reachable && echo UP").stdout.strip() == "UP"
+
+
+def test_the_test_server_may_be_named_by_the_hosta_file(ops):
+    prelude = server_down(ops)
+    del ops.env["NEXUS_HOST"]
+    (ops.home / ".config" / "nexus").mkdir(parents=True)
+    (ops.home / ".config" / "nexus" / "hosta").write_text("test-server.invalid\n")
+    r = ops.source("ops_lib.sh", prelude + "server_reachable || echo DOWN")
+    assert r.stdout.strip() == "DOWN" and ops.ssh_calls()[0].endswith("test-server.invalid true")
+
+
+def test_an_outage_writes_one_line_when_it_starts_and_one_when_it_ends(ops):
+    prelude = server_down(ops)
+    body = ('for i in 1 2 3 4 5; do server_gate ship log; tick 61; done; echo up > "$OPS_TMP/server"\n'
+            'server_gate ship log; tick 61; server_gate ship log')
+    out = ops.source("ship-runner.sh", prelude + body).stdout.splitlines()
+    assert len(out) == 2 and "WAIT test server unreachable since " in out[0]
+    assert out[1].split(" ", 2)[2] == out[0].split(" ", 2)[2] + " ended: reachable again"
+
+
+ITERATION = ('set -u; pipeline_state_tick() { :; }; sweep_lane_wts() { :; }; busy() { return 1; }\n'
+             'express_item() { return 1; }; affinity_of() { echo neutral; }\nBATCH0=1; BATCH=1\n')
+
+
+def test_no_batch_starts_while_the_server_is_down_and_the_item_stays_queued(ops):
+    prelude = server_down(ops)
+    entry = ops.sq / f"{LANE}.ship"
+    entry.write_text(f"branch=lane/q-{LANE}\nname={LANE}\n")
+    r = ops.source("ship-runner.sh", prelude + ITERATION + "ship_iteration; ship_iteration; ship_iteration")
+    assert r.stdout.count("WAIT test server unreachable since") == 1 and "fetch failed" not in r.stdout, r.stdout + r.stderr
+    assert entry.read_text() == f"branch=lane/q-{LANE}\nname={LANE}\nqueued_at={fields_of(entry)['queued_at']}\n"
+    assert not list((ops.sq / "inflight").glob("*"))
+    untouched(ops)
+    (ops.tmp / "server").write_text("up\n")
+    out = ops.source("ship-runner.sh", prelude + ITERATION + "tick 61; ship_iteration").stdout
+    assert "ended: reachable again" in out and "fetch failed" in out     # it went on to start the batch by itself
+
+
+def fields_of(path):
+    return dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
+
+
+def test_a_manual_paused_keeps_its_meaning_and_the_server_is_not_asked(ops):
+    prelude = server_down(ops)
+    (ops.sq / "PAUSED").write_text("owner=po-owner\n")
+    ops.source("ship-runner.sh", prelude + ITERATION + "ship_iteration")
+    assert (ops.sq / "PAUSED").read_text() == "owner=po-owner\n" and ops.ssh_calls() == []
+
+
+LOST = {
+    "preview": (["FAILED batch/{b}: PREVIEW E2E: INFRA output ended after preview_database, exit 255"], None),
+    "infra-line": (["INFRA batch/{b}: ssh: could not resolve hostname", "FAILED batch/{b}: preview e2e failed"], None),
+    "pretest": (["FAILED batch/{b}: unit tests did not pass (FAIL unit tests (FAIL INFRA ))"],
+                "FAIL INFRA HOST-A could not run the pretest (carrier=hosta)\nPRETEST-CARRIER carrier=infra duration_s=1\n"),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(LOST))
+def test_batches_that_lost_the_server_before_their_merge_stay_queued(ops, kind):
+    prelude = server_down(ops)
+    lines, pretest = LOST[kind]
+    for batch, suffix in (("S1", "a"), ("S2", "b"), ("S3", "c")):
+        inflight(ops, batch, [f"{LANE}-{suffix}"], [line.format(b=batch) for line in lines])
+        if pretest:
+            (ops.logs / f"pretest-ship-{batch}.out").write_text(pretest)
+    r = ops.source("ship-runner.sh", prelude + 'infra=0; finish_batch S1; finish_batch S2; finish_batch S3; echo "INFRA=$infra"')
+    assert "INFRA=0" in r.stdout and r.stdout.count("WAIT test server unreachable since") == 1, r.stdout + r.stderr
+    assert sorted(p.name for p in ops.sq.glob("*.ship")) == [f"{LANE}-{s}.ship" for s in "abc"]
+    untouched(ops)
+
+
+@pytest.mark.parametrize("out_line,ship_log,pretest", [
+    ("FAILED batch/{b}: unit tests did not pass (FAIL unit tests (java tests 3 failures 1))", "", "java tests 3 failures 1\n"),
+    ("FAILED batch/{b}: preview e2e failed", "PREVIEW E2E FAILED TEST: e2e/screens.spec.ts:10 synthetic title\n", ""),
+])
+def test_a_named_test_failure_is_still_blamed_while_the_server_is_down(ops, out_line, ship_log, pretest):
+    prelude = server_down(ops)
+    (ops.logs / "ship-S4.log").write_text(ship_log)
+    (ops.logs / "pretest-ship-S4.out").write_text(pretest)
+    inflight(ops, "S4", [LANE], [out_line.format(b="S4")])
+    ops.source("ship-runner.sh", prelude + "finish_batch S4")
+    assert (ops.sq / "failed" / f"{LANE}.ship").exists()
+
+
+def test_a_merged_batch_is_not_requeued_as_a_lost_server(ops):
+    prelude = server_down(ops)
+    (ops.logs / "ship-S5.log").write_text('{"merged": "abc1234"}\n')
+    inflight(ops, "S5", [LANE], ["FAILED batch/S5: ssh: Connection timed out"])
+    r = ops.source("ship-runner.sh", prelude + "ship_lost_server S5 || echo NOT-LOST")
+    assert "NOT-LOST" in r.stdout
+
+
+def test_shipq3_writes_no_pipeline_pause_for_a_server_that_cannot_be_reached():
+    text = (OPS / "shipq3.sh").read_text()
+    block = text[text.index('elif [ -n "$infra_reason" ]; then'):text.index('elif [ -n "$host_dirty" ]; then')]
+    assert block.index("server_reachable fresh") < block.index("pause_pipeline")

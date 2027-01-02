@@ -55,7 +55,7 @@ Yes, for all but the two IPAM lists. Read from the code and from `read-only-api-
 
 **For the Product Owner to decide.** The two that go furthest: an account with only NETWORK_MAP gets the routes and interface
 addresses of firewalls and other devices, and an account with only FIREWALLS can read the header of another device when it knows its
-id. The first is what a map is; the second could be closed by refusing such an id on the API port. Until he decides, choose
+id. The first is what a map is; the second is closed since 2026-12-31 (contract, Amendment A-2026-12-31). Until he decides, choose
 NETWORK_MAP only for a system that may know the devices as well.
 
 ## Tests
