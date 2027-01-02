@@ -58,6 +58,8 @@ public final class PolicyPublishTrialRunner {
     /** Allowance between the manager's clock (rule times) and ours (publish receive times). */
     static final Duration CLOCK_TOLERANCE = Duration.ofMinutes(5);
 
+    private static final String ACCESS_RULE = "ACCESS_CONTROL_RULE";
+
     static final String NOT_BOUND = "NOT_BOUND";
     static final String MATCH = "MATCH", MISSED = "MISSED", EXTRA = "EXTRA", NOT_EVALUABLE = "NOT_EVALUABLE";
     static final String READ_INCOMPLETE = "READ_INCOMPLETE", NOT_READ_AGAIN = "NOT_READ_AGAIN", NO_RULE_TIMES = "NO_RULE_TIMES";
@@ -136,8 +138,10 @@ public final class PolicyPublishTrialRunner {
         Map<String, List<StoredChange>> bySession = step.changes(sourceId, uids, MAX_CHANGES_PER_RESULT + 1);
         List<StoredChange> changes = bySession.values().stream().flatMap(List::stream).toList();
         boolean tooMany = changes.size() > MAX_CHANGES_PER_RESULT || group.stream().anyMatch(Session::tooMany);
-        Set<String> changedUids = new HashSet<>();
-        changes.forEach(c -> changedUids.add(c.objectUid()));
+        Set<String> changedRules = accessRules(changes), changedOthers = new HashSet<>();
+        changes.stream().map(StoredChange::objectUid).filter(uid -> !changedRules.contains(uid)).forEach(changedOthers::add);
+        Set<String> changedUids = new HashSet<>(changedRules);
+        changedUids.addAll(changedOthers);
         List<StoredPolicy> domain = step.policies(binding);
 
         Map<String, List<String>> known = new LinkedHashMap<>();
@@ -160,8 +164,7 @@ public final class PolicyPublishTrialRunner {
             // One published session whose changes were not seen leaves the whole group undetermined.
             answer = new CpChangedPolicies.NotDetermined(CpChangedPolicies.Reason.NO_CHANGES_SEEN);
         } else {
-            answer = CpChangedPolicies.calculate(
-                    new CpChangedPolicies.Session(changes.stream().map(PolicyPublishTrialRunner::change).toList(), tooMany),
+            answer = CpChangedPolicies.calculate(new CpChangedPolicies.Session(changedRules, changedOthers, tooMany),
                     domain.stream().map(p -> new CpChangedPolicies.StoredPolicy(p.policyId(), () -> load.apply(p.policyId())))
                             .toList());
         }
@@ -174,21 +177,25 @@ public final class PolicyPublishTrialRunner {
                     List.of(), uidFound, uidNotFound, null));
             return;
         }
-        step.save(new Result(UUID.randomUUID(), sourceId, binding, uids, first, last, now, null,
-                ((CpChangedPolicies.Read) answer).policyIds(), uidFound, uidNotFound, known));
+        var read = (CpChangedPolicies.Read) answer;
+        // A policy outside the list is kept only for a changed object it stores; that is what the status card tells from it.
+        known.keySet().retainAll(read.policyIds());
+        known.putAll(read.othersElsewhere());
+        step.save(new Result(UUID.randomUUID(), sourceId, binding, uids, first, last, now, null, read.policyIds(), uidFound,
+                uidNotFound, known));
     }
 
-    private static CpChangedPolicies.Change change(StoredChange stored) {
-        return new CpChangedPolicies.Change(
-                "MODIFY_RULE".equals(stored.operation()) ? CpChangedPolicies.Operation.MODIFY : CpChangedPolicies.Operation.OTHER,
-                "ACCESS_CONTROL_RULE".equals(stored.objectType()) ? CpChangedPolicies.ObjectKind.RULE
-                        : CpChangedPolicies.ObjectKind.OTHER,
-                stored.objectUid());
+    private static Set<String> accessRules(List<StoredChange> changes) {
+        Set<String> uids = new HashSet<>();
+        changes.stream().filter(c -> ACCESS_RULE.equals(c.objectType())).forEach(c -> uids.add(c.objectUid()));
+        return uids;
     }
 
     /**
-     * MISSED: a changed rule is outside the list (in a policy read since the publish, or a changed uid found nowhere). EXTRA: a
-     * listed policy shows no changed rule. Only policies read since the publish can be looked at beside the listed ones.
+     * MISSED: a changed rule is outside the list (in a policy read since the publish, or a changed access rule found nowhere; an
+     * object found nowhere is no rule and proves nothing). EXTRA: a listed policy shows no changed rule, unless it is listed only
+     * for rules it shares with another listed policy and one of the listed policies did change. Only policies read since the
+     * publish can be looked at beside the listed ones.
      */
     private void check(Step step, Waiting result, Instant now) {
         Instant first = result.firstPublishedAt(), last = result.lastPublishedAt();
@@ -212,27 +219,33 @@ public final class PolicyPublishTrialRunner {
             listed.put(policyId, rules.get());
         }
 
+        List<StoredChange> changes = step.changes(result.sourceId(), result.sessionUids(), MAX_CHANGES_PER_RESULT)
+                .values().stream().flatMap(List::stream).toList();
         Set<String> announced = new HashSet<>();
-        step.changes(result.sourceId(), result.sessionUids(), MAX_CHANGES_PER_RESULT)
-                .values().forEach(changes -> changes.forEach(c -> announced.add(c.objectUid())));
-        Set<String> unaccounted = new HashSet<>(announced);
+        changes.forEach(c -> announced.add(c.objectUid()));
+        Set<String> announcedRules = accessRules(changes);
+        Set<String> unaccounted = new HashSet<>(announcedRules);
         result.knownUids().values().forEach(unaccounted::removeAll);
 
-        int extra = 0;
-        boolean untimed = false;
+        List<String> unchanged = new ArrayList<>();
+        boolean untimed = false, anyChanged = false;
         for (var policy : listed.entrySet()) {
             CpPolicyRuleTimes.Result rules = policy.getValue();
             unaccounted.removeAll(rules.uids());
             boolean changed = result.knownUids().getOrDefault(policy.getKey(), List.of()).stream()
                     .anyMatch(uid -> !rules.uids().contains(uid)) // removed
                     || announced.stream().anyMatch(uid -> modifiedSince(rules, uid, announcedSince));
+            anyChanged |= changed;
             if (changed) continue;
             if (announced.stream().anyMatch(uid -> rules.uids().contains(uid) && !rules.modified().containsKey(uid))) {
                 untimed = true;
             } else {
-                extra++;
+                unchanged.add(policy.getKey());
             }
         }
+        boolean sharedAllowed = anyChanged;
+        int extra = (int) unchanged.stream()
+                .filter(policyId -> !sharedAllowed || !listedOnlyForSharedRules(result, policyId, announcedRules)).count();
 
         int missed = 0;
         Set<String> elsewhere = step.changedElsewhere(result.binding(), result.sessionUids(), announcedSince);
@@ -258,6 +271,13 @@ public final class PolicyPublishTrialRunner {
             return;
         }
         step.checked(result.trialId(), missed > 0 ? MISSED : extra > 0 ? EXTRA : MATCH, null, missed, extra, now);
+    }
+
+    /** Whether every changed access rule the policy held when it was listed is also held by another listed policy. */
+    private static boolean listedOnlyForSharedRules(Waiting result, String policyId, Set<String> announcedRules) {
+        List<String> held = result.knownUids().getOrDefault(policyId, List.of()).stream().filter(announcedRules::contains).toList();
+        return !held.isEmpty() && held.stream().allMatch(uid -> result.policyIds().stream().anyMatch(other ->
+                !other.equals(policyId) && result.knownUids().getOrDefault(other, List.of()).contains(uid)));
     }
 
     private static boolean modifiedSince(CpPolicyRuleTimes.Result rules, String uid, Instant since) {

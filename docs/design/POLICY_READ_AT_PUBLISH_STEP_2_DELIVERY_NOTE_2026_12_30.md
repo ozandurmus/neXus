@@ -31,15 +31,35 @@ after the first, so steady editing still gets a read at least about every ten mi
 default). The reading pass adds up to 30 s. Publishes judged while a read of the policy runs wait together and are answered
 by one read after it.
 
-## 3. What the messages allow for `OTHER_CHANGE`
+## 3. Which groups are determined (changed 2027-01-01)
 
 Only "Modify Rule" and "Access Control Rule" are listed words; every other operation or object type is stored as `OTHER`.
-A message names a uid and no layer or package. So a group with an unlisted operation is read only when **every** change is an
-access rule, at least one uid is stored, and all stored uids lie in one and the same policy. An access rule uid that is stored
-nowhere is then **taken** to be a new rule of that policy. This is an inference, not a proof: the same session could have added
-a rule to another policy; the scheduled read catches it and the comparison reports it as `MISSED` when it can see it. Any
-object or other object type, stored uids in two policies (including a shared layer) or no stored uid: nothing is started.
-A group whose changes are all "Modify Rule" with a uid stored nowhere stays `UID_NOT_STORED`, as before.
+A message names a uid and no layer or package. Until 2027-01-01 one object or other object type stopped a group. The Product
+Owner then asked "Burası çalışır hale gelsin" (make this part work) after three groups of the live pilot domain had ended
+`OTHER_CHANGE` and none had started a read:
+
+| Modify Rule, access rule | other operation, access rule | other object types | changed uids stored / not stored |
+|---|---|---|---|
+| 68 | 52 | 5 | 68 / 57 |
+| 26 | 24 | 3 | 26 / 27 |
+| 1 | 1 | 1 | 1 / 2 |
+
+The rule now:
+
+- **Determined:** at least one changed access rule is stored. The list is every policy that holds a changed access rule uid, so a
+  shared layer lists all its policies and a group can list several; they are read one after the other.
+- An access rule uid that is stored nowhere is then **taken** to be a new rule of the listed policies. This is an inference, not a
+  proof: the same session could have added a rule to another policy; the scheduled read catches it and the comparison reports it
+  as `MISSED`. This also holds when every operation is "Modify Rule" (before: `UID_NOT_STORED`).
+- A change of anything else (an object, a NAT rule) neither stops the group nor adds a policy.
+- **Not determined:** no changed access rule is stored (only new rules, only objects, or both): `NO_STORED_RULE`, counted on the
+  card. The scheduled read catches it. `TOO_MANY`, `NO_CHANGES_SEEN`, `NO_STORED_POLICY`, `SNAPSHOT_UNUSABLE` and `NOT_BOUND` stay.
+  `OTHER_CHANGE` and `UID_NOT_STORED` are no longer given; older results keep them.
+
+A changed uid that is no access rule and that a policy **outside** the list stores (an object of its dictionary, or a NAT rule) is
+kept with the result (`known_uids` of that policy). The card then adds "Other policies may use a changed object; the scheduled
+read covers them." A new object is stored nowhere and adds nothing. It is found in the documents the calculation reads anyway; no
+query was added. Without the sentence nothing is proven: a policy whose copy lacks the object is not seen.
 
 ## 4. Comparison
 
@@ -50,8 +70,10 @@ its domain. The stored rule and object digests are no longer used; the rules' ow
   judgement is gone.
 - `MISSED`: a policy that is not listed, read since the publish, holds a changed uid so modified, or a rule that no message of
   any publish names modified between 60 min before the first publish (never before the previous publish of the domain) and
-  5 min after the last one; or a changed uid is in no listed policy and was never stored.
-- `EXTRA`: a listed policy did not change. `MATCH`: neither.
+  5 min after the last one; or a changed access rule uid is in no listed policy and was never stored. An object uid that is
+  found nowhere is not counted.
+- `EXTRA`: a listed policy did not change. Not counted when another listed policy changed and every changed access rule this one
+  held is also held by another listed policy: it is listed only because of a shared layer. `MATCH`: neither.
 - `NOT_EVALUABLE`: `READ_INCOMPLETE`, `NOT_READ_AGAIN`, or `NO_RULE_TIMES`.
 
 Limits: policies that were not read since the publish are not looked at, so `MATCH` says that every announced rule is in the
@@ -61,8 +83,24 @@ The 24 h, 60 min and 5 min allowances are constants of the comparison, not measu
 ## 5. Screen
 
 The trial card of the event trigger status shows one line for the newest publish: "started the read of 1 policy", or why none
-was started or why it waits, with the closed word and the age of the publish.
+was started or why it waits, with the closed word and the age of the publish, and the sentence of section 3 about other policies.
 
-## 6. Not validated
+## 6. Words that are not known yet (2027-01-01)
 
-Automated tests only. No publish has started a read on a real server; the switches are OFF.
+Three policy installs in three days gave no install event, so the real message does not carry the allow-listed operation words.
+The receiver writes one log line per clock hour and pod, `[EVENT_INTAKE_UNLISTED]`, at the end of an hour that had any such
+message (and at shutdown for the unfinished hour):
+
+- messages that were not allow-listed, per vendor and per pair of `operation` and `subject`;
+- accepted change messages whose `objecttype` is on no list, per word.
+
+Only these three keys are read. A value is written only when it is 1 to 40 letters, digits, spaces and hyphens, otherwise
+`OTHER_SHAPE`; a missing key is `NOT_PRESENT`. At most 50 different pairs and 50 different object types per hour, the rest as one
+count each. The values are read for Check Point sources only: in other vendors' logs the same key names can hold free text (the
+subject of a mail), so their messages are one count per vendor, `NOT_READ`. Nothing is stored in the database.
+
+## 7. Not validated
+
+Automated tests only. The switches are on for the pilot domain (2027-01-01), and no publish has started a read on a real server
+yet: the three groups judged since then ended `OTHER_CHANGE` under the rule before this change (table in section 3). Not measured:
+the operation words of new and deleted rules, the object type words of objects, and the words of an install message.

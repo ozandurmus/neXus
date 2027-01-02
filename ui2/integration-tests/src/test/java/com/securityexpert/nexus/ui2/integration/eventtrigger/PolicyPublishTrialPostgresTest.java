@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -14,6 +17,7 @@ import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 import org.jooq.SQLDialect;
@@ -38,12 +42,21 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyEventTriggerReposit
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyPublishTrialRepository;
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerScopeStateMachine.KillSwitchState;
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerTiming;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiver;
+import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiver.ReceiveOutcome;
+import com.securityexpert.nexus.ui2.service.eventintake.receiver.DurableDirectSyslogIntakeSink;
+import com.securityexpert.nexus.ui2.service.eventintake.receiver.EnrolledSyslogSource;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.EventIntakeRetention;
+import com.securityexpert.nexus.ui2.service.eventintake.receiver.SourceVendor;
+import com.securityexpert.nexus.ui2.service.eventintake.syslog.EventDedupeKeyHasher;
+import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventAllowlistParser;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerDecisionLog;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerSettingsService;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerSubmitDecisionService.WindowSettings;
 import com.securityexpert.nexus.ui2.service.eventtrigger.PolicyPublishReadStarter;
 import com.securityexpert.nexus.ui2.service.eventtrigger.PolicyPublishTrialRunner;
+import com.securityexpert.nexus.ui2.service.eventtrigger.binding.WireSpeedShedder;
 
 /**
  * The publish trial and the read at publish on PostgreSQL: a quiet published session is judged once; with every switch on it
@@ -133,12 +146,18 @@ class PolicyPublishTrialPostgresTest {
 
     /** The same with the given rules; a null time is a rule that carries none. */
     private void store(String letter, Instant collectedAt, Map<String, Instant> modifiedByUid) {
+        store(letter, collectedAt, modifiedByUid, List.of());
+    }
+
+    /** The same with stored objects of the given vendor uids. */
+    private void store(String letter, Instant collectedAt, Map<String, Instant> modifiedByUid, List<String> objectUids) {
         String id = policyId(letter);
         String rules = modifiedByUid.entrySet().stream().map(rule -> "{\"id\":\"r\",\"uuid\":\"" + rule.getKey() + "\",\"extras\":{"
                 + (rule.getValue() == null ? "" : "\"last-modified\":[\"" + rule.getValue() + "\"]") + "}}")
                 .collect(Collectors.joining(","));
         String document = "{\"metadata\":{\"id\":\"" + id + "\",\"vendor\":\"CP\",\"collectedAt\":\"" + collectedAt + "\"},"
-                + "\"objects\":{},\"failures\":[],\"sections\":[{\"id\":\"s\",\"name\":\"Section\",\"source\":\"CP access layer\","
+                + "\"objects\":{" + objectUids.stream().map(uid -> '"' + PolicySnapshot.ref(id, "object", uid) + "\":{}")
+                .collect(Collectors.joining(",")) + "},\"failures\":[],\"sections\":[{\"id\":\"s\",\"name\":\"Section\",\"source\":\"CP access layer\","
                 + "\"parentRuleId\":null,\"rules\":[" + rules + "]}]}";
         write("insert into policy_snapshot(policy_id, collected_at, metadata, snapshot) values ({0}, {1}::timestamptz, "
                 + "jsonb_build_object('id', {0}::text, 'sourceId', {2}::text, 'containerId', 'dom-1', 'vendor', 'CP'), {3}::jsonb) "
@@ -170,6 +189,12 @@ class PolicyPublishTrialPostgresTest {
     private static void unlisted(String sourceId, String session, String uid, Instant at) {
         new JooqEventIntakeEventRepository(tx).recordChange(new ChangeRecord(sourceId, session, uid, "OTHER",
                 "ACCESS_CONTROL_RULE", null, null, at));
+    }
+
+    /** A change of anything that is no access rule, for example an object. */
+    private static void object(String sourceId, String session, String uid, Instant at) {
+        new JooqEventIntakeEventRepository(tx).recordChange(new ChangeRecord(sourceId, session, uid, "OTHER", "OTHER", null, null,
+                at));
     }
 
     private static void publish(String sourceId, String session, Instant at) {
@@ -439,22 +464,175 @@ class PolicyPublishTrialPostgresTest {
         publish(source, "s-2", T0.plusSeconds(30));
         run(T0.plusSeconds(200));
         String other = source(manager, "dom-1");
-        change(other, "s-3", "uid-gone", T0.plusSeconds(1000));
-        change(other, "s-3", "uid-a", T0.plusSeconds(1000));
+        unlisted(other, "s-3", "uid-gone", T0.plusSeconds(1000));
+        object(other, "s-3", "obj-new", T0.plusSeconds(1000));
         publish(other, "s-3", T0.plusSeconds(1000));
         change(source, "s-4", "uid-a", T0.plusSeconds(2000));
         publish(source, "s-4", T0.plusSeconds(2000));
         write("update policy_publish_session set too_many = true where session_uid = 's-4'");
         run(T0.plusSeconds(2200));
 
-        assertEquals(Map.of("NOT_BOUND", 1L, "NO_CHANGES_SEEN", 1L, "UID_NOT_STORED", 1L, "TOO_MANY", 1L),
+        assertEquals(Map.of("NOT_BOUND", 1L, "NO_CHANGES_SEEN", 1L, "NO_STORED_RULE", 1L, "TOO_MANY", 1L),
                 summary().notDetermined());
         assertEquals(4, summary().judged());
         assertEquals(0, summary().wouldRead());
         assertEquals(1, count("select count(*) from policy_publish_trial where cardinality(session_uids) = 2"));
-        assertEquals(1, count("select count(*) from policy_publish_trial where uid_found = 1 and uid_not_found = 1"));
+        assertEquals(1, count("select count(*) from policy_publish_trial where uid_found = 0 and uid_not_found = 2"));
         assertEquals(1, count("select count(*) from policy_publish_trial where reason = 'NOT_BOUND' and manager_device_id is null "
                 + "and uid_found is null"));
+    }
+
+    @Test
+    void aGroupWithNewRulesAndObjectsIsReadAndComparesAsAMatch() {
+        allSwitchesOn();
+        change(source, "s-1", "uid-a", T0);
+        unlisted(source, "s-1", "uid-new", T0);
+        object(source, "s-1", "obj-new", T0);
+        publish(source, "s-1", T0.plusSeconds(2));
+        run(T0.plusSeconds(100));
+        assertEquals(List.of("{" + policyId("a") + "}"), column("would_read"));
+        start(T0.plusSeconds(100));
+        assertEquals(1, eventJobs());
+        assertFalse(summary().lastPublish().objectElsewhere(), "a new object is in no other policy");
+        store("a", T0.plusSeconds(200), Map.of("uid-a", T0, "uid-new", T0), List.of("obj-new"));
+        finishEventJobs(T0.plusSeconds(210));
+        run(T0.plusSeconds(300));
+        assertEquals(List.of("MATCH"), column("check_outcome"), "neither the new rule nor the new object is missed");
+    }
+
+    @Test
+    void theSameOverTwoPoliciesReadsThemOneAfterTheOther() {
+        allSwitchesOn();
+        change(source, "s-1", "uid-a", T0);
+        change(source, "s-1", "uid-b", T0);
+        unlisted(source, "s-1", "uid-new", T0);
+        object(source, "s-1", "obj-new", T0);
+        publish(source, "s-1", T0.plusSeconds(2));
+        run(T0.plusSeconds(100));
+        assertEquals(List.of("{" + policyId("a") + "," + policyId("b") + "}"), column("would_read"));
+        start(T0.plusSeconds(100));
+        start(T0.plusSeconds(130));
+        assertEquals(1, eventJobs(), "one job at a time");
+        store("a", T0.plusSeconds(200), T0);
+        finishEventJobs(T0.plusSeconds(210));
+        start(T0.plusSeconds(300));
+        assertEquals(1, eventJobs(), "the unit cooldown holds");
+        run(T0.plusSeconds(310));
+        assertEquals(1, summary().waitingForRead(), "one of two policies is read");
+        start(T0.plusSeconds(800));
+        assertEquals(2, eventJobs());
+        assertEquals(1, count("select count(*) from policy_collection_request where policy_id = {0} and mode = 'CHANGED_ONLY'",
+                policyId("b")));
+        assertEquals(2, summary().lastPublish().started());
+        store("b", T0.plusSeconds(900), Map.of("uid-b", T0, "uid-new", T0));
+        finishEventJobs(T0.plusSeconds(910));
+        run(T0.plusSeconds(1000));
+        assertEquals(List.of("MATCH"), column("check_outcome"), "the new rule is in the second policy");
+    }
+
+    @Test
+    void aPolicyListedOnlyForASharedLayerAndUnchangedIsNoExtra() {
+        store("a", T0.minusSeconds(3500), Map.of("uid-a", OLD, "uid-shared", OLD));
+        store("b", T0.minusSeconds(3500), Map.of("uid-b", OLD, "uid-shared", OLD));
+        for (int at : new int[] {0, 2000}) {
+            change(source, "s-" + at, "uid-a", T0.plusSeconds(at));
+            change(source, "s-" + at, "uid-shared", T0.plusSeconds(at));
+            publish(source, "s-" + at, T0.plusSeconds(at + 2));
+            run(T0.plusSeconds(at + 100));
+            read(T0.plusSeconds(at + 200), "COLLECTED", true);
+            // The first time the own rule of a changed; the second time no listed policy shows a change at all.
+            store("a", T0.plusSeconds(at + 300), Map.of("uid-a", at == 0 ? T0 : OLD, "uid-shared", OLD));
+            store("b", T0.plusSeconds(at + 300), Map.of("uid-b", OLD, "uid-shared", OLD));
+            run(T0.plusSeconds(at + 900));
+        }
+        assertEquals(2, count("select count(*) from policy_publish_trial where cardinality(would_read) = 2"));
+        assertEquals(List.of("MATCH", "EXTRA"), column("check_outcome"));
+    }
+
+    @Test
+    void aChangedObjectOfAnotherPolicyIsSaidAndStartsNoReadOfIt() {
+        allSwitchesOn();
+        store("a", T0.minusSeconds(3500), Map.of("uid-a", OLD), List.of("obj-1"));
+        store("b", T0.minusSeconds(3500), Map.of("uid-b", OLD), List.of("obj-1"));
+        change(source, "s-1", "uid-a", T0);
+        object(source, "s-1", "obj-1", T0);
+        publish(source, "s-1", T0.plusSeconds(2));
+        run(T0.plusSeconds(100));
+        start(T0.plusSeconds(100));
+        assertEquals(List.of("{" + policyId("a") + "}"), column("would_read"));
+        var last = summary().lastPublish();
+        assertEquals("STARTED", last.state());
+        assertTrue(last.objectElsewhere());
+        store("a", T0.plusSeconds(200), Map.of("uid-a", T0), List.of("obj-1"));
+        finishEventJobs(T0.plusSeconds(210));
+        start(T0.plusSeconds(900));
+        assertEquals(1, eventJobs(), "no read of the other policy");
+        run(T0.plusSeconds(900));
+        assertEquals(List.of("MATCH"), column("check_outcome"));
+    }
+
+    @Test
+    void onlyNewRulesOrOnlyObjectsStartNothingAndAreCounted() {
+        allSwitchesOn();
+        store("b", T0.minusSeconds(3500), Map.of("uid-b", OLD), List.of("obj-1"));
+        unlisted(source, "s-1", "uid-new", T0);
+        publish(source, "s-1", T0.plusSeconds(2));
+        object(source, "s-2", "obj-1", T0.plusSeconds(1000));
+        object(source, "s-2", "obj-new", T0.plusSeconds(1000));
+        publish(source, "s-2", T0.plusSeconds(1002));
+        run(T0.plusSeconds(1100));
+        run(T0.plusSeconds(1130));
+        start(T0.plusSeconds(1130));
+        assertEquals(0, eventJobs());
+        assertEquals(Map.of("NO_STORED_RULE", 2L), summary().notDetermined());
+        assertEquals("NO_STORED_RULE", summary().lastPublish().reason());
+        assertFalse(summary().lastPublish().objectElsewhere());
+    }
+
+    @Test
+    void aMixedGroupStartsNothingWithASwitchOff() {
+        change(source, "s-1", "uid-a", T0);
+        unlisted(source, "s-1", "uid-new", T0);
+        object(source, "s-1", "obj-new", T0);
+        publish(source, "s-1", T0.plusSeconds(2));
+        run(T0.plusSeconds(100));
+        start(T0.plusSeconds(100));
+        assertEquals(0, eventJobs());
+        assertEquals(List.of("NOT_STARTED/KILL_SWITCH_GLOBAL_OFF"), column("read_state || '/' || read_reason"));
+    }
+
+    /** One session as its frames arrive: an object, a new rule that uses it, a changed rule, then the publish. */
+    @Test
+    void theFramesOfOneSessionInTheirOrderStartTheRead() throws Exception {
+        allSwitchesOn();
+        InetAddress sender = InetAddress.getByAddress(new byte[] {(byte) 192, 0, 2, 10});
+        Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
+        byte[] key = new byte[EventDedupeKeyHasher.REQUIRED_KEY_LENGTH_BYTES];
+        new SecureRandom().nextBytes(key);
+        var enrolled = new EnrolledSyslogSource(source, SourceVendor.CHECK_POINT, sender, null);
+        var receiver = new DirectSyslogReceiver(clock, address -> Optional.of(enrolled), new SyslogEventAllowlistParser(),
+                new EventDedupeKeyHasher(key), new WireSpeedShedder(clock),
+                new DurableDirectSyslogIntakeSink(new JooqEventIntakeEventRepository(tx), () -> settings().load()));
+        // The words of new rules and objects are not measured, so made-up ones stand for them.
+        String change = "subject:\"Object Manipulation\"; session_uid:\"s-1\"; ";
+        for (String pairs : List.of(
+                change + "operation:\"Synthetic New\"; objecttype:\"Synthetic Host\"; uid:\"obj-new\"; loguid:\"{0x1}\"",
+                change + "operation:\"Synthetic New\"; objecttype:\"Access Control Rule\"; uid:\"uid-new\"; loguid:\"{0x2}\"",
+                change + "operation:\"Modify Rule\"; objecttype:\"Access Control Rule\"; uid:\"uid-a\"; loguid:\"{0x3}\"")) {
+            assertEquals(ReceiveOutcome.CHANGE_MESSAGE, send(receiver, sender, pairs));
+        }
+        assertEquals(ReceiveOutcome.PUBLISH_MESSAGE, send(receiver, sender,
+                "operation:\"Publish\"; subject:\"Revision Control\"; session_uid:\"s-1\"; loguid:\"{0x4}\""));
+        run(T0.plusSeconds(100));
+        start(T0.plusSeconds(100));
+        assertEquals(List.of("{" + policyId("a") + "}"), column("would_read"));
+        assertEquals(1, eventJobs());
+    }
+
+    private static ReceiveOutcome send(DirectSyslogReceiver receiver, InetAddress sender, String pairs) {
+        byte[] frame = ("<134>1 2026-12-28T07:30:00Z cp-mgmt.example.test CheckPoint 1 - [" + pairs + "]")
+                .getBytes(StandardCharsets.UTF_8);
+        return receiver.receive(sender, frame, frame.length, "c");
     }
 
     @Test

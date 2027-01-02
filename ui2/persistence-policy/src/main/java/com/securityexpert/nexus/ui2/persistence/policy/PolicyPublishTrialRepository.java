@@ -56,7 +56,8 @@ public class PolicyPublishTrialRepository {
 
     /**
      * One result. {@code reason} null: the policies would have been read. {@code uidFound}/{@code uidNotFound} null: not counted.
-     * {@code knownUids}: per stored policy, the changed uids it held when the result was judged.
+     * {@code knownUids}: per stored policy, changed uids it held when the result was judged: of a listed policy its rules, of a
+     * policy outside the list the changed objects (or NAT rules) it stores.
      */
     public record Result(UUID trialId, String sourceId, Binding binding, List<String> sessionUids, Instant firstPublishedAt,
             Instant lastPublishedAt, Instant judgedAt, String reason, List<String> policyIds, Integer uidFound, Integer uidNotFound,
@@ -69,9 +70,11 @@ public class PolicyPublishTrialRepository {
     /**
      * What the newest publish did. {@code state}: JUDGING (not judged yet), PENDING (a read is waiting to start), STARTED,
      * NOT_STARTED, or NOT_RECORDED (a result from before reads at publish). {@code reason} is a closed word or null,
-     * {@code policies} the size of its policy list and {@code started} the reads started for it.
+     * {@code policies} the size of its policy list and {@code started} the reads started for it. {@code objectElsewhere}: a
+     * policy outside that list stores a changed object, so it may be stale until the scheduled read.
      */
-    public record LastPublish(Instant publishedAt, String state, String reason, int policies, int started) {}
+    public record LastPublish(Instant publishedAt, String state, String reason, int policies, int started,
+            boolean objectElsewhere) {}
 
     /** Counts over the retained results; every number counts results, except the two uid sums. {@code lastPublish} null: none. */
     public record Summary(long judged, long wouldRead, Map<String, Long> notDetermined, long waitingForRead, long match,
@@ -271,15 +274,17 @@ public class PolicyPublishTrialRepository {
         Instant unjudged = instant(db.fetchOne("select max(published_at) as at from policy_publish_session "
                 + "where trial_id is null and published_at is not null"), "at");
         Record r = db.fetch("select last_published_at, read_state, read_reason, cardinality(would_read) as policies, "
-                + "coalesce(cardinality(read_jobs), 0) as started from policy_publish_trial "
+                + "coalesce(cardinality(read_jobs), 0) as started, exists (select 1 from jsonb_object_keys(known_uids) as held(id) "
+                + "where held.id <> all(would_read)) as elsewhere from policy_publish_trial "
                 + "order by last_published_at desc, judged_at desc limit 1").stream().findFirst().orElse(null);
         if (unjudged != null && (r == null || unjudged.isAfter(instant(r, "last_published_at")))) {
-            return new LastPublish(unjudged, "JUDGING", null, 0, 0);
+            return new LastPublish(unjudged, "JUDGING", null, 0, 0, false);
         }
         if (r == null) return null;
         String state = r.get("read_state", String.class);
         return new LastPublish(instant(r, "last_published_at"), state == null ? "NOT_RECORDED" : state,
-                r.get("read_reason", String.class), r.get("policies", Integer.class), r.get("started", Integer.class));
+                r.get("read_reason", String.class), r.get("policies", Integer.class), r.get("started", Integer.class),
+                Boolean.TRUE.equals(r.get("elsewhere", Boolean.class)));
     }
 
     private static String json(Map<String, List<String>> known) {

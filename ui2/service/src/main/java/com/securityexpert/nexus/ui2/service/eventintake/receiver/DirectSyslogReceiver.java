@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.eventintake.receiver;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.EventDedupeKeyHasher;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventAllowlistParser;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult;
+import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.ChangeObjectType;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventClass;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventOutcome;
 import com.securityexpert.nexus.ui2.service.eventtrigger.binding.UnenrolledTrafficCounter;
@@ -38,7 +39,8 @@ import java.util.logging.Logger;
  * {@link IntakeSink}.</p>
  *
  * <p>No raw frame, sender address, host name or free text leaves this class: the record and every
- * counter hold closed words, counts, times and opaque ids only. This class never submits a job and
+ * counter hold closed words, counts, times and opaque ids only; the one exception is the hourly log line of
+ * {@link UnlistedMessageWords}, with three short plain words of Check Point audit messages that are on no list. This class never submits a job and
  * never reads the event-trigger kill switch; recording an event is not triggering a collection.</p>
  *
  * <p>A frame from a sender that is not enrolled ({@link ReceiveOutcome#UNKNOWN_SOURCE}) is also counted by the closed
@@ -146,6 +148,7 @@ public final class DirectSyslogReceiver {
     private final Map<String, MutableCounters> countersBySource = new HashMap<>();
     private final EnumMap<ReceiveOutcome, Long> unenrolledCounts = new EnumMap<>(ReceiveOutcome.class);
     private final LinkedHashMap<String, Instant> recentDedupeKeys = new LinkedHashMap<>();
+    private final UnlistedMessageWords unlistedWords = new UnlistedMessageWords();
 
     public DirectSyslogReceiver(
             Clock clock,
@@ -289,6 +292,15 @@ public final class DirectSyslogReceiver {
         };
     }
 
+    /** Writes the hourly log line of unlisted words once its hour is over; {@code closing} writes an unfinished hour too. */
+    public synchronized void writeUnlistedWords(boolean closing) {
+        if (closing) {
+            unlistedWords.write();
+        } else {
+            unlistedWords.writeWhenHourIsOver(clock.instant());
+        }
+    }
+
     /** The enrolled source for an address, if any (used by the TCP listener at accept time). */
     public Optional<EnrolledSyslogSource> enrolledSource(InetAddress senderAddress) {
         return lookup(senderAddress);
@@ -362,6 +374,8 @@ public final class DirectSyslogReceiver {
             case UNPARSABLE:
                 return Pending.done(ReceiveOutcome.UNPARSABLE);
             case NOT_ALLOWLISTED:
+                unlistedWords.notAllowlisted(source.vendor(),
+                        source.vendor() == SourceVendor.CHECK_POINT ? parser.auditWords(frame) : null, now);
                 return Pending.done(ReceiveOutcome.NOT_ALLOWLISTED);
             case NOT_EVALUABLE:
                 return Pending.done(ReceiveOutcome.NOT_EVALUABLE);
@@ -380,6 +394,9 @@ public final class DirectSyslogReceiver {
                 : null;
         if (dedupeKey != null && seenRecently(dedupeKey, now)) {
             return Pending.done(ReceiveOutcome.DUPLICATE);
+        }
+        if (parsed.session() != null && parsed.session().objectType() == ChangeObjectType.OTHER) {
+            unlistedWords.unlistedObjectType(source.vendor(), parser.auditWords(frame), now);
         }
         Instant eventTime = parsed.session() == null ? null : SyslogEventAllowlistParser.eventInstant(parsed.deviceEventTime());
         return new Pending(null,
