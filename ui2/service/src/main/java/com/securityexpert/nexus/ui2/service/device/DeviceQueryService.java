@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.device;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 import com.securityexpert.nexus.ui2.jobs.admission.CheckPointSparkModelHint;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceConfirmFacts;
@@ -39,7 +40,12 @@ public final class DeviceQueryService {
 
     /** {@code GET /devices/{id}}: 404 shape when unknown; {@code job} is the most recent job targeting this device, or none. */
     public DetailOutcome deviceDetail(String deviceId) {
-        Optional<DeviceRecord> device = deviceRepository.find(deviceId);
+        return deviceDetail(deviceId, vendor -> true);
+    }
+
+    /** The same for a caller that may read some vendors only: any other device is not found, after the same one lookup. */
+    public DetailOutcome deviceDetail(String deviceId, Predicate<String> readable) {
+        Optional<DeviceRecord> device = deviceRepository.find(deviceId).filter(d -> readable.test(d.vendorHint()));
         if (device.isEmpty()) {
             return new DetailOutcome.NotFound();
         }

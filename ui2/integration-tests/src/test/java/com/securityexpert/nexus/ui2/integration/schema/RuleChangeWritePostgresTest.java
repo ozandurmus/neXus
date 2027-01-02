@@ -413,6 +413,7 @@ class RuleChangeWritePostgresTest {
             assertEquals("TAKE_BACK", made.action());
             String back = made.jobId();
             assertEquals(java.util.Set.of(back), records.takeBackJobIds());
+            assertEquals(java.util.Set.of(), records.mergeJobIds(), "no job here merges rules");
             assertEquals(List.of("TAKE_BACK", "WRITE"), jobs.list(false).jobs().stream()
                     .map(RuleChangeJobApi.JobSummary::action).sorted().toList());
             assertEquals(source, runs.job(back).orElseThrow().sourceJobId());
@@ -437,6 +438,88 @@ class RuleChangeWritePostgresTest {
             assertEquals(1, change.newRulesSince("mgr-1", before));
             change.takenBack(source, 2, "AGAIN");
             assertEquals("REMOVED_BY_TAKE_BACK", change.writeItems(source).get(1).note());
+        }
+    }
+
+    /** V506: a merge job keeps its old rules as items, and its take back enables the ones it disabled. */
+    @Test
+    void aMergeJobIsStoredWithItsOldRulesAndTakenBack() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("rule_change_merge")) {
+            TransactionBoundary app = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
+            var records = new RuleChangeJobRepository(app);
+            var runs = new RuleChangeRunRepository(app);
+            var jobs = new RuleChangeJobService(records, new PolicyRuleIndexRepository(app), Map::of,
+                    id -> java.util.Optional.empty(), new TopologyNamePseudonymizer(new byte[32]));
+            var service = new RuleChangeRunService(jobs, records, runs, new RuleChangeSettingsRepository(app), null,
+                    packages -> List.of(), null, new JobWindowPolicy(Clock.systemUTC(), 360), new RuleChangeLock(true));
+            String credential = credential(fixture);
+
+            var write = new RuleChangeDigest.Write("mgr-1", "domain-one", "OCO123456", "uid-first", "b".repeat(64),
+                    List.of(new RuleChangeDigest.NewRule("OCO-1", "uid-first", "OCO123456", List.of("same:one", "same:two"),
+                            List.of("same:net"), List.of("same:https"), "Accept", List.of(), List.of())),
+                    List.of(), "text", null, List.of(), 3, List.of(), new RuleChangeDigest.Merge("source", List.of(
+                            new RuleChangeDigest.OldRule("uid-first", "wide-one", "b".repeat(64), "text"),
+                            new RuleChangeDigest.OldRule("uid-second", "wide-two", "c".repeat(64), "kept text")),
+                            List.of()));
+            var order = RuleChangeDigest.writeSettings("false", "EXACT");
+            var lines = RuleChangeRequestLines.merge();
+            String plan = new ObjectMapper().writeValueAsString(Map.of("settings", order, "write", write));
+            String source = UUID.randomUUID().toString();
+            String at = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
+            records.createWrite(new RuleChangeJobRepository.Job(source, "Merge rules OCO123456", "WRITE", "CHECKED", 1,
+                    null, null, List.of(), 0, 100, "", "GO_ON", 30, 1, null,
+                    RuleChangeDigest.write(null, order, lines, write), 0, 3, 1, "[]", at, at, at, null),
+                    new RuleChangeJobRepository.Part(1, "policy-1", "CP", "mgr-1", "manager", "domain-one", "standard",
+                            at, true, "UNKNOWN"),
+                    new RuleChangeJobRepository.Write(false, new RuleChangeJobRepository.WriteHeader("OCO123456",
+                            "EXACT", "layer-net", "uid-first", "wide-one", "b".repeat(64), "text", 3, lines, plan),
+                            List.of(new RuleChangeJobRepository.WriteItem(1, "RULE", "OCO-1", "W8", "{}", "PLANNED", null),
+                                    new RuleChangeJobRepository.WriteItem(2, "OLD_RULE", "wide-one", "C3", "{}", "PLANNED",
+                                            null),
+                                    new RuleChangeJobRepository.WriteItem(3, "OLD_RULE", "wide-two", "C3", "{}", "PLANNED",
+                                            null))),
+                    ACTOR);
+            denied(fixture, "insert into rule_change_write_item(job_id, seq, kind, name, state) values ('" + source
+                    + "', 9, 'OTHER', 'x', 'PLANNED')");
+            for (String state : List.of("INTENT", "PROVEN")) {
+                allowed(fixture, "update rule_change_write_item set state = '" + state + "' where job_id = '" + source
+                        + "'");
+            }
+            for (var uid : Map.of(1, "uid-merged", 2, "uid-first", 3, "uid-second").entrySet()) {
+                allowed(fixture, "update rule_change_write_item set manager_uid = '" + uid.getValue() + "' where job_id = '"
+                        + source + "' and seq = " + uid.getKey());
+            }
+            published(fixture, source);
+            Instant before = Instant.now().minus(1, ChronoUnit.HOURS);
+            assertEquals(1, records.newRulesWritten("mgr-1", before), "only the merged rule is a new one");
+
+            var made = service.followUp(source, new RuleChangeJobApi.FollowUpRequest("TAKE_BACK", null), ACTOR);
+            assertEquals("TAKE_BACK", made.action());
+            String back = made.jobId();
+            assertEquals(List.of("uid-merged", "uid-first", "uid-second"), runs.writeItems(back).stream()
+                    .map(RuleChangeRunRepository.WriteItem::managerUid).toList());
+            assertEquals(RuleChangeRequestLines.mergeTakeBack(), records.findWrite(back).orElseThrow().header()
+                    .requestLines());
+            assertEquals(java.util.Set.of(source, back), records.mergeJobIds());
+            assertEquals(List.of(Boolean.TRUE, Boolean.TRUE), jobs.list(false).jobs().stream()
+                    .map(RuleChangeJobApi.JobSummary::merge).toList());
+            var preview = service.preview(back, null);
+            assertEquals(3, preview.ruleCount());
+            refused("COUNT_DOES_NOT_MATCH", () -> service.approve(back,
+                    new RuleChangeJobApi.ApproveRequest(preview.digest(), 1, credential, true, "not wanted"), ACTOR));
+            assertEquals("APPROVED", service.approve(back,
+                    new RuleChangeJobApi.ApproveRequest(preview.digest(), 3, credential, true, "not wanted"), ACTOR).state());
+
+            var change = new RuleChangeRunRepository(changeLogin(fixture));
+            assertTrue(change.moveJob(back, "APPROVED", "RUNNING", "STARTED", "system:rule_change"));
+            change.setWriteItem(back, 2, "INTENT", "", null);
+            change.setWriteItem(back, 2, "WRITTEN", "", null);
+            change.setWriteItem(back, 2, "PROVEN", "ENABLED_AGAIN", null);
+            change.takenBack(source, 1, "REMOVED_BY_TAKE_BACK");
+            change.takenBack(source, 2, "ENABLED_BY_TAKE_BACK");
+            assertEquals(List.of("TAKEN_BACK", "TAKEN_BACK", "PROVEN"), change.writeItems(source).stream()
+                    .map(RuleChangeRunRepository.WriteItem::state).toList());
+            assertEquals(1, change.newRulesSince("mgr-1", before));
         }
     }
 

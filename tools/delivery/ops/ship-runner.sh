@@ -17,6 +17,8 @@
 # minutes each queued item is merge-tree'd against origin/main and a real conflict queues its port lane at once and moves
 # the item to reland/ (class 5); allow_paths/approved/prio are never inherited by a fix lane (class 6); every entry carries
 # the stage timestamps queued_at, harness_done_at, review_done_at, batch_start_at and live_at (daily-metrics.py).
+# Class 9: no batch starts while the test server cannot be reached (server_gate, ops_lib.sh), and a batch that lost it
+# before its merge stays queued: no failed or held record, no fix lane, no PAUSED file.
 # The file only defines functions when sourced (tests); it runs the loop when executed.
 # launchd: com.securityexpert.overwatch.ship-runner (KeepAlive), log $NEXUS_OPS_STATE/logs/ship-runner.log
 . "$(dirname "${BASH_SOURCE[0]}")/ops_lib.sh"
@@ -166,6 +168,27 @@ ci_failed_excerpt() {
   done
   return 0
 }
+# ship_lost_server <ID>: 0 when batch/<ID> ended on an infrastructure failure before its merge and the test server does not
+# answer now. A named test failure, a merged batch, a rollback and a host stop are never this.
+SHIP_INFRA_WHY='preview e2e failed|"e2e": "INFRA"|E2E: INFRA|security gate|still running|rebase|could not resolve|Connection|timed out|ssh|previous ship rolled back|GraphQL|api.github.com|pull request not merged|still pending|cancelled|could not open the pull request|HTTP (408|429|5[0-9][0-9])|Too Many Requests|Bad Gateway|RPC failed|remote end hung up|unexpected disconnect'
+ship_lost_server() {
+  local out=$L/ship-$1.out slog=$L/ship-$1.log why
+  grep -qE '^(ROLLED BACK|ROLLBACK FAILED|HOST_TREE_DIRTY|NOTHING_APPLIED) ' "$out" 2>/dev/null && return 1
+  grep -q '"merged": "' "$slog" 2>/dev/null && return 1
+  grep -q '^PREVIEW E2E FAILED TEST:' "$slog" 2>/dev/null && return 1
+  why=$(grep '^FAILED' "$out" 2>/dev/null | tail -3)
+  if printf '%s' "$why" | grep -q 'unit tests did not pass'; then
+    grep -qE 'FAIL INFRA|smoke INFRA|carrier=infra' "$L/pretest-ship-$1.out" "$L/pretest-ship-$1.verdict" 2>/dev/null || return 1
+  elif ! grep -q '^INFRA ' "$out" 2>/dev/null; then
+    printf '%s' "$why" | grep -qiE "$SHIP_INFRA_WHY" || return 1
+  fi
+  ! server_gate ship log fresh
+}
+# close_batch_pr <ID>: a failed batch never merges under its own ID again (retry/split ship new IDs), so its PR is closed and
+# GitHub lists only live work (4 stale PRs 2026-11-23).
+close_batch_pr() {
+  ( cd "$REPO" && gh pr list --head "batch/$1" --state open --json number -q ".[].number" 2>/dev/null | xargs -I{} gh pr close {} --comment "Batch failed; its changes are retried or split into later batches by the ship runner." >/dev/null 2>&1 )
+}
 # Finish an in-flight batch whose shipq3 wrote DONE: SHIPPED items to done/, a failure back to the queue (retry, split,
 # blame or a fix lane). In-flight items live in ship-queue/inflight/<ID>/ so a pipelined batch cannot pick them again.
 # refresh_shared_checkout: after a shipped batch, move the folder the sessions open (delivery setting shared_checkout; empty =
@@ -226,6 +249,11 @@ finish_batch() {
   # Back into the queue (mv keeps the mtime, so the order holds); the decisions below annotate or move them there.
   for i in "${!ok[@]}"; do mv "${ok[$i]}" "$SQ/"; ok[$i]="$SQ/$(basename "${ok[$i]}")"; done
   rm -rf "$D"
+  if ship_lost_server "$ID"; then
+    close_batch_pr "$ID"
+    log "batch/$ID not merged: the test server was lost; items stay queued, nobody at fault: ${names[*]}"
+    return 0
+  fi
   if grep -q '^INFRA ' "$OUT" 2>/dev/null; then
     infra_line=$(grep '^INFRA ' "$OUT" | tail -1)
     pause_pipeline "$SQ/PAUSED" "$infra_line"
@@ -256,8 +284,7 @@ finish_batch() {
   if echo "$why" | grep -q 'previous ship failed after its merge'; then
     log "batch/$ID not merged: the batch ahead failed after its merge; items stay queued"; return 0
   fi
-  # A failed batch never merges under its own ID again (retry/split ship new IDs): close its PR so GitHub lists only live work (4 stale PRs 2026-11-23).
-  ( cd "$REPO" && gh pr list --head "batch/$ID" --state open --json number -q ".[].number" 2>/dev/null | xargs -I{} gh pr close {} --comment "Batch failed; its changes are retried or split into later batches by the ship runner." >/dev/null 2>&1 )
+  close_batch_pr "$ID"
   # A unit-test or compile failure is never infrastructure: its summary quotes test titles, and one title holding "SSH"
   # matched the ssh pattern and paused the runner (2026-11-24, 414 compile error).
   # A preview e2e that names a failing test is the lane's fault, not infrastructure: the security pregate is then
@@ -273,7 +300,7 @@ finish_batch() {
   fi
   if ! echo "$why" | grep -q 'unit tests did not pass' && ! grep -q '^PREVIEW E2E FAILED TEST:' "$L/ship-$ID.log" 2>/dev/null \
      && [ "$sec_pregate_blocked" -eq 0 ] \
-     && echo "$why" | grep -qiE 'preview e2e failed|"e2e": "INFRA"|E2E: INFRA|security gate|still running|rebase|could not resolve|Connection|timed out|ssh|previous ship rolled back|GraphQL|api.github.com|pull request not merged|still pending|cancelled|could not open the pull request|HTTP (408|429|5[0-9][0-9])|Too Many Requests|Bad Gateway|RPC failed|remote end hung up|unexpected disconnect'; then
+     && echo "$why" | grep -qiE "$SHIP_INFRA_WHY"; then
     infra=$((infra + 1))
     if [ "$infra" -ge 2 ]; then pause_pipeline "$SQ/PAUSED" "two infrastructure failures in a row"; log "PAUSED: two infrastructure failures in a row; items stay queued (remove only a pipeline PAUSED or wait for expiry)"; fi
     return 0
@@ -1018,6 +1045,8 @@ ship_iteration() {
     sel=("${SEL[@]}")
     book_finished
     start_blocked "${sel[*]##*/}" && { sleep 60; return 0; }
+    # Class 9: one short look at the test server before anything is moved; the items stay where they are.
+    server_gate ship log || { sleep 60; return 0; }
     git -C "$REPO" fetch -q origin main || { log "fetch failed"; sleep 120; return 0; }
     git -C "$REPO" worktree remove --force "$WT" >/dev/null 2>&1; git -C "$REPO" worktree prune
     git -C "$REPO" worktree add -q --detach "$WT" origin/main || { log "worktree add failed"; sleep 300; return 0; }

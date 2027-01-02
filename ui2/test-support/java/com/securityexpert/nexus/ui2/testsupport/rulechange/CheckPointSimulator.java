@@ -265,6 +265,28 @@ public final class CheckPointSimulator extends SimulatedManager {
         find(layerOf(layerUid).published(), ruleUid).fields.put("comments", comments);
     }
 
+    public synchronized void enabled(String layerUid, String ruleUid, boolean enabled) {
+        find(layerOf(layerUid).published(), ruleUid).fields.put("enabled", enabled);
+    }
+
+    /** The action of a published rule: {@code Accept} or {@code Drop}. */
+    public synchronized void action(String layerUid, String ruleUid, String action) {
+        find(layerOf(layerUid).published(), ruleUid).fields.put("action", uidOf(action));
+    }
+
+    /** One of the action settings of a published rule. */
+    public synchronized void actionSetting(String layerUid, String ruleUid, String setting, Object value) {
+        find(layerOf(layerUid).published(), ruleUid).fields.put("action-settings", map(setting, value));
+    }
+
+    /** Moves a published rule directly above another one. */
+    public synchronized void moveAbove(String layerUid, String ruleUid, String neighbourUid) {
+        List<Entry> rules = layerOf(layerUid).published();
+        Entry moved = find(rules, ruleUid);
+        rules.remove(moved);
+        rules.add(rules.indexOf(find(rules, neighbourUid)), moved);
+    }
+
     /** One setting of a published rule's track; {@code type} takes a track object's name. */
     public synchronized void track(String layerUid, String ruleUid, String setting, Object value) {
         Entry entry = find(layerOf(layerUid).published(), ruleUid);

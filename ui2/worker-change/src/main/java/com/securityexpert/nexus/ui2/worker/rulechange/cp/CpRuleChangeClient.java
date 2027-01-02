@@ -255,10 +255,15 @@ public final class CpRuleChangeClient implements AutoCloseable {
         return setRule(RuleChangeRequestLine.C4, session, layerUid, ruleUid, true, oldComments);
     }
 
+    /** The body of C3 and C4. */
+    static ObjectNode enabledBody(String layerUid, String ruleUid, boolean enabled, String comments) {
+        return body().put("layer", layerUid).put("uid", ruleUid).put("enabled", enabled)
+                .put("comments", Objects.requireNonNull(comments, "comments"));
+    }
+
     private CpResult<Changed> setRule(RuleChangeRequestLine line, CpSession session, String layerUid, String ruleUid,
             boolean enabled, String comments) {
-        ObjectNode body = body().put("layer", layerUid).put("uid", ruleUid).put("enabled", enabled)
-                .put("comments", Objects.requireNonNull(comments, "comments"));
+        ObjectNode body = enabledBody(layerUid, ruleUid, enabled, comments);
         return send(line, "set-access-rule", body, session, timeouts.change(), answer -> CpParsers.rule(answer)
                 .filter(rule -> isThe(rule, layerUid, ruleUid) && rule.enabled() == enabled)
                 .map(rule -> new Changed(rule, complaints(answer))));

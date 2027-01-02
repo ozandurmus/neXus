@@ -171,7 +171,7 @@ final class CpTakeBackRun implements VendorDriver.VendorRun {
         return RunStop.stopped("SOURCE_COPY_NOT_FOUND");
     }
 
-    private static Optional<ObjectNode> object(String json) {
+    static Optional<ObjectNode> object(String json) {
         try {
             return CpParsers.JSON.readTree(json) instanceof ObjectNode node ? Optional.of(node) : Optional.empty();
         } catch (JsonProcessingException unreadable) {

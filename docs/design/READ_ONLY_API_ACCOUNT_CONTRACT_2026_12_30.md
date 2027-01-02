@@ -360,7 +360,23 @@ checked in lane 5: <https://doc.traefik.io/traefik/reference/install-configurati
 6. **`HEAD`** is judged as its `GET`.
 7. **Keys stay.** Adding or taking away a feature revokes no key. (Masked to real still does, section 6.)
 8. **A feature closes routes, not facts.** An answer of one feature can carry facts that another feature also shows. No field is cut
-   for that; `READ_ONLY_API_ACCOUNT_FEATURES_DELIVERY_NOTE_2026_12_30.md` lists them for the Product Owner to decide.
+   for that (Amendment A-2026-12-31 closes the single device of the other kind);
+   `READ_ONLY_API_ACCOUNT_FEATURES_DELIVERY_NOTE_2026_12_30.md` lists them for the Product Owner to decide.
+
+---
+
+## Amendment A-2026-12-31: a single device follows the chosen feature
+
+2026-12-31, closes a gap of Amendment A-2026-12-30 (held for review before release). A device is of the kind the two device lists give
+it (`GenericDevices`): a Generic Device is `OTHER_DEVICES`, every other device is `FIREWALLS`. On the API port a device of a kind
+that is not chosen is answered like a device that does not exist (`404 NOT_FOUND`); the usage row holds `FEATURE_NOT_ALLOWED`.
+
+| Route (`GET`) | Asked with | Answers |
+|---|---|---|
+| `/devices/*`, `/devices/*/inventory` | `FIREWALLS` or `OTHER_DEVICES` | a device of a chosen kind |
+| `/clusters/*/inventory` | `FIREWALLS` | a cluster whose members are all of a chosen kind |
+
+The other routes of the table of Amendment A-2026-12-30 are unchanged.
 
 ## Amendment B-2027-01-01: the choice made on the account is the permission
 

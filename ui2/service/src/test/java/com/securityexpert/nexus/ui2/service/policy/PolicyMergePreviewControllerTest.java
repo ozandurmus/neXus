@@ -3,6 +3,8 @@ package com.securityexpert.nexus.ui2.service.policy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anySet;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -10,6 +12,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -19,18 +22,23 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.policyedit.EditFormats;
+import com.securityexpert.nexus.ui2.platform.policyedit.MergeOrder;
+import com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs;
 import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.service.change.StoredPolicyEditPlanner;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
+import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 
 /** The merge preview over the real merge analysis of a stored policy. Synthetic data only. */
 class PolicyMergePreviewControllerTest {
@@ -130,7 +138,7 @@ class PolicyMergePreviewControllerTest {
         assertEquals("CP", answer.get("vendor"));
         assertEquals(Map.of("id", "p1", "name", "POL-ALPHA"), answer.get("policy"));
         assertEquals(AT, answer.get("dataTime"));
-        assertEquals(Map.of("available", false, "reason", "MERGE_NOT_SWITCHED_ON"), answer.get("writing"));
+        assertEquals(Map.of("available", false, "reason", "MERGE_WRITING_OFF"), answer.get("writing"));
         var plan = (Map<?, ?>) answer.get("plan");
         assertEquals("PROVEN", plan.get("state"), plan.toString());
         var rule = (Map<?, ?>) plan.get("rule");
@@ -187,5 +195,95 @@ class PolicyMergePreviewControllerTest {
         for (String number : List.of("", "has space", "x".repeat(41))) {
             assertRefused(400, "REQUEST_NUMBER_INVALID", ask(body(insight(), number), false));
         }
+    }
+
+    // ---- the job route ----
+
+    private final RuleWriteJobs jobs = mock(RuleWriteJobs.class);
+
+    private Object writing(AuthzOutcome outcome) {
+        var rbac = mock(RbacEvaluator.class);
+        when(rbac.evaluateAny(eq("person"), anySet(), any())).thenReturn(new RbacEvaluator.Decision(outcome,
+                Optional.empty(), Optional.empty(), Optional.empty()));
+        controller.setRuleWriteJobs(jobs);
+        controller.setRbac(rbac);
+        var request = new MockHttpServletRequest("POST", "/api/v2/policy/policies/p1/merge-preview");
+        request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "person");
+        var response = controller.preview("p1", body(insight(), "OCO123456"), request);
+        assertEquals(200, response.getStatusCode().value(), String.valueOf(response.getBody()));
+        return ((PolicyResponse) response.getBody()).body().get("writing");
+    }
+
+    @Test
+    void thePreviewSaysWhetherAJobCanBeMadeAndWhyNot() {
+        assertEquals(Map.of("available", false, "reason", "NOT_PERMITTED"), writing(AuthzOutcome.DENIED));
+        verify(jobs, never()).whyNoMerge(any(), any());
+
+        when(jobs.whyNoMerge("mgr-1", "DOM-ALPHA")).thenReturn("TARGET_NOT_PERMITTED");
+        assertEquals(Map.of("available", false, "reason", "TARGET_NOT_PERMITTED"), writing(AuthzOutcome.PERMITTED));
+
+        when(jobs.whyNoMerge("mgr-1", "DOM-ALPHA")).thenReturn(null);
+        assertEquals(Map.of("available", true), writing(AuthzOutcome.PERMITTED));
+    }
+
+    private ResponseEntity<?> order(Map<String, Object> body, boolean masked, AuthzOutcome outcome) {
+        var rbac = mock(RbacEvaluator.class);
+        when(rbac.evaluateAny(eq("person"), anySet(), any())).thenReturn(new RbacEvaluator.Decision(outcome,
+                Optional.empty(), Optional.empty(), Optional.empty()));
+        controller.setRuleWriteJobs(jobs);
+        controller.setRbac(rbac);
+        when(jobs.createMerge(any(), any(), any(), any(), any()))
+                .thenReturn(new RuleWriteJobs.Answer(201, Map.of("jobId", "job-1")));
+        var request = new MockHttpServletRequest("POST", "/api/v2/policy/policies/p1/merge-job");
+        request.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, masked);
+        request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "person");
+        return controller.job("p1", body, request);
+    }
+
+    private RuleWriteJobs.Settings askedSettings() {
+        var order = ArgumentCaptor.forClass(MergeOrder.class);
+        var settings = ArgumentCaptor.forClass(RuleWriteJobs.Settings.class);
+        verify(jobs).createMerge(order.capture(), any(), any(), any(), settings.capture());
+        assertEquals(List.of("r1", "r2"), order.getValue().ruleIds(), "the rules come from the finding");
+        assertEquals("source", order.getValue().differingCell());
+        assertEquals("OCO123456", order.getValue().requestNumber());
+        clearInvocations(jobs);
+        return settings.getValue();
+    }
+
+    @Test
+    void theJobIsMadeFromTheFindingAndIsARehearsalUnlessSaidOtherwise() {
+        var response = order(body(insight(), "OCO123456"), false, AuthzOutcome.PERMITTED);
+        assertEquals(201, response.getStatusCode().value(), String.valueOf(response.getBody()));
+        assertEquals("job-1", ((PolicyResponse) response.getBody()).body().get("jobId"));
+        assertEquals(new RuleWriteJobs.Settings(null, null, true, "person"), askedSettings());
+
+        var real = body(insight(), "OCO123456");
+        real.put("rehearsal", false);
+        real.put("name", "Merge for tango");
+        order(real, false, AuthzOutcome.PERMITTED);
+        assertEquals(new RuleWriteJobs.Settings("Merge for tango", null, false, "person"), askedSettings());
+    }
+
+    @Test
+    void noJobWithoutThePermissionOfARuleChangeJobAndNeverFromTheMaskedView() {
+        assertRefused(403, "ADMIN_REQUIRED", order(body(insight(), "OCO123456"), true, AuthzOutcome.PERMITTED));
+        assertRefused(403, "ADMIN_REQUIRED", order(body(insight(), "OCO123456"), false, AuthzOutcome.DENIED));
+        verify(jobs, never()).createMerge(any(), any(), any(), any(), any());
+        verify(policies, never()).find(any());
+    }
+
+    @Test
+    void aJobRequestHoldsNothingButTheFindingAndTheChoices() {
+        for (var wrong : List.of(Map.entry("ruleIds", (Object) List.of("r1")), Map.entry("position", (Object) "top"),
+                Map.entry("rehearsal", (Object) "no"), Map.entry("name", (Object) 5))) {
+            var asked = body(insight(), "OCO123456");
+            asked.put(wrong.getKey(), wrong.getValue());
+            assertRefused(400, "MERGE_REQUEST_INVALID", order(asked, false, AuthzOutcome.PERMITTED));
+        }
+        var old = body(insight(), "OCO123456");
+        old.put("collectedAt", "2026-10-08T12:00:00Z");
+        assertRefused(409, "POLICY_CHANGED", order(old, false, AuthzOutcome.PERMITTED));
+        verify(jobs, never()).createMerge(any(), any(), any(), any(), any());
     }
 }

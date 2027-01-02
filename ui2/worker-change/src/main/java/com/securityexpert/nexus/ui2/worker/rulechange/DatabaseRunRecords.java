@@ -144,7 +144,7 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
             return Optional.empty();
         }
         if (order == null || !order.managerId().equals(stored.managerId()) || !order.target().equals(stored.target())
-                || !order.anchorUid().equals(stored.anchorUid())
+                || !order.anchorUid().equals(stored.anchorUid()) || !fits(order.merge(), order.rules().size(), stored)
                 || !settings.get("rehearsal").equals(Boolean.toString(stored.rehearsal()))
                 || !RuleChangeDigest.write(null, settings, stored.requestLines(), order).equals(job.recordDigest())
                 || !RuleChangeDigest.write(approved.credentialReferenceId(), settings, stored.requestLines(), order)
@@ -184,6 +184,7 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
                 || !order.anchorUid().equals(stored.anchorUid())
                 || !stored.items().stream().filter(item -> "RULE".equals(item.kind())).map(item -> item.managerUid())
                         .toList().equals(order.rules().stream().map(RuleChangeDigest.CreatedRule::uid).toList())
+                || !fits(order.merge(), order.rules().size(), stored)
                 || !RuleChangeDigest.takeBack(null, stored.requestLines(), order).equals(job.recordDigest())
                 || !RuleChangeDigest.takeBack(approved.credentialReferenceId(), stored.requestLines(), order)
                         .equals(approved.digest())) {
@@ -196,6 +197,18 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
         return Optional.of(new ApprovedJob(job.jobId(), Action.TAKE_BACK, RuleChangeVendor.CHECK_POINT,
                 stored.managerId(), approved.credentialReferenceId(), run, Optional.of(job.sourceJobId()),
                 List.of(new ApprovedBatch(1, stored.target(), List.of())), Optional.empty(), Optional.of(takeBack)));
+    }
+
+    /**
+     * The old rules a merge disables, or enables again, are its items in the same order and it has one merged rule; no
+     * other order has such items.
+     */
+    private static boolean fits(RuleChangeDigest.Merge merge, int rules, RuleChangeRunRepository.WriteOrder stored) {
+        List<String> old = merge == null ? List.of()
+                : merge.oldRules().stream().map(RuleChangeDigest.OldRule::name).toList();
+        return (merge == null || "CP".equals(stored.vendor()) && rules == 1 && old.size() >= 2)
+                && stored.items().stream().filter(item -> "OLD_RULE".equals(item.kind()))
+                        .map(RuleChangeRunRepository.WriteItem::name).toList().equals(old);
     }
 
     private static RuleChangeRequestLine line(String gateId) {

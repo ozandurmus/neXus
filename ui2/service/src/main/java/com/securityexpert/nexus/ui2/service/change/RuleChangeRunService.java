@@ -53,6 +53,8 @@ public final class RuleChangeRunService {
     private static final Set<String> UNPROVEN = Set.of("INTENT", "WRITTEN", "UNCLEAR");
     /** The decision to release the configuration lock an ended job left; it is not one of {@link #DECISIONS}' waits. */
     private static final String RELEASE_LOCK = "RELEASE_LOCK";
+    /** The items of an order that are rules: new ones and the old ones a merge disables. */
+    private static final Set<String> RULES = Set.of("RULE", "OLD_RULE");
     private static final Set<String> ENDED = Set.of("STOPPED", "UNCLEAR", "CANCELLED");
 
     private final RuleChangeJobService jobs;
@@ -205,19 +207,21 @@ public final class RuleChangeRunService {
         else if (!stillCreated(job)) blockers.add("SOURCE_CHANGED");
         Instant ended = job.sourceJobId() == null ? null : records.find(job.sourceJobId())
                 .map(source -> RuleChangeCheck.instant(source.job().updatedAt())).orElse(null);
-        var warnings = RuleChangeTakeBack.warnings(jobs.policy(part.policyId()), write.header(),
-                order == null ? null : order.writtenComment(), ended);
+        var warnings = order != null && order.merge() != null
+                ? RuleChangeTakeBack.mergeWarnings(jobs.policy(part.policyId()), order.merge(), write.header().labelText(), ended)
+                : RuleChangeTakeBack.warnings(jobs.policy(part.policyId()), write.header(),
+                        order == null ? null : order.writtenComment(), ended);
         return new RuleChangeJobApi.ApprovalPreview(job.jobId(), job.state(), job.recordDigest(), job.selectedRules(),
                 part.managerId(), windows.businessHours().inside(windows.now()), true, "NO_DISABLE_JOB", null, null, 0,
                 blockers, write.header().requestLines(), warnings);
     }
 
-    /** Whether every rule this take back would remove is still a proven rule of its write job. */
+    /** Whether every rule this take back would remove, or enable again, is still a proven rule of its write job. */
     private boolean stillCreated(RuleChangeRunRepository.RunJob job) {
         var proven = runs.writeItems(job.sourceJobId()).stream()
-                .filter(item -> "RULE".equals(item.kind()) && RuleChangeTakeBack.created(item))
+                .filter(item -> RULES.contains(item.kind()) && RuleChangeTakeBack.created(item))
                 .map(RuleChangeRunRepository.WriteItem::seq).collect(Collectors.toSet());
-        return runs.writeItems(job.jobId()).stream().filter(item -> "RULE".equals(item.kind()))
+        return runs.writeItems(job.jobId()).stream().filter(item -> RULES.contains(item.kind()))
                 .allMatch(item -> proven.contains(item.seq()));
     }
 
@@ -461,7 +465,7 @@ public final class RuleChangeRunService {
                         masked ? names.maskPolicyName("rule", rule.name()) : rule.name(), rule.state(), rule.note(),
                         "RULE", null, created.get(rule.uid()), null)).toList(), masked);
         Map<String, Integer> states = new LinkedHashMap<>();
-        ruleViews.stream().filter(view -> "RULE".equals(view.kind()))
+        ruleViews.stream().filter(view -> RULES.contains(view.kind()))
                 .forEach(view -> states.merge(view.state(), 1, Integer::sum));
         var engineRuns = runs.engineRuns(jobId);
         var runViews = engineRuns.stream().map(run -> new RuleChangeJobApi.EngineRunView(run.engineJobId(), run.kind(),

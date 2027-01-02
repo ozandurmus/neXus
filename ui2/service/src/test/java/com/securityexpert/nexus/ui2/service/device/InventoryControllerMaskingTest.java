@@ -1,6 +1,8 @@
 package com.securityexpert.nexus.ui2.service.device;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -76,7 +78,7 @@ class InventoryControllerMaskingTest {
                 "synthetic-asa-" + role, "gateway", "cisco_asa", DeviceEnrollmentState.ENROLLED, Optional.of(name),
                 Optional.empty(), Optional.empty(), Optional.of(role), Optional.of(ref))).toList();
         var query = mock(InventoryQueryService.class);
-        when(query.clusterInventory(ref)).thenReturn(
+        when(query.clusterInventory(eq(ref), any())).thenReturn(
                 new InventoryQueryService.ClusterInventoryOutcome.Found(ref, members, List.of()));
         var mvc = MockMvcBuilders.standaloneSetup(new InventoryController(query, mock(InventoryCollectService.class)))
                 .setControllerAdvice(advice).build();
@@ -104,10 +106,10 @@ class InventoryControllerMaskingTest {
         var run = new InventoryRun("run-1", deviceId, "job-1", Instant.parse("2026-10-04T00:00:00Z"), 1,
                 List.of(new InventoryContext("physical", List.of(iface), routes)));
         var query = mock(InventoryQueryService.class);
-        when(query.deviceInventory(deviceId)).thenReturn(new InventoryQueryService.DeviceInventoryOutcome.Found(
+        when(query.deviceInventory(eq(deviceId), any())).thenReturn(new InventoryQueryService.DeviceInventoryOutcome.Found(
                 deviceId, Optional.of(run)));
         when(query.jobFor(run)).thenReturn(Optional.empty());
-        when(query.clusterInventory("CLS-TEST-01")).thenReturn(new InventoryQueryService.ClusterInventoryOutcome.Found(
+        when(query.clusterInventory(eq("CLS-TEST-01"), any())).thenReturn(new InventoryQueryService.ClusterInventoryOutcome.Found(
                 "CLS-TEST-01", List.of(), ClusterInventoryMerger.merge(List.of(deviceId), Map.of(deviceId, run))));
         var controller = new InventoryController(query, mock(InventoryCollectService.class));
         var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(advice).build();
@@ -149,7 +151,7 @@ class InventoryControllerMaskingTest {
         var run = new InventoryRun("run-1", deviceId, "job-1", Instant.parse("2026-11-04T00:00:00Z"), 1,
                 List.of(new InventoryContext("1", List.of(iface), List.of(route, unknown))));
         var query = mock(InventoryQueryService.class);
-        when(query.deviceInventory(deviceId)).thenReturn(new InventoryQueryService.DeviceInventoryOutcome.Found(
+        when(query.deviceInventory(eq(deviceId), any())).thenReturn(new InventoryQueryService.DeviceInventoryOutcome.Found(
                 deviceId, Optional.of(run)));
         when(query.jobFor(run)).thenReturn(Optional.empty());
         var controller = new InventoryController(query, mock(InventoryCollectService.class));

@@ -53,6 +53,7 @@ const NOTE_WORDS: Readonly<Record<string, string>> = {
   COMMENT_CHANGED: "the comment changed since the write", DISABLED: "it was disabled since the write",
   CONTENT_CHANGED: "it changed since the write", OLD_RULE_GONE: "the narrowed rule is gone",
   REMOVED_BY_TAKE_BACK: "removed by a take back",
+  ENABLED_AGAIN: "enabled again with its old comment", ENABLED_BY_TAKE_BACK: "enabled again by a take back",
   LOCKED_BY_ANOTHER_SESSION: "another session holds a lock on it",
 };
 
@@ -84,8 +85,11 @@ export const BLOCKER_WORDS: Readonly<Record<string, string>> = {
   CANNOT_BE_COMPARED: "The stored order cannot be read, so it cannot be compared.",
 };
 
-/** A write job also lists its label and objects; every count of rules takes the rules only. */
-export const isRule = (row: RuleRunRule) => (row.kind ?? "RULE") === "RULE";
+/**
+ * A write job also lists its label and objects; every count of rules takes the rules only: the new ones and, in a merge,
+ * the old ones it disables, as the server's `ruleStates` does.
+ */
+export const isRule = (row: RuleRunRule) => (row.kind ?? "RULE") === "RULE" || row.kind === "OLD_RULE";
 
 export const counted = (run: RuleRunView, state: string) => run.rules.filter((rule) => isRule(rule) && rule.state === state).length;
 
@@ -98,7 +102,8 @@ export const managerSaid = (text: string): string => `The manager's words: ${tex
 /** What a row of the run is called: a rule by its name, an object or label with its kind, and what was used instead. */
 export function rowName(row: RuleRunRule): string {
   const name = row.name ?? row.uid ?? `line ${row.line}`;
-  if (isRule(row)) return name;
+  if ((row.kind ?? "RULE") === "RULE") return name;
   const used = row.usedName ? ` (existing: ${row.usedName})` : "";
-  return `${row.kind === "LABEL" ? "label of" : "object"} ${name}${used}`;
+  const kind = row.kind === "LABEL" ? "label of" : row.kind === "OLD_RULE" ? "old rule" : "object";
+  return `${kind} ${name}${used}`;
 }

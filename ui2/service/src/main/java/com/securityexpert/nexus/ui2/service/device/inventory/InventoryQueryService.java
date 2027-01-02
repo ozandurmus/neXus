@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 import com.securityexpert.nexus.ui2.persistence.device.GenericDevices;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
@@ -66,7 +67,12 @@ public final class InventoryQueryService {
 
     /** 404 when {@code deviceId} is unknown; 200 with {@code collected_at} null and empty contexts when it has no run yet. */
     public DeviceInventoryOutcome deviceInventory(String deviceId) {
-        var device = deviceRepository.find(deviceId);
+        return deviceInventory(deviceId, vendor -> true);
+    }
+
+    /** The same for a caller that may read some vendors only: any other device is not found, after the same one lookup. */
+    public DeviceInventoryOutcome deviceInventory(String deviceId, Predicate<String> readable) {
+        var device = deviceRepository.find(deviceId).filter(d -> readable.test(d.vendorHint()));
         if (device.isEmpty()) {
             return new DeviceInventoryOutcome.NotFound();
         }
@@ -91,7 +97,15 @@ public final class InventoryQueryService {
 
     /** 404 when no device carries {@code clusterMemberRef} (WORKER.md "Routes"). */
     public ClusterInventoryOutcome clusterInventory(String clusterMemberRef) {
-        List<DeviceSummaryRecord> members = deviceRepository.findMembersByClusterRef(clusterMemberRef);
+        return clusterInventory(clusterMemberRef, vendor -> true);
+    }
+
+    /**
+     * The same for a caller that may read some vendors only: a cluster with a member of another vendor is treated like a
+     * reference that no device carries.
+     */
+    public ClusterInventoryOutcome clusterInventory(String clusterMemberRef, Predicate<String> readable) {
+        List<DeviceSummaryRecord> members = readableMembers(clusterMemberRef, readable);
         String queryRef = clusterMemberRef;
         if (members.isEmpty() && topologyNamePseudonymizer != null) {
             String resolved = topologyNamePseudonymizer.resolveClusterName(clusterMemberRef, () ->
@@ -102,7 +116,7 @@ public final class InventoryQueryService {
                             .toList());
             if (resolved != null) {
                 queryRef = resolved;
-                members = deviceRepository.findMembersByClusterRef(queryRef);
+                members = readableMembers(queryRef, readable);
             }
         }
         if (members.isEmpty()) {
@@ -115,5 +129,10 @@ public final class InventoryQueryService {
         }
         List<ClusterInventoryMerger.MergedContext> contexts = ClusterInventoryMerger.merge(memberIds, latestRunByDeviceId);
         return new ClusterInventoryOutcome.Found(clusterMemberRef, members, contexts);
+    }
+
+    private List<DeviceSummaryRecord> readableMembers(String clusterMemberRef, Predicate<String> readable) {
+        List<DeviceSummaryRecord> members = deviceRepository.findMembersByClusterRef(clusterMemberRef);
+        return members.stream().allMatch(m -> readable.test(m.vendorHint())) ? members : List.of();
     }
 }

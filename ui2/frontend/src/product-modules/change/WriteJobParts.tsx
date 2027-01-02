@@ -37,7 +37,7 @@ function stateWords(state: string, note: string | null, usedName?: string | null
 
 interface ItemState { readonly state: string; readonly note: string | null; readonly usedName?: string | null; readonly managerWords?: string | null }
 /** The state of an item, and under a refused one what the manager said. */
-const itemState = (item: ItemState) => <>
+export const itemState = (item: ItemState) => <>
   {stateWords(item.state, item.note, item.usedName)}
   {item.managerWords ? <Box>{managerSaid(item.managerWords)}</Box> : null}
 </>;
@@ -47,21 +47,22 @@ export const isPaloAlto = (view: RuleJobView) => view.parts.some((part) => part.
 
 const oldRule = (order: RuleJobWrite) => order.anchorNumber ? `rule ${order.anchorNumber}` : `rule ${order.anchorName ?? "UNKNOWN"}`;
 
-function EntryCell({ cell, label }: { readonly cell: RuleWriteJobCell; readonly label: string }) {
+/** `unmarked`: without "exists" or "new", for cells that only hold objects of rules that stand (a merge). */
+export function EntryCell({ cell, label, unmarked }: { readonly cell: RuleWriteJobCell; readonly label: string; readonly unmarked?: boolean }) {
   const [all, setAll] = useState(false);
   if (cell.entries === null) return <>{cell.count} {cell.count === 1 ? "entry" : "entries"}</>;
   const more = cell.entries.length - FIRST_ENTRIES;
   return <>
     {(all ? cell.entries : cell.entries.slice(0, FIRST_ENTRIES)).map((entry, i) => (
-      <Box key={i} sx={{ overflowWrap: "anywhere" }}>{entry.name} <Box component="span" sx={{ color: m3.onSurfaceVar, fontSize: 11.5 }}>({entry.exists ? "exists" : "new"})</Box></Box>
+      <Box key={i} sx={{ overflowWrap: "anywhere" }}>{entry.name}{unmarked ? null : <> <Box component="span" sx={{ color: m3.onSurfaceVar, fontSize: 11.5 }}>({entry.exists ? "exists" : "new"})</Box></>}</Box>
     ))}
     {more > 0 ? <Button size="small" sx={{ p: 0, minWidth: 0 }} aria-expanded={all} aria-label={`${all ? "Show fewer" : `+${more} more`} ${label}`}
       onClick={() => setAll(!all)}>{all ? "Show fewer" : `+${more} more`}</Button> : null}
   </>;
 }
 
-const cellSx = { verticalAlign: "top", overflowWrap: "anywhere" } as const;
-const Heads = ({ names }: { readonly names: readonly string[] }) =>
+export const cellSx = { verticalAlign: "top", overflowWrap: "anywhere" } as const;
+export const Heads = ({ names }: { readonly names: readonly string[] }) =>
   <TableHead><TableRow>{names.map((name) => <TableCell key={name}>{name}</TableCell>)}</TableRow></TableHead>;
 
 /** Panorama: what a rehearsal of this order has to show before a real run, each line proven or open. */
@@ -198,6 +199,7 @@ const OpenFacts = ({ order }: { readonly order: RuleJobWrite }) => (
 export function WriteResult({ view, order, run, canPrepare }: {
   readonly view: RuleJobView; readonly order: RuleJobWrite; readonly run: RuleRunView; readonly canPrepare: boolean;
 }) {
+  const merge = !!order.merge;
   const proven = counted(run, "PROVEN");
   const skipped = counted(run, "SKIPPED");
   const taken = run.rules.filter((rule) => isRule(rule) && rule.note === "REMOVED_BY_TAKE_BACK").length;
@@ -211,8 +213,9 @@ export function WriteResult({ view, order, run, canPrepare }: {
     ? nothingWritten ? "Nothing was written: the new rules were already there."
       : order.rehearsal ? `Rehearsal done: nothing was ${isPaloAlto(view) ? "committed" : "published"}.`
       : proven > 0 ? isPaloAlto(view) ? "Committed, not pushed." : "Published, not installed."
-      : taken > 0 ? "The new rules of this job were taken back."
-      : "No new rule is proven as written. Look at the manager."
+      : taken > 0 ? merge ? "The merge was taken back: the old rules are enabled again and the merged rule is removed."
+        : "The new rules of this job were taken back."
+      : merge ? "The merge is not proven as written. Look at the manager." : "No new rule is proven as written. Look at the manager."
     : run.state === "STOPPED" ? `Stopped. ${stopped.happened} ${stopped.next}` : "Cancelled.";
   return (
     <Card sx={cardSx} data-testid="write-result">
@@ -221,9 +224,14 @@ export function WriteResult({ view, order, run, canPrepare }: {
       {!order.realRunAllowed && ((order.rehearsal && run.state === "DONE") || run.reason === "REHEARSAL_FACT_OPEN")
         ? <><Typography sx={{ ...TYPE.body }}>A real run of this order is not open:</Typography><OpenFacts order={order} /></> : null}
       {!order.rehearsal && !nothingWritten && proven > 0 ? <Typography sx={{ ...TYPE.body }}>
-        {plural(proven, "new rule")} proven{skipped ? `, ${plural(skipped, "rule")} skipped` : ""}. A person {isPaloAlto(view) ? "pushes" : "installs"} the policy.
+        {merge ? `${plural(proven, "rule")} proven: the merged rule and the old rules, which are disabled, not deleted. The hit count of the merged rule starts at zero.`
+          : `${plural(proven, "new rule")} proven${skipped ? `, ${plural(skipped, "rule")} skipped` : ""}.`} A person {isPaloAlto(view) ? "pushes" : "installs"} the policy.
       </Typography> : null}
-      {taken > 0 ? <Typography sx={{ ...TYPE.body }}>{plural(taken, "new rule")} taken back by a later job.</Typography> : null}
+      {merge && order.rehearsal && run.state === "DONE" && order.realRunAllowed ? <Typography sx={{ ...TYPE.body }}>
+        For the real run, show the same merge again in Policy Insights with the same OCO number, make the job and choose Real run on its page.
+      </Typography> : null}
+      {taken > 0 ? <Typography sx={{ ...TYPE.body }}>{merge ? "Taken back by a later job: the old rules are enabled again and the merged rule is removed."
+        : `${plural(taken, "new rule")} taken back by a later job.`}</Typography> : null}
       {takeBack && canPrepare ? <TakeBackButton view={view} /> : null}
     </Card>
   );
