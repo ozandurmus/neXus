@@ -49,8 +49,8 @@ public interface RuleWriteJobs {
     }
 
     /**
-     * The same for a policy of a Panorama device group (docs/design/RULE_WRITING_PALO_ALTO_REQUESTS_2026_12_27.md): only
-     * its rehearsal can be made while the real run is switched off. An implementation that writes no Panorama policy
+     * The same for a policy of a Panorama device group (docs/design/RULE_WRITING_PALO_ALTO_REQUESTS_2026_12_27.md): a
+     * real run needs a finished rehearsal of the same order. An implementation that writes no Panorama policy
      * refuses it.
      */
     default Answer createPanorama(EditOrder order, PolicySnapshot snapshot, PanoramaObjects objects, NameFormats formats,

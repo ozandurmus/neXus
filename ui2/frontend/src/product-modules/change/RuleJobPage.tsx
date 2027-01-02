@@ -141,7 +141,7 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
   const takeBack = view.action === "TAKE_BACK";
   const list = !write && !takeBack && (!started || listShown);
   const kind = write ? (order ? order.rehearsal ? "Rehearsal" : "Real run" : "Kind of run UNKNOWN")
-    : takeBack ? "Publishes once"
+    : takeBack ? isPaloAlto(view) ? "Commits once" : "Publishes once"
     : `${view.settings.rulesPerCommit} rules per commit or publish`;
   return (
     <ScreenRoot screenType="list">
@@ -168,7 +168,7 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
         <>
           {state === "WAITING_FOR_PERSON" || state === "UNCLEAR" ? <RunDecisions jobId={jobId} run={run} onRun={setRun} /> : null}
           {state === "DONE" || state === "STOPPED" || state === "CANCELLED"
-            ? takeBack ? <TakeBackResult run={run} />
+            ? takeBack ? <TakeBackResult run={run} paloAlto={isPaloAlto(view)} />
             : write ? (order ? <WriteResult view={view} order={order} run={run} canPrepare={canPrepare} /> : null)
             : <RunDone view={view} run={run} canPrepare={canPrepare} />
             : null}
@@ -204,7 +204,7 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
         : <WriteOrder order={order} paloAlto={isPaloAlto(view)} />
         : <StatePanel variant="error" title="The order of this job could not be read" action={<M3Button emphasis="outlined" onClick={load}>Retry</M3Button>} />) : null}
       {takeBack ? (view.takeBack ? view.takeBack.merge ? <MergeTakeBackCard order={view.takeBack} merge={view.takeBack.merge} />
-        : <TakeBackOrder order={view.takeBack} />
+        : <TakeBackOrder order={view.takeBack} paloAlto={isPaloAlto(view)} />
         : <StatePanel variant="error" title="The order of this job could not be read" action={<M3Button emphasis="outlined" onClick={load}>Retry</M3Button>} />) : null}
       {state === "CHECKED" && canPrepare ? <ApprovePanel view={view} onApproved={(next) => { setRun(next); load(); }} /> : null}
       {list ? <>

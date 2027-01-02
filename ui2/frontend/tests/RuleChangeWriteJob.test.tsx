@@ -320,6 +320,39 @@ describe("a job that writes new rules", { timeout: 20_000 }, () => {
     expect(card).toHaveTextContent("Warned, accepted by admin-one");
   });
 
+  it("makes the real run from a finished Panorama rehearsal, also when its validation warning was accepted", async () => {
+    const job = view({ state: "DONE" }, { realRunAllowed: true,
+      rehearsalFacts: [{ lines: "V2", words: "The validation ends clean", proven: false, acceptedBy: "admin-one" }] });
+    const calls = api(routes({ ...job, parts: [{ ...job.parts[0], vendor: "PAN" }] }, {
+      [`${JOB}/run`]: () => ({ body: run({ state: "DONE", reason: "REHEARSAL_NOT_PUBLISHED", approval: used }) }),
+      "POST /api/v2/change/rule-jobs/job-1/follow-ups": () => ({ status: 201, body: { ...job, jobId: "job-2" } }),
+    }));
+    at("/m/change/rule-jobs/job-1");
+    const result = await screen.findByTestId("write-result");
+    expect(result).toHaveTextContent("Rehearsal done: nothing was committed.");
+    expect(result).toHaveTextContent("commits it on Panorama, not pushed");
+    expect(result).toHaveTextContent("the real run validates again and asks again on a warning");
+    expect(result).not.toHaveTextContent("is not open");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Make the real run" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Make the real run" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/m/change/rule-jobs/job-2"));
+    expect(calls.find((c) => c.method === "POST")!.body).toEqual({ action: "REAL_RUN", name: "Write rules OCO123456" });
+  });
+
+  it("offers no real run on a Panorama rehearsal with an open fact, nor on a Check Point one", async () => {
+    const job = view({ state: "DONE" }, { realRunBlockedBy: [openFact] });
+    const ended = { [`${JOB}/run`]: () => ({ body: run({ state: "DONE", reason: "REHEARSAL_NOT_PUBLISHED", approval: used }) }) };
+    api(routes({ ...job, parts: [{ ...job.parts[0], vendor: "PAN" }] }, ended));
+    const shown = at("/m/change/rule-jobs/job-1");
+    expect(await screen.findByTestId("write-result")).toHaveTextContent(openFact);
+    expect(screen.queryByRole("button", { name: "Make the real run" })).toBeNull();
+    shown.unmount();
+    api(routes(view({ state: "DONE" }, { realRunAllowed: true }), ended));
+    at("/m/change/rule-jobs/job-1");
+    await screen.findByTestId("write-result");
+    expect(screen.queryByRole("button", { name: "Make the real run" })).toBeNull();
+  });
+
   it("shows no rehearsal fact list on a Check Point job", async () => {
     api(routes(view({}, { rehearsalFacts: [] })));
     at("/m/change/rule-jobs/job-1");
@@ -407,6 +440,21 @@ describe("a job that writes new rules", { timeout: 20_000 }, () => {
     expect(result).toHaveTextContent("1 of 1 new rule removed and proven.");
     expect(screen.queryByRole("button", { name: /again|Delete|Take back these rules/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /checked list/ })).toBeNull();
+  });
+
+  it("says committed and pushed, not published and installed, on the take back of a Panorama job", async () => {
+    const pan = (over: Partial<RuleJobView> = {}) => { const job = takeBackView(over); return { ...job, parts: [{ ...job.parts[0], vendor: "PAN" as const }] }; };
+    api(takeBackRoutes(pan(), run({ jobId: "job-2" })));
+    const shown = at("/m/change/rule-jobs/job-2");
+    expect(await screen.findByTestId("take-back-order")).toHaveTextContent("and commits once. Nothing is pushed to a firewall.");
+    expect(screen.getByText("Take back · Checked · Commits once")).toBeInTheDocument();
+    expect(await screen.findByTestId("approve-panel")).toHaveTextContent("It commits once and reads the result back to prove it.");
+    expect(document.body).not.toHaveTextContent(/publishe|installed/i);
+    shown.unmount();
+    api(takeBackRoutes(pan({ state: "DONE" }), run({ jobId: "job-2", state: "DONE", approval: used,
+      rules: [{ batch: 1, line: 2, uid: null, name: "OCO-RULE-1", state: "PROVEN", note: "REMOVED", kind: "RULE" }] })));
+    at("/m/change/rule-jobs/job-2");
+    expect(await screen.findByTestId("take-back-result")).toHaveTextContent("The new rules were removed. Committed, not pushed.");
   });
 
   it("is listed with the other jobs", async () => {

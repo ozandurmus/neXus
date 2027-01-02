@@ -74,6 +74,27 @@ public final class RuleChangeRequestLines {
     }
 
     /**
+     * The lines of the same Panorama order as a job of the other kind: the real run sends the rehearsal's lines and then
+     * the partial commit.
+     *
+     * @param gateIds the lines of the order as it is stored, of either kind
+     */
+    public static List<String> panOtherKind(List<String> gateIds, boolean rehearsal) {
+        List<String> lines = new ArrayList<>(gateIds);
+        lines.remove(RuleChangeRequestLine.P9.gateId());
+        if (!rehearsal) lines.add(RuleChangeRequestLine.P9.gateId());
+        return List.copyOf(lines);
+    }
+
+    /**
+     * The lines the take back of a committed Panorama write job can send, no others (request list section 5.3): sign-in,
+     * the reads, the lock, the old description when the job wrote one, the delete of a rule and the partial commit.
+     */
+    public static List<String> panTakeBack(boolean description) {
+        return description ? gates("P1", "P2", "P3", "P4", "P6", "P7", "P9") : gates("P1", "P2", "P3", "P4", "P7", "P9");
+    }
+
+    /**
      * The lines the take back of a finished write job can send, no others, as their gate ids: sign-in, reads, the
      * delete of a rule, publish or discard, and the comment of the old rule when it is put back
      * (RULE_CHANGE_JOBS_CONTRACT_V2 section 5).

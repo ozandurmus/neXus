@@ -41,4 +41,20 @@ class RuleChangeRequestLinesTest {
         assertEquals(List.of("rule_change_c1", "rule_change_c2", "rule_change_c4", "rule_change_c5", "rule_change_c7"),
                 RuleChangeRequestLines.mergeTakeBack());
     }
+
+    /** The real run of a Panorama order has the rehearsal's lines and the commit; its take back deletes and commits. */
+    @Test
+    void aPanoramaRealRunAddsTheCommitAndItsTakeBackNamesOnlyTheLinesOfSection53() {
+        List<String> rehearsal = RuleChangeRequestLines.panWrite(List.of("A1", "A4", "A6"), true);
+        List<String> real = RuleChangeRequestLines.panWrite(List.of("A1", "A4", "A6"), false);
+
+        assertEquals(real, RuleChangeRequestLines.panOtherKind(rehearsal, false));
+        assertEquals(real, RuleChangeRequestLines.panOtherKind(real, false));
+        assertEquals(rehearsal, RuleChangeRequestLines.panOtherKind(real, true));
+        assertEquals("rule_change_p9", real.get(real.size() - 1));
+        assertEquals(List.of("rule_change_p1", "rule_change_p2", "rule_change_p3", "rule_change_p4", "rule_change_p6",
+                "rule_change_p7", "rule_change_p9"), RuleChangeRequestLines.panTakeBack(true));
+        assertEquals(List.of("rule_change_p1", "rule_change_p2", "rule_change_p3", "rule_change_p4", "rule_change_p7",
+                "rule_change_p9"), RuleChangeRequestLines.panTakeBack(false));
+    }
 }

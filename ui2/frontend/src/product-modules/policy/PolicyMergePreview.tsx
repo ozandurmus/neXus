@@ -21,7 +21,7 @@ const NOT_WRITABLE: Readonly<Record<string, string>> = {
   NOT_PERMITTED: "Your role may not make a rule change job. Security and operation administrators may.",
   VENDOR_SWITCH_OFF: "The switch for Check Point is off. A security administrator turns it on in Settings.",
   TARGET_NOT_PERMITTED: "Writing to this domain is not permitted. A security administrator permits it in Settings.",
-  NOT_CHECK_POINT: "Writing a merge is prepared for Check Point only. Writing to Palo Alto is not switched on yet.",
+  NOT_CHECK_POINT: "Writing a merge is prepared for Check Point only.",
   GLOBAL_DOMAIN: "Rules of the Global domain are not written.",
   MERGE_WRITING_OFF: "Writing a merge is not available here.",
 };

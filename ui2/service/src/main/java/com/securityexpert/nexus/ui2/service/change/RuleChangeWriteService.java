@@ -124,7 +124,7 @@ public final class RuleChangeWriteService implements RuleWriteJobs {
             NameFormats formats, Map<String, String> labels, RuleWriteJobs.Settings asked) {
         // A Panorama policy has its own planner and requests: createPanorama. No job, ledger or engine row is made here.
         if ("PAN".equals(snapshot.metadata().vendor())) {
-            return refused(409, "PAN_WRITING_OFF", "Writing to Palo Alto is not switched on yet.");
+            return refused(409, "PLAN_REFUSED", "This order is made for a Check Point policy only.");
         }
         String name = name(order, asked);
         if (name == null) return nameRefused();

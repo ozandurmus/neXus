@@ -160,9 +160,9 @@ class RuleTighteningWritePreviewTest {
         verifyNoInteractions(analyses);
     }
 
-    /** A Palo Alto plan is shown from the stored policy; writing it is answered as not switched on. */
+    /** A Palo Alto plan is shown from the stored policy; its rehearsal job can be made from the preview. */
     @Test
-    void aPaloAltoPolicyGetsThePlanAndNoWriting() {
+    void aPaloAltoPolicyGetsThePlanAndItsRehearsal() {
         var panorama = new PanFixture();
         var snapshot = panorama.snapshot();
         when(policies.find("p1")).thenReturn(Optional.of(snapshot));
@@ -180,9 +180,7 @@ class RuleTighteningWritePreviewTest {
         var body = body(response);
         assertEquals("PAN", body.get("vendor"));
         assertEquals("Pre rules", body.get("layer"));
-        var writing = (Map<?, ?>) body.get("writing");
-        assertEquals(false, writing.get("available"));
-        assertEquals("PAN_NOT_SWITCHED_ON", writing.get("reason"));
+        assertEquals(Map.of("available", true, "rehearsal", true), body.get("writing"));
         var plan = (Map<?, ?>) body.get("plan");
         assertEquals(List.of(), plan.get("refusals"));
         var rule = (Map<?, ?>) ((List<?>) plan.get("rules")).get(0);

@@ -4,7 +4,8 @@
 
 `RATIFIED -- PO 2026-12-30`. Amends `RULE_WRITING_PALO_ALTO_REQUESTS_2026_12_27.md` (FROZEN): decision d ("a warning is
 never passed over") no longer counts for a warning of the validation job (line V2); it counts unchanged for everything
-else. No request line, gate row or switch changes. V498 adds two decision words. The real run stays switched off.
+else. No request line, gate row or switch changes. V498 adds two decision words. The real run was still switched off
+then; it is on since 2027-01-01 (`PO_DECISION_RECORD_2027_01_01_PAN_REAL_RUN_ON.md`).
 
 ## Decision
 
@@ -40,10 +41,12 @@ restart: reads only, and a person settles what is left.
 
 ## What a real run requires of V2 (delivery note)
 
-Unchanged: a real run of an order starts only after a rehearsal of the same order whose facts are all proven, and V2 is
-proven only by a validation without a warning. A rehearsal whose warning was accepted leaves V2 open for a real run.
-Whether "warned and accepted" may open a real run is not decided; it has to be decided before the real run is switched
-on, or an order that always warns can only be rehearsed.
+As written on 2026-12-30: a real run of an order starts only after a rehearsal of the same order whose facts are all proven,
+and V2 is proven only by a validation without a warning. Whether "warned and accepted" may open a real run was left open.
+
+Answered 2027-01-01 (`PO_DECISION_RECORD_2027_01_01_PAN_REAL_RUN_ON.md`): yes. A rehearsal whose warning a person accepted
+opens the real run of the same order like a clean validation. It is still recorded and shown as warned and accepted, and the
+real run asks again when its own validation warns.
 
 `UNKNOWN`: how a real Panorama words warnings and errors of a validation job (only a job result other than OK and an
 `errors` element are taken as an error; detail and warning lines are shown and not classified), and whether the sign-in's

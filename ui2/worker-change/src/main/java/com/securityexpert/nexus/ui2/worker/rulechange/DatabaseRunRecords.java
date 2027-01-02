@@ -194,7 +194,8 @@ public final class DatabaseRunRecords implements ApprovedJobs, ChangeLedger, Rul
                 .stream().map(item -> new WriteItem(item.seq(), item.kind(), item.name())).toList());
         Settings run = new Settings(Optional.empty(), false, Duration.ofMinutes(job.commitWaitMinutes()),
                 job.stopAfterFailures());
-        return Optional.of(new ApprovedJob(job.jobId(), Action.TAKE_BACK, RuleChangeVendor.CHECK_POINT,
+        return Optional.of(new ApprovedJob(job.jobId(), Action.TAKE_BACK,
+                "PAN".equals(stored.vendor()) ? RuleChangeVendor.PALO_ALTO : RuleChangeVendor.CHECK_POINT,
                 stored.managerId(), approved.credentialReferenceId(), run, Optional.of(job.sourceJobId()),
                 List.of(new ApprovedBatch(1, stored.target(), List.of())), Optional.empty(), Optional.of(takeBack)));
     }

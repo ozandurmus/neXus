@@ -18,6 +18,7 @@ import { navigateTo } from "../../app-shell/urlParams";
 import { followUpRuleJob, type RuleJobView, type RuleJobWrite, type RuleRunView, type RuleWriteJobCell } from "../../modules/change/api";
 import { m3 } from "../../theme/m3Theme";
 import { TYPE } from "../../theme/tokens";
+import { M3Button } from "../../ui-kit/M3Widgets";
 import { actorLabel } from "../../ui-kit/presenters";
 import { StatePanel } from "../../ui-kit/States";
 import { formatStamp } from "../../ui-kit/time";
@@ -195,6 +196,33 @@ const OpenFacts = ({ order }: { readonly order: RuleJobWrite }) => (
   </Box>
 );
 
+/** On a finished Palo Alto rehearsal: makes the real run of the same order, which is approved on its own page. Nothing is sent here. */
+function RealRunButton({ view, order }: { readonly view: RuleJobView; readonly order: RuleJobWrite }) {
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const make = async () => {
+    setBusy(true);
+    setRefused(null);
+    try {
+      const made = await followUpRuleJob(view.jobId, "REAL_RUN", view.name);
+      navigateTo(ruleJobPath(made.jobId));
+    } catch (error) {
+      setRefused(errorText(error));
+      setBusy(false);
+    }
+  };
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 1, alignItems: "flex-start" }}>
+      <M3Button emphasis="outlined" disabled={busy} onClick={() => void make()}>Make the real run</M3Button>
+      <Typography sx={{ ...TYPE.body }}>
+        Makes a job that writes the same order and commits it on Panorama, not pushed. You check and approve it first. Nothing is sent before that.
+        {order.rehearsalFacts?.some((fact) => fact.acceptedBy) ? " The validation of this rehearsal ended with a warning that was accepted; the real run validates again and asks again on a warning." : ""}
+      </Typography>
+      {refused ? <StatePanel variant="error" title="The real run was not made" body={refused} /> : null}
+    </Box>
+  );
+}
+
 /** How a write job ended. A rule counts as written only when it is proven. */
 export function WriteResult({ view, order, run, canPrepare }: {
   readonly view: RuleJobView; readonly order: RuleJobWrite; readonly run: RuleRunView; readonly canPrepare: boolean;
@@ -232,6 +260,7 @@ export function WriteResult({ view, order, run, canPrepare }: {
       </Typography> : null}
       {taken > 0 ? <Typography sx={{ ...TYPE.body }}>{merge ? "Taken back by a later job: the old rules are enabled again and the merged rule is removed."
         : `${plural(taken, "new rule")} taken back by a later job.`}</Typography> : null}
+      {order.rehearsal && run.state === "DONE" && order.realRunAllowed && isPaloAlto(view) && canPrepare ? <RealRunButton view={view} order={order} /> : null}
       {takeBack && canPrepare ? <TakeBackButton view={view} /> : null}
     </Card>
   );

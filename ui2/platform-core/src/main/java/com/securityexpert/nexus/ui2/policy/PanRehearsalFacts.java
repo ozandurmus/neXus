@@ -13,7 +13,8 @@ import java.util.function.Predicate;
  * only for the lines it would send. The partial commit (P9) is never sent in a rehearsal, so no fact stands for it.
  *
  * <p>The service asks at approval and the job page, the change program again when it starts. The rehearsal records each
- * fact under a test of section 6; only {@code YES} is proven. The words hold no name.</p>
+ * fact under a test of section 6. {@code YES} is proven; the validation also counts when a person accepted its warning
+ * ({@link #WARNED_ACCEPTED}). The words hold no name.</p>
  */
 public final class PanRehearsalFacts {
 
@@ -29,7 +30,8 @@ public final class PanRehearsalFacts {
 
     /**
      * The value of {@link #VALIDATED} when the validation ended OK with warning lines and a person chose to go on. It is
-     * not {@code YES}: the fact is not proven clean and stays open for a real run.
+     * not {@code YES}: the job page says it was warned and accepted, not clean. It opens the real run like a clean one
+     * ({@code PO_DECISION_RECORD_2027_01_01_PAN_REAL_RUN_ON}), which validates and asks again.
      */
     public static final String WARNED_ACCEPTED = "WARNED_ACCEPTED";
 
@@ -100,10 +102,14 @@ public final class PanRehearsalFacts {
     /** One sentence per open fact the order depends on; empty: a real run of this order may start. */
     public static List<String> open(RuleChangeDigest.Write order, Map<String, String> facts) {
         Objects.requireNonNull(facts, "facts");
-        return needed(order).stream().filter(fact -> !"YES".equals(facts.get(fact.key()))).map(fact -> {
+        return needed(order).stream().filter(fact -> !shown(fact, facts.get(fact.key()))).map(fact -> {
             String value = facts.get(fact.key());
             return "Open fact " + fact.lines() + ": " + fact.words() + " ("
                     + (value == null ? "the rehearsal did not observe it" : "the rehearsal saw " + value) + ").";
         }).toList();
+    }
+
+    private static boolean shown(Fact fact, String value) {
+        return "YES".equals(value) || fact.equals(VALIDATED) && WARNED_ACCEPTED.equals(value);
     }
 }

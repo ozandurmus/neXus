@@ -38,6 +38,7 @@ import com.securityexpert.nexus.ui2.persistence.rulechange.RuleChangeSettingsRep
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
+import com.securityexpert.nexus.ui2.policy.PanRehearsalFacts;
 import com.securityexpert.nexus.ui2.policy.RuleChangeDigest;
 import com.securityexpert.nexus.ui2.service.change.RuleChangeJobApi;
 import com.securityexpert.nexus.ui2.service.change.RuleChangeJobService;
@@ -308,7 +309,7 @@ class RuleChangeWritePostgresTest {
 
     /** V494: a Panorama write job is stored, approved for the Palo Alto queue and keeps its own ledger steps. */
     @Test
-    void aPanoramaRehearsalIsStoredQueuedForPaloAltoAndKeepsItsSteps() throws Exception {
+    void aPanoramaRehearsalBecomesTheRealRunAndIsTakenBackAndKeepsItsSteps() throws Exception {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("rule_change_write_pan")) {
             TransactionBoundary app = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
             var records = new RuleChangeJobRepository(app);
@@ -329,7 +330,18 @@ class RuleChangeWritePostgresTest {
             order.put("level", "EXACT");
             var lines = RuleChangeRequestLines.panWrite(List.of("A1", "A4", "A6"), true);
             String plan = new ObjectMapper().writeValueAsString(Map.of("settings", order, "write", write,
-                    "plan", Map.of("rules", List.of(Map.of("notWider", Map.of("state", "INSIDE"))))));
+                    "plan", new ObjectMapper().readTree("""
+                            {"policyCollectedAt":"2026-12-28T06:00:00Z","objectsCollectedAt":"2026-12-28T06:00:00Z",
+                            "rules":[{"state":"TO_WRITE","name":"OCO-1","comment":"OCO123456","action":"allow",
+                            "track":[],"installOn":[],"source":[],"destination":[],"service":[],
+                            "place":{"anchorUid":"uid-anchor","number":7,"name":"wide-rule","layer":"Pre rules"},
+                            "existing":null,"notWider":{"state":"INSIDE","cell":null,"reason":"","verdict":"INSIDE"}}],
+                            "labels":[{"anchorUid":"uid-anchor","number":7,"name":"wide-rule","comment":"OCO123456",
+                            "changed":true}],
+                            "newObjects":[{"name":"H_192.0.2.10","type":"host","value":"192.0.2.10"}],
+                            "warnings":[],"refusals":[],
+                            "notWider":{"state":"INSIDE","inside":1,"wider":0,"cannotTell":0}}
+                            """)));
             String digest = RuleChangeDigest.write(null, order, lines, write);
             String id = UUID.randomUUID().toString();
             String at = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
@@ -361,6 +373,37 @@ class RuleChangeWritePostgresTest {
             }
             assertTrue(change.moveJob(id, "RUNNING", "DONE", "REHEARSAL_NOT_PUBLISHED", "system:rule_change"));
             assertTrue(change.rehearsalOf(id).isPresent());
+
+            // PO 2027-01-01: that finished job becomes the real run, also when a person accepted the validation warning.
+            PanRehearsalFacts.needed(write).forEach(fact -> change.rehearsalFact(id, fact.test(), fact.fact(),
+                    fact.equals(PanRehearsalFacts.VALIDATED) ? PanRehearsalFacts.WARNED_ACCEPTED : "YES"));
+            String real = service.followUp(id, new RuleChangeJobApi.FollowUpRequest("REAL_RUN", null), ACTOR).jobId();
+            assertEquals("DONE", change.job(id).orElseThrow().state(), "the rehearsal stays as it ended");
+            assertEquals(RuleChangeRequestLines.panWrite(List.of("A1", "A4", "A6"), false),
+                    change.writeOrder(real).orElseThrow().requestLines());
+            assertTrue(change.rehearsalOf(real).isPresent(), "the change program finds the rehearsal of the real run");
+            assertEquals("APPROVED", service.approve(real, new RuleChangeJobApi.ApproveRequest(
+                    service.preview(real, null).digest(), 1, credential, true, null), ACTOR).state());
+            assertTrue(change.moveJob(real, "APPROVED", "RUNNING", "STARTED", "system:rule_change"));
+            change.setBatch(real, 1, "WRITING");
+            assertTrue(change.intent(real, 1, "commit", "COMMIT", false, 0, "c".repeat(64)) > 0);
+            for (int seq = 1; seq <= 3; seq++) {
+                for (String state : List.of("INTENT", "WRITTEN", "PROVEN")) {
+                    change.setWriteItem(real, seq, state, "", seq == 3 && "PROVEN".equals(state) ? "uid-new" : null);
+                }
+            }
+            assertTrue(change.moveJob(real, "RUNNING", "DONE", "PUBLISHED_NOT_INSTALLED", "system:rule_change"));
+
+            // Its take back names the rule by the UUID it runs with and leaves the object, which has none.
+            String back = service.followUp(real, new RuleChangeJobApi.FollowUpRequest("TAKE_BACK", null), ACTOR).jobId();
+            assertEquals("APPROVED", service.approve(back, new RuleChangeJobApi.ApproveRequest(
+                    service.preview(back, null).digest(), 1, credential, true, "not wanted"), ACTOR).state());
+            var taken = change.writeOrder(back).orElseThrow();
+            assertEquals("PAN", taken.vendor());
+            assertEquals(RuleChangeRequestLines.panTakeBack(false), taken.requestLines());
+            assertEquals(List.of("OBJECT SKIPPED", "RULE PLANNED"), taken.items().stream()
+                    .map(item -> item.kind() + " " + item.state()).toList());
+            assertEquals("uid-new", taken.items().get(1).managerUid());
         }
     }
 

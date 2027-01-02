@@ -43,14 +43,14 @@ function restoredWords(restored: string | null): string {
 }
 
 /** What the take back removes, puts back and leaves. */
-export function TakeBackOrder({ order }: { readonly order: RuleJobTakeBack }) {
+export function TakeBackOrder({ order, paloAlto }: { readonly order: RuleJobTakeBack; readonly paloAlto?: boolean }) {
   const old = order.anchorNumber ? `rule ${order.anchorNumber}` : `rule ${order.anchorName ?? "UNKNOWN"}`;
   return (
     <Card sx={cardSx} data-testid="take-back-order">
       <Typography component="h3" sx={{ ...TYPE.section }}>What this take back does</Typography>
       <Typography sx={{ ...TYPE.body }}>
         Request {order.requestNumber}: removes {plural(order.rules.length, "new rule")} written above {old}
-        {order.layer ? ` in layer ${order.layer}` : ""} and publishes once. Nothing is installed on a firewall.
+        {order.layer ? ` in layer ${order.layer}` : ""} and {paloAlto ? "commits once. Nothing is pushed to a firewall." : "publishes once. Nothing is installed on a firewall."}
         A rule that changed since it was written is left as it is and named here.
       </Typography>
       <Box sx={{ overflow: "auto", maxHeight: 440 }}>
@@ -98,7 +98,8 @@ export function TakeBackOrder({ order }: { readonly order: RuleJobTakeBack }) {
 }
 
 /** How a take back ended. A rule counts as removed only when that is proven. */
-export function TakeBackResult({ run }: { readonly run: RuleRunView }) {
+export function TakeBackResult({ run, paloAlto }: { readonly run: RuleRunView; readonly paloAlto?: boolean }) {
+  const ended = paloAlto ? "Committed, not pushed." : "Published, not installed.";
   const removed = counted(run, "PROVEN");
   const total = run.rules.filter(isRule).length;
   // Only a merge has old rules: its take back enables them and removes the merged rule.
@@ -106,10 +107,10 @@ export function TakeBackResult({ run }: { readonly run: RuleRunView }) {
   const stopped = explain(run.reason);
   const line = run.state === "DONE"
     ? run.reason === "NOTHING_TO_TAKE_BACK" ? "Nothing was written: nothing of the write job was left to take back."
-      : merge ? removed === total ? "The old rules are enabled again and the merged rule is removed. Published, not installed."
-        : "Published, not installed. Not every rule of the merge is proven back."
-      : removed === total ? "The new rules were removed. Published, not installed."
-      : "Published, not installed. Not every new rule was removed."
+      : merge ? removed === total ? `The old rules are enabled again and the merged rule is removed. ${ended}`
+        : `${ended} Not every rule of the merge is proven back.`
+      : removed === total ? `The new rules were removed. ${ended}`
+      : `${ended} Not every new rule was removed.`
     : run.state === "STOPPED" ? `Stopped. ${stopped.happened} ${stopped.next}` : "Cancelled.";
   return (
     <Card sx={cardSx} data-testid="take-back-result">
@@ -117,7 +118,7 @@ export function TakeBackResult({ run }: { readonly run: RuleRunView }) {
       <Typography role="status" sx={{ ...TYPE.body }}><strong>{line}</strong></Typography>
       {run.state === "DONE" && run.reason !== "NOTHING_TO_TAKE_BACK" ? <Typography sx={{ ...TYPE.body }}>
         {merge ? `${removed} of ${plural(total, "rule")} proven: the merged rule removed and the old rules enabled.`
-          : `${removed} of ${plural(total, "new rule")} removed and proven.`} A person installs the policy.
+          : `${removed} of ${plural(total, "new rule")} removed and proven.`} A person {paloAlto ? "pushes" : "installs"} the policy.
       </Typography> : null}
       <ManagerWords run={run} />
     </Card>

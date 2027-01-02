@@ -386,7 +386,7 @@ public final class RuleChangeRunService {
         return run(job.jobId(), false);
     }
 
-    /** The real run of a Palo Alto order is built and switched off; only its rehearsal can be made and approved. */
+    /** While {@link PanRuleWriting#REAL_RUN_SWITCHED_ON} is off, only the rehearsal of a Palo Alto order can be made. */
     private static void requireSwitchedOn(RuleChangeJobRepository.Part part) {
         if ("PAN".equals(part.vendor()) && !PanRuleWriting.REAL_RUN_SWITCHED_ON) {
             throw new Refusal(409, PanRuleWriting.REAL_RUN_OFF_CODE, null, PanRuleWriting.REAL_RUN_OFF_WORDS);
@@ -661,7 +661,8 @@ public final class RuleChangeRunService {
 
     /**
      * "Delete these rules", "Enable again" and "Create again": a new job from exactly the PROVEN rules. For a checked
-     * write job, REHEARSAL or REAL_RUN: the same order as a job of the other kind. For a finished write job, TAKE_BACK: a
+     * write job, or for REAL_RUN a finished rehearsal of Palo Alto, REHEARSAL or REAL_RUN: the same order as a job of the
+     * other kind. For a finished write job, TAKE_BACK: a
      * job that removes what it created.
      */
     public RuleChangeJobApi.JobView followUp(String jobId, RuleChangeJobApi.FollowUpRequest request, String actor) {
@@ -725,10 +726,7 @@ public final class RuleChangeRunService {
         }
         var stored = records.find(source.jobId()).orElseThrow(() -> new Refusal(404, "JOB_NOT_FOUND", null));
         var write = records.findWrite(source.jobId()).orElseThrow(() -> new Refusal(404, "JOB_NOT_FOUND", null));
-        if ("PAN".equals(stored.parts().get(0).vendor())) {
-            throw new Refusal(409, "ACTION_NOT_SUPPORTED", null,
-                    "A take back after a commit is not built for Palo Alto.");
-        }
+        requireSwitchedOn(stored.parts().get(0));
         String name;
         if (asked == null || asked.isBlank()) {
             name = "Take back: " + stored.job().name();
@@ -746,27 +744,36 @@ public final class RuleChangeRunService {
     /**
      * What a job was ordered as never changes (V474), so choosing rehearsal or real run makes a job of the chosen kind
      * from the same stored order and cancels the one it replaces. A real run needs a rehearsal on that manager that ended
-     * DONE.
+     * DONE. On Palo Alto that finished rehearsal itself becomes a real run: it is kept as it ended and the new job holds
+     * the same order with the partial commit added to its lines.
      */
     private RuleChangeJobApi.JobView otherKind(String jobId, boolean rehearsal, String actor) {
         var stored = records.find(jobId).orElseThrow(() -> new Refusal(404, "JOB_NOT_FOUND", null));
         var old = stored.job();
-        if (!"CHECKED".equals(old.state())) throw new Refusal(409, "NOT_CHECKED", null);
         var write = records.findWrite(jobId).orElseThrow();
-        if (write.rehearsal() == rehearsal) throw new Refusal(409, "ACTION_NOT_SUPPORTED", "action");
         var part = stored.parts().get(0);
+        boolean panorama = "PAN".equals(part.vendor());
+        boolean finished = panorama && write.rehearsal() && "DONE".equals(old.state());
+        if (!finished && !"CHECKED".equals(old.state())) throw new Refusal(409, "NOT_CHECKED", null);
+        if (write.rehearsal() == rehearsal) throw new Refusal(409, "ACTION_NOT_SUPPORTED", "action");
         Instant now = windows.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
         if (!rehearsal) {
             requireSwitchedOn(part);
             requireRealRun(part, write);
         }
         var header = write.header();
+        List<String> lines = panorama ? RuleChangeRequestLines.panOtherKind(header.requestLines(), rehearsal)
+                : header.requestLines();
+        // A finished rehearsal took back what it wrote: the new job starts from the order, not from how that ended.
+        var items = !finished ? write.items() : write.items().stream().map(item -> item.requestLine() == null ? item
+                : new RuleChangeJobRepository.WriteItem(item.seq(), item.kind(), item.name(), item.requestLine(),
+                        item.requestBodyJson(), "PLANNED", null)).toList();
         var digestSettings = RuleChangeDigest.writeSettings(Boolean.toString(rehearsal), header.level());
         String planJson;
         String digest;
         try {
             var tree = (ObjectNode) json.readTree(header.planJson());
-            digest = RuleChangeDigest.write(null, digestSettings, header.requestLines(),
+            digest = RuleChangeDigest.write(null, digestSettings, lines,
                     json.treeToValue(tree.get("write"), RuleChangeDigest.Write.class));
             tree.set("settings", json.valueToTree(digestSettings));
             planJson = json.writeValueAsString(tree);
@@ -781,8 +788,8 @@ public final class RuleChangeRunService {
         records.createWrite(job, part, new RuleChangeJobRepository.Write(rehearsal,
                 new RuleChangeJobRepository.WriteHeader(header.requestNumber(), header.level(), header.layer(),
                         header.anchorUid(), header.anchorName(), header.anchorDigest(), header.labelText(),
-                        header.changeCount(), header.requestLines(), planJson), write.items()), actor);
-        records.cancel(jobId, actor);
+                        header.changeCount(), lines, planJson), items), actor);
+        if (!finished) records.cancel(jobId, actor);
         return jobs.read(job.jobId(), false);
     }
 

@@ -274,9 +274,10 @@ public final class OfflineAnalysisController {
     }
     /** Whether this person may make the job from this preview; what the plan itself refuses stands in the plan. */
     private Map<String, Object> writing(HttpServletRequest request, String vendor) {
-        // Writing to Palo Alto stays off; a rehearsal job, which commits nothing, can be made from the same preview.
+        // The preview makes the rehearsal of a Palo Alto order; its real run is made from the finished rehearsal.
         if ("PAN".equals(vendor)) {
-            return Map.of("available", false, "reason", "PAN_NOT_SWITCHED_ON", "rehearsal", mayMakeRuleJob(request));
+            return mayMakeRuleJob(request) ? Map.of("available", true, "rehearsal", true)
+                    : Map.of("available", false, "reason", "NOT_PERMITTED", "rehearsal", false);
         }
         if (!"CP".equals(vendor)) return Map.of("available", false, "reason", "NOT_CHECK_POINT");
         return mayMakeRuleJob(request) ? Map.of("available", true) : Map.of("available", false, "reason", "NOT_PERMITTED");
