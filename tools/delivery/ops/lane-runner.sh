@@ -29,6 +29,12 @@
 # timestamps: measured ship capacity x wip_capacity_hours, never below wip_floor), else wip_floor (default 3).
 # Stopped lanes (METHOD section 2: saved and continued, never restarted from zero): a lane that is put back into the queue keeps
 # its own commits and uncommitted changes (one WIP commit) on lane/kept-<name>-<k> and starts again from it (keep_lane_work).
+# Codex engine (PO 2027-01-01): engine=codex in the .meta, with codex_model= (default gpt-6.1-terra) and effort= (default
+# medium), runs codex_task.sh. Such a lane counts in the same limit and follows the same stop, restart, kept-work, no-commit
+# and infrastructure rules. ENGINE_CLAUDE and a Claude usage-limit pause do not hold it. A Codex usage limit or a refused
+# model puts the brief back for Claude Sonnet and rests Codex (lane-queue/CODEX_RESTS_UNTIL) until the reset time it names,
+# else one hour. A file lane-queue/CODEX_OFF turns the engine off. Off, resting or not installed: waiting engine=codex lanes
+# run on Claude Sonnet.
 # The file only defines functions when sourced (tests); it runs the loop when executed.
 . "$(dirname "${BASH_SOURCE[0]}")/ops_lib.sh"
 Q=$OPS_STATE/lane-queue; L=$OPS_STATE/logs; SQ=$OPS_STATE/ship-queue; REPO=$OPS_REPO
@@ -37,7 +43,7 @@ log() { ops_log "$@"; }
 # carries the pipeline alone. Never decided anywhere else: ask this function.
 agy_only() { [ -e "$Q/AGY_ONLY" ]; }
 
-running() { ps -axo command | grep -E "(^/.*Python .*argon_task_neon\.py|^/bin/bash .*claude_task\.sh)" | grep -v grep | wc -l | tr -d ' '; }
+running() { ps -axo command | grep -E "(^/.*Python .*argon_task_neon\.py|^/bin/bash .*(claude|codex)_task\.sh)" | grep -v grep | wc -l | tr -d ' '; }
 # Local Qwen lanes (engine=qwen in .meta) have their own slot: at most 1 (18 GB model on a 32 GB Mac), never
 # counted against MAX, and never overridden by ENGINE_CLAUDE.
 qwen_running() { ps -axo command | grep -E "^/bin/bash .*qwen_task\.sh" | grep -v grep | wc -l | tr -d ' '; }
@@ -150,6 +156,82 @@ lane_outcome() {
   # exit=3 is a finished lane that found nothing to change (2026-11-22 lane 134): not an engine failure.
   [ "$rc" = 3 ] && { echo NO_CHANGE; return 0; }
   echo FAILED
+}
+
+# ---- Codex engine (PO 2027-01-01) ------------------------------------------------------------------------------------
+# A Codex lane is judged only by codex_task.sh's own lines: "[codex] limit:|refused:|error: <the program's error>". The
+# Claude and agy limit patterns are not applied to it, so a Codex limit never pauses or re-routes the other lanes.
+CODEX_INFRA_RE="$INFRA_RE|stream disconnected before completion|error sending request|internal server error"
+codex_marker() { grep -E '^\[codex\] (limit|refused): ' "$1" 2>/dev/null | tail -1; }
+codex_outcome() {
+  local f=$1 rc
+  rc=$(lane_exit_code "$f") || { echo RUNNING; return 0; }
+  case "$(codex_marker "$f")" in
+    "[codex] limit: "*) echo CODEX_LIMIT; return 0;;
+    "[codex] refused: "*) echo CODEX_REFUSED; return 0;;
+  esac
+  [ "$rc" = 0 ] && { echo OK; return 0; }
+  case "$rc" in 143|137) echo SIGNAL_KILLED; return 0;; esac
+  grep -E '^\[codex\] error: ' "$f" | grep -qiE "$CODEX_INFRA_RE" && { echo INFRA_ERROR; return 0; }
+  [ "$rc" = 3 ] && { echo NO_CHANGE; return 0; }
+  echo FAILED
+}
+# codex_reset_epoch <line>: the reset the limit line names ("try again at 3:45 PM", "try again at Jan 3rd, 2027 3:45 PM",
+# "try again in 2 hours 5 minutes"); without a readable one now + NEXUS_CODEX_REST_S (default 3600).
+codex_reset_epoch() {
+  python3 - "$1" "${NEXUS_NOW_EPOCH:-}" "${NEXUS_CODEX_REST_S:-3600}" <<'PY' 2>/dev/null || echo $(( $(date +%s) + ${NEXUS_CODEX_REST_S:-3600} ))
+import datetime as dt, re, sys, time
+line, now_s, rest = sys.argv[1], sys.argv[2], int(sys.argv[3] or 3600)
+now = float(now_s) if now_s else time.time()
+def out(epoch):
+    print(int(epoch) if epoch > now else int(now + rest)); sys.exit(0)
+months = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+m = re.search(r"try again at\s+(?:(" + "|".join(months) + r")[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4}),?\s+)?"
+              r"(\d{1,2}):(\d{2})\s*(am|pm)?", line, re.I)
+if m:
+    mon, day, year, hour, minute, ampm = m.groups()
+    hour = int(hour)
+    if ampm:
+        hour = hour % 12 + (12 if ampm.lower() == "pm" else 0)
+    when = dt.datetime.fromtimestamp(now).replace(hour=hour, minute=int(minute), second=0, microsecond=0)
+    if mon:
+        when = when.replace(year=int(year), month=months.index(mon.lower()) + 1, day=int(day))
+    elif when.timestamp() <= now:
+        when += dt.timedelta(days=1)
+    out(when.timestamp())
+m = re.search(r"try again in\s+((?:\d+(?:\.\d+)?\s*[a-z]+[,\s]*(?:and\s+)?)+)", line, re.I)
+if m:
+    unit = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+    total = sum(float(n) * (0.001 if u.lower() == "ms" else unit.get(u[0].lower(), 0))
+                for n, u in re.findall(r"(\d+(?:\.\d+)?)\s*([a-z]+)", m.group(1), re.I))
+    out(now + total if total else 0)
+out(0)
+PY
+}
+# codex_resting: 0 while CODEX_RESTS_UNTIL names a time still ahead; removes it once that time has passed.
+codex_resting() {
+  local f="$Q/CODEX_RESTS_UNTIL" until_at
+  [ -e "$f" ] || return 1
+  until_at=$(head -1 "$f" | awk '{print $1}'); case "$until_at" in ''|*[!0-9]*) until_at=0;; esac
+  [ "$(date +%s)" -lt "$until_at" ] && return 0
+  rm -f "$f"; log "Codex rest over -> engine=codex lanes run on Codex again"; return 1
+}
+# codex_rest <epoch> <lane>: rest Codex until <epoch> (a later time already recorded wins).
+codex_rest() {
+  local f="$Q/CODEX_RESTS_UNTIL" cur
+  cur=$(head -1 "$f" 2>/dev/null | awk '{print $1}'); case "$cur" in ''|*[!0-9]*) cur=0;; esac
+  [ "$1" -gt "$cur" ] && printf '%s after %s\n' "$1" "$2" > "$f"
+  return 0
+}
+codex_available() {
+  [ ! -e "$Q/CODEX_OFF" ] && ! codex_resting && command -v codex >/dev/null 2>&1 && [ -f "$OPS_DIR/codex_task.sh" ]
+}
+# codex_sonnet_meta <meta>: the model and effort lines of a Codex lane that runs on Claude Sonnet instead.
+codex_sonnet_meta() {
+  local m=$1 eff
+  eff=$(field effort "$m" 2>/dev/null); case "$eff" in low|medium|high|xhigh|max) ;; *) eff=medium;; esac
+  sed_inplace '/^claude_model=/d;/^effort=/d' "$m"
+  printf 'claude_model=sonnet\neffort=%s\n' "$eff" >> "$m"
 }
 
 # Never part of a WIP commit, also where a .gitignore does not name them: secrets files, .nexus/, build output.
@@ -297,7 +379,9 @@ kept_work_waits() {
 finish_lane() {
   local s=$1 n out age
   n=$(basename "$s" .brief)
-  out=$(lane_outcome "$L/q-$n.nohup")
+  # runner=codex is written at start when the lane really runs on Codex (an engine=codex lane may run on Sonnet).
+  if [ "$(field runner "$Q/started/$n.meta" 2>/dev/null)" = codex ]; then out=$(codex_outcome "$L/q-$n.nohup")
+  else out=$(lane_outcome "$L/q-$n.nohup"); fi
   age=$(( $(date +%s) - $(file_mtime "$s") ))
   # Dead wrapper (2026-12-07 G1986-G1988): no exit line, but the recorded wrapper pid is gone -> treated as SIGNAL_KILLED.
   # A lane without a pid file (started before this change) keeps the old behaviour.
@@ -329,6 +413,18 @@ finish_lane() {
       [ -e "$Q/$n.meta" ] && sed_inplace '/^label=/d;/^all_time=/d;/^queued_as=/d;/^agy_model=/d' "$Q/$n.meta"
       log "USAGE LIMIT in $n after ${age}s -> brief re-queued; lane starts paused until $(date -r "$reset_at" '+%F %T' 2>/dev/null || date -d "@$reset_at" '+%F %T' 2>/dev/null): $(printf '%s' "$uline" | cut -c1-160)"
       archive_lane "$n" "$s" "USAGE_LIMIT_REQUEUED"; return 0;;
+    CODEX_LIMIT|CODEX_REFUSED)
+      # Not the lane's fault: the brief goes back for Claude Sonnet (work of its own is kept) and Codex rests. The Claude
+      # lanes are never paused by it.
+      local cline until_at
+      cline=$(codex_marker "$L/q-$n.nohup"); until_at=$(codex_reset_epoch "$cline")
+      codex_rest "$until_at" "$n"
+      requeue_lane "$n" "$s" || return 0
+      codex_sonnet_meta "$Q/$n.meta"
+      sed_inplace '/^engine=/d;/^pin_claude=/d;/^label=/d;/^all_time=/d;/^queued_as=/d;/^runner=/d' "$Q/$n.meta"
+      printf 'engine=claude\npin_claude=1\n' >> "$Q/$n.meta"
+      log "$(echo "$out" | tr '_' ' ') in $n -> brief re-queued for Claude Sonnet; Codex rests until $(date -r "$until_at" '+%F %T' 2>/dev/null || date -d "@$until_at" '+%F %T' 2>/dev/null): $(printf '%s' "$cline" | cut -c1-200)"
+      archive_lane "$n" "$s" "${out}_REQUEUED"; return 0;;
     QUOTA)
       # Every lane that hit the quota goes back to the queue once (2026-11-25: the second lane of the same agy quota window
       # was archived FAILED and lost); a second quota hit on the same lane is FAILED, so a Claude quota cannot loop.
@@ -394,7 +490,7 @@ finish_lane() {
       git -C "$REPO" worktree remove --force "$wt" 2>/dev/null || true
       [ "$cont_base" = "lane/q-$n" ] || git -C "$REPO" branch -D "lane/q-$n" >/dev/null 2>&1 || true
       nn=$(bash "$OPS_DIR/lanename.sh" "$n") || { hold_lane "$n" "$s" "signal exit $rc: failed to allocate continuation lane name"; return 0; }
-      { grep -vE '^(base|allow_paths|approved|label|all_time|queued_as|agy_model|continuation_of)=' "$meta" 2>/dev/null || true
+      { grep -vE '^(base|allow_paths|approved|label|all_time|queued_as|agy_model|runner|continuation_of)=' "$meta" 2>/dev/null || true
         echo "base=$cont_base"
         echo "continuation_of=$n"
       } > "$Q/$nn.meta"
@@ -655,6 +751,7 @@ after_waits() {
 }
 
 # Pick the lowest-numbered brief whose engine has a free slot (qwen: 1 own slot; others: MAX) and start it.
+# start_next_lane codex-only: while a Claude usage limit pauses lane starts, only lanes that run on Codex start.
 # brief_order: the waiting briefs, lowest prio= number first (no prio= counts as 3), then by name (oldest first). Until
 # 2026-12-24 the order was the name alone: prio=1 in a meta was written by everybody and read by nobody.
 brief_order() {
@@ -667,8 +764,12 @@ brief_order() {
 }
 start_next_lane() {
   local b next="" n meta base model adddir engine agy_now desc tot lbl n2 wt cmodel ceffort explicit_model outside
+  local only=${1:-} from_codex="" xmodel xeffort
   for b in $(brief_order); do
     after_waits "$b" && continue   # after=<lane> not shipped yet: stays queued, not a failure
+    if [ "$only" = codex-only ]; then
+      { grep -q '^engine=codex' "${b%.brief}.meta" 2>/dev/null && codex_available; } || continue
+    fi
     if grep -q '^engine=qwen' "${b%.brief}.meta" 2>/dev/null; then
       [ "$(qwen_running)" -lt 1 ] && { next=$b; break; }
     else
@@ -683,6 +784,11 @@ start_next_lane() {
   engine=$(grep -E '^engine=' "$meta" 2>/dev/null | cut -d= -f2-)
   # An explicit model=gemini-4-* in the meta of an agy lane is kept (its effort is the model name's suffix); without it the
   # lane name picks the model below.
+  # engine=codex while Codex is off, resting or missing: Claude Sonnet (under AGY_ONLY the usual agy routing).
+  if [ "$engine" = codex ] && ! codex_available; then
+    if agy_only; then engine=agy; else engine=claude; from_codex=1; fi
+    log "NOTE $n: Codex is off, resting or not installed -> $engine"
+  fi
   explicit_model=""; if [ "${engine:-agy}" = agy ] && echo "$model" | grep -qE '^gemini-4-'; then
     grep -qE '^model=' "$meta" 2>/dev/null && explicit_model=$model
   fi
@@ -690,7 +796,8 @@ start_next_lane() {
   if agy_only; then
     [ "$engine" = claude ] && engine=agy
   else
-    [ -e "$Q/ENGINE_CLAUDE" ] && [ "$engine" != qwen ] && engine=claude
+    # ENGINE_CLAUDE is the Antigravity switch; the Codex switch is CODEX_OFF.
+    [ -e "$Q/ENGINE_CLAUDE" ] && [ "$engine" != qwen ] && [ "$engine" != codex ] && engine=claude
   fi
   # Model routing by job kind (MODEL_ROUTING.md, PO 2026-11-23): spread lanes over the Gemini 4 models on Antigravity's own
   # quota. Not when the meta names a Claude model, ENGINE_CLAUDE is set (agy quota) or AGY_OFF exists.
@@ -700,7 +807,7 @@ start_next_lane() {
   # Antigravity slots sat idle); only pin_claude=1 in the meta does.
   # AGY_ONLY lifts the half-and-half cap, pin_claude, ENGINE_CLAUDE and AGY_OFF: every one of the MAX slots may run on agy.
   if { agy_only || { ! grep -qE '^pin_claude=1' "$meta" 2>/dev/null && [ ! -e "$Q/ENGINE_CLAUDE" ] && [ ! -e "$Q/AGY_OFF" ] \
-     && [ "$agy_now" -lt $(( (MAX + 1) / 2 )) ]; }; } && [ "$engine" != qwen ]; then
+     && [ "$agy_now" -lt $(( (MAX + 1) / 2 )) ]; }; } && [ "$engine" != qwen ] && [ "$engine" != codex ] && [ -z "$from_codex" ]; then
     [ -n "$explicit_model" ] && engine=agy
     # PO 2026-11-24: Antigravity back, 3 parallel lanes; minimum-required tier by difficulty (MODEL_ROUTING.md).
     [ -z "$explicit_model" ] && case "$n" in
@@ -774,9 +881,17 @@ start_next_lane() {
     mv "$next" "$Q/started/$n2.brief"; [ -e "$meta" ] && mv "$meta" "$Q/started/$n2.meta"; [ "$n" != "$n2" ] && log "renamed $n -> $n2"; n=$n2
     touch "$Q/started/$n.brief"  # start time for the fast-fail guard
     printf 'label=%s\nall_time=%s\nqueued_as=%s\n' "$lbl" "$tot" "$desc" >> "$Q/started/$n.meta"
+    sed_inplace '/^runner=/d' "$Q/started/$n.meta"
+    [ -n "$from_codex" ] && codex_sonnet_meta "$Q/started/$n.meta"
     if [ "${engine:-agy}" = qwen ]; then
       ( nohup /bin/bash "$OPS_STATE/qwen_task.sh" "$wt" "$Q/started/$n.brief" "$model" "$adddir" > "$L/q-$n.nohup" 2>&1 & echo $! > "$L/q-$n.pid" )
       log "started $lbl #$tot $n (local qwen, base $base)"
+    elif [ "$engine" = codex ]; then
+      xmodel=$(field codex_model "$Q/started/$n.meta"); xmodel=${xmodel:-gpt-6.1-terra}
+      xeffort=$(field effort "$Q/started/$n.meta"); xeffort=${xeffort:-medium}
+      echo "runner=codex" >> "$Q/started/$n.meta"
+      ( nohup /bin/bash "$OPS_DIR/codex_task.sh" "$wt" "$Q/started/$n.brief" "$xmodel" "$xeffort" > "$L/q-$n.nohup" 2>&1 & echo $! > "$L/q-$n.pid" )
+      log "started $lbl #$tot $n (codex $xmodel effort $xeffort, base $base)"
     elif [ "${engine:-agy}" = claude ]; then
       cmodel=$(grep -E '^claude_model=' "$Q/started/$n.meta" 2>/dev/null | cut -d= -f2-); cmodel=${cmodel:-haiku}
       ceffort=$(grep -E '^effort=' "$Q/started/$n.meta" 2>/dev/null | cut -d= -f2-); ceffort=${ceffort:-low}
@@ -817,7 +932,8 @@ lane_main() {
     # PAUSED: no new lane starts (2026-11-20: agy quota exhausted and headless claude auth expired drained the queue).
     if [ -e "$Q/PAUSED" ]; then sleep 60; continue; fi
     # PAUSED_UNTIL: a usage limit (class 15) pauses lane starts until the reset time it named.
-    if usage_paused; then sleep 60; continue; fi
+    # A Claude limit does not hold the Codex lanes.
+    if usage_paused; then start_next_lane codex-only; sleep 60; continue; fi
     # An EMPTY ENGINE_CLAUDE is the runner's own quota switch (a person's switch carries a reason line): agy quotas reset
     # within minutes ("Resets in 10m"), so after NEXUS_AGY_QUOTA_BACKOFF_S (default 20 min) agy takes lanes again.
     if [ -e "$Q/ENGINE_CLAUDE" ] && [ ! -s "$Q/ENGINE_CLAUDE" ] \

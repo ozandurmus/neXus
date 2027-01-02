@@ -6,7 +6,7 @@
 # IDLE (2026-11-25: lanes sat empty 03:00-08:10 while the session waited on ship events): no lane running and no brief
 # waiting for 10 minutes in a row is an event too -> refill (planner / P1 briefs).
 # Versioned copy (tools/delivery/ops) of the live script; paths come from ops_lib.sh. Fixes against the live copy: the
-# running-lane count matches the engine wrappers lane-runner.sh starts (argon_task_neon.py, claude_task.sh, qwen_task.sh;
+# running-lane count matches the engine wrappers lane-runner.sh starts (argon_task_neon.py, claude_task.sh, codex_task.sh, qwen_task.sh;
 # the live pattern "argon_task.py" never matched argon_task_neon.py), and missing logs do not break the wait.
 # A new HOST-A pipeline-watchdog alert is an EVENT too (watchdog_pull.sh; PO 2026-12-02).
 # Test seams: NEXUS_WATCHDOG_PULL, NEXUS_WAITER_TICK (poll seconds, default 30), NEXUS_WAITER_IDLE_S (default 600), NEXUS_WATCH_CHECK.
@@ -16,7 +16,7 @@ WAITER_TICK=${NEXUS_WAITER_TICK:-30}
 WAITER_IDLE_S=${NEXUS_WAITER_IDLE_S:-600}
 
 # lanes_running: engine wrappers alive (the same processes lane-runner.sh counts, plus the local Qwen slot).
-lanes_running() { ps -axo command | grep -E "(^/.*[Pp]ython.* .*argon_task(_neon)?\.py|^/bin/bash .*(claude|qwen)_task\.sh)" | grep -v grep | wc -l | tr -d ' '; }
+lanes_running() { ps -axo command | grep -E "(^/.*[Pp]ython.* .*argon_task(_neon)?\.py|^/bin/bash .*(claude|codex|qwen)_task\.sh)" | grep -v grep | wc -l | tr -d ' '; }
 # A brief that waits for an after=<lane> lane to ship is not startable work: free lanes stay free capacity (IDLE still fires).
 briefs_waiting() { local b n=0; for b in "$LQ"/*.brief; do [ -e "$b" ] && ! after_waiting "${b%.brief}.meta" && n=$((n + 1)); done; echo "$n"; }
 

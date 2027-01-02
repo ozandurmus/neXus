@@ -17,6 +17,13 @@ if command -v launchctl >/dev/null 2>&1; then runners=$(launchctl list 2>/dev/nu
 [ -e "$LQ/AGY_ONLY" ] && echo "AGY_ONLY on"
 echo "runners: $runners/2  paused: $(ls "$SQ/PAUSED" "$LQ/PAUSED" 2>/dev/null | xargs -n1 basename 2>/dev/null | tr '\n' ' ')"
 echo "lanes running $(cnt "$LQ"/started/*.brief)  lane briefs $(cnt "$LQ"/*.brief)  ship queue $(cnt "$SQ"/*.ship)  held $(cnt "$SQ"/held/*.ship)  failed $(cnt "$SQ"/failed/*.ship)  inflight $(cnt -d "$SQ"/inflight/*/)  isolating $(cnt "$SQ"/isolating/*/*.ship)"
+# Codex engine (PO 2027-01-01): lanes that really run on Codex, and whether the engine is off or resting.
+cx=$(grep -l '^runner=codex' "$LQ"/started/*.meta 2>/dev/null | wc -l | tr -d ' ')
+cx_state=on
+cx_until=$(head -1 "$LQ/CODEX_RESTS_UNTIL" 2>/dev/null | awk '{print $1}'); case "$cx_until" in ''|*[!0-9]*) cx_until=0;; esac
+[ "$cx_until" -gt "$(date +%s)" ] && cx_state="resting $(age_label $(( cx_until - $(date +%s) ))) more"
+[ -e "$LQ/CODEX_OFF" ] && cx_state=off
+echo "codex lanes running $cx, engine $cx_state"
 # WIP limit (PO decision record 2026-12-02 (4)): refill and the planner stop while the ship queue is over it.
 read -r wl ws < <(wip_limit); sqn=$(cnt "$SQ"/*.ship)
 echo "WIP limit $wl ($ws): ship queue $sqn -> refill $([ "$sqn" -gt "$wl" ] && echo stopped || echo allowed)"
