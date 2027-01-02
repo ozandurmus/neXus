@@ -76,16 +76,11 @@ class PolicyMappersTest {
             domain.add(new com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.StoredPolicy(policy.get(0),
                     () -> Optional.of(document)));
         }
-        var kinds = Map.of("rule-001", "RULE", "nat-001", "RULE", "host-01", "OBJECT", "group-01", "OBJECT", "host-02", "OBJECT");
-        for (var change : kinds.entrySet()) {
-            var session = new com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Session(List.of(
-                    new com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Change(
-                            com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Operation.MODIFY,
-                            com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.ObjectKind.valueOf(change.getValue()),
-                            change.getKey())), false);
-            assertEquals(new com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Read(List.of("policy-1")),
-                    com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.calculate(session, domain), change.getKey());
-        }
+        var read = com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.calculate(
+                new com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Session(Set.of("rule-002"),
+                        Set.of("nat-001", "host-01", "group-01", "host-02", "host-new"), false), domain);
+        assertEquals(new com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Read(List.of("policy-2"),
+                Map.of("policy-1", List.of("group-01", "host-01", "host-02", "nat-001"))), read);
     }
     private record Stored(PolicySnapshot snapshot, Rule rule) { }
     private Stored storedRule(String track) throws Exception {

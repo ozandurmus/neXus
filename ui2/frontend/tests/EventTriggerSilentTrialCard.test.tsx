@@ -46,11 +46,16 @@ describe("Silent trial card", () => {
       "no read started: the global switch is off (KILL_SWITCH_GLOBAL_OFF)."],
     [{ ...published, state: "PENDING", reason: "DEFERRED_SOURCE_BUSY", policies: 2 },
       "the read of 2 policies is waiting: the management server is busy (DEFERRED_SOURCE_BUSY)."],
+    [{ ...published, state: "STARTED", started: 1, objectElsewhere: true },
+      "started the read of 1 policy. Other policies may use a changed object; the scheduled read covers them."],
+    [{ ...published, state: "NOT_STARTED", reason: "NO_STORED_RULE", policies: 0 },
+      "no read started: no changed access rule is stored yet: only new rules or objects; the scheduled read catches them (NO_STORED_RULE)."],
     [{ ...published, state: "JUDGING", policies: 0 }, "not judged yet; no read started so far."],
     [{ ...published, state: "SYNTHETIC_STATE" }, "UNKNOWN (SYNTHETIC_STATE)."],
   ])("says what the last publish did: %o", (lastPublish, text) => {
     show({ ...EMPTY, lastPublish });
     expect(line("last-publish")).toHaveTextContent(text);
+    expect(line("last-publish").textContent?.includes("Other policies")).toBe("objectElsewhere" in lastPublish);
   });
 
   it("says when no publish was received, and UNKNOWN when it is not reported", () => {

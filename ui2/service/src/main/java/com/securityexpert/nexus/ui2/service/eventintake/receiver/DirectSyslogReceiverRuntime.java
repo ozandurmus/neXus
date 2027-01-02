@@ -125,6 +125,10 @@ public final class DirectSyslogReceiverRuntime implements Closeable {
         }
         sourcesByAddress = Map.copyOf(byAddress);
         configured = stored;
+        if (receiver != null) {
+            // This runs every 30 seconds, so a quiet hour's line is not held until the next message.
+            receiver.writeUnlistedWords(false);
+        }
         return manager == null ? status() : fromManager(manager.apply(stored));
     }
 
@@ -205,6 +209,7 @@ public final class DirectSyslogReceiverRuntime implements Closeable {
     public synchronized void close() {
         if (manager != null) {
             manager.close();
+            receiver.writeUnlistedWords(true);
         }
     }
 

@@ -129,6 +129,10 @@ public final class SyslogEventAllowlistParser {
     private static final Map<String, ChangeObjectType> CP_CHANGE_OBJECT_TYPES =
             Map.of("Access Control Rule", ChangeObjectType.ACCESS_CONTROL_RULE);
 
+    // The three words counted to learn what a real server sends (PO 2027-01-01); no other key is read for it.
+    private static final Set<String> CP_AUDIT_WORD_KEYS = Set.of("operation", "subject", "objecttype");
+    private static final Pattern PLAIN_WORD_PATTERN = Pattern.compile("[A-Za-z0-9 -]{1,40}");
+
     private static final Set<String> LOGID_PROBE_KEYS = Set.of("logid");
     private static final Set<String> PAN_PROBE_KEYS = Set.of("type", "log_type", "cmd");
     private static final Set<String> CP_PROBE_KEYS = Set.of("operation_number", "operation number", "operation");
@@ -808,6 +812,36 @@ public final class SyslogEventAllowlistParser {
         // No loguid: no dedupe token, so the frame is never treated as a duplicate.
         return SyslogEventParseResult.acceptedSessionFrame(
                 header, change ? EventClass.POLICY_CHANGE : EventClass.POLICY_PUBLISHED, session, eventTime, logUid);
+    }
+
+    /**
+     * The {@code operation}, {@code subject} and {@code objecttype} of a Check Point audit frame, for counting only. Each is the
+     * frame's value when that is 1 to 40 letters, digits, spaces and hyphens; any other value, or two different ones, is
+     * {@link #OTHER_SHAPE}, and a missing key {@link #NOT_PRESENT} (neither word can be a plain value).
+     */
+    public record AuditWords(String operation, String subject, String objectType) {
+        public static final String OTHER_SHAPE = "OTHER_SHAPE";
+        public static final String NOT_PRESENT = "NOT_PRESENT";
+    }
+
+    /** Reads no other key and decides nothing: what {@link #parse} accepts is not changed by it. */
+    public AuditWords auditWords(byte[] rawFrame) {
+        if (rawFrame == null || rawFrame.length > MAX_FRAME_BYTES) {
+            return new AuditWords(AuditWords.OTHER_SHAPE, AuditWords.OTHER_SHAPE, AuditWords.OTHER_SHAPE);
+        }
+        KvExtraction fields = SyslogFrameHeader.parseFrame(decodeUtf8ReplacingErrors(rawFrame))
+                .map(frame -> extractKvFields(frame.structuredData(), frame.body(), CP_AUDIT_WORD_KEYS, false,
+                        CP_AUDIT_WORD_KEYS, Set.of()))
+                .orElseGet(KvExtraction::new);
+        return new AuditWords(auditWord(fields, "operation"), auditWord(fields, "subject"), auditWord(fields, "objecttype"));
+    }
+
+    private static String auditWord(KvExtraction fields, String key) {
+        String value = fields.get(key);
+        if (fields.conflict || value != null && !PLAIN_WORD_PATTERN.matcher(value).matches()) {
+            return AuditWords.OTHER_SHAPE;
+        }
+        return value == null ? AuditWords.NOT_PRESENT : value;
     }
 
     private static ChangeObjectType changeObjectType(String word) {

@@ -1717,6 +1717,8 @@ export interface EventTriggerLastPublish {
   readonly policies: number;
   /** Reads started. */
   readonly started: number;
+  /** A policy outside the list stores a changed object; absent: not reported. */
+  readonly objectElsewhere?: boolean;
 }
 
 export interface EventTriggerStatus {

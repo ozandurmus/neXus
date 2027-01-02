@@ -15,6 +15,7 @@ const NOT_DETERMINED_LABELS: Readonly<Record<string, string>> = {
   TOO_MANY: "too many changes",
   NO_CHANGES_SEEN: "a publish without any stored change",
   OTHER_CHANGE: "a kind of change that is not handled",
+  NO_STORED_RULE: "no changed access rule is stored yet: only new rules or objects; the scheduled read catches them",
   NO_STORED_POLICY: "no stored policy of the domain",
   SNAPSHOT_UNUSABLE: "a stored policy is incomplete or unreadable",
   UID_NOT_STORED: "a changed uid is in no stored policy",
@@ -83,7 +84,8 @@ function LastPublishLine({ last }: { readonly last: EventTriggerLastPublish | nu
   return (
     <Typography data-testid="silent-trial-last-publish" sx={{ ...TYPE.body, color: m3.onSurface }}>
       {last === undefined ? "Last publish: UNKNOWN." : last === null ? "Last publish: none received."
-        : <>Last publish (<Timestamp at={last.publishedAt} />): {lastPublishText(last)}</>}
+        : <>Last publish (<Timestamp at={last.publishedAt} />): {lastPublishText(last)}
+          {last.objectElsewhere ? " Other policies may use a changed object; the scheduled read covers them." : ""}</>}
     </Typography>
   );
 }
@@ -136,7 +138,7 @@ export function EventTriggerSilentTrialCard({ trial }: { readonly trial: EventTr
           <Line id="would-read" value={trial.wouldRead} label="results with a list of policies to read" />
           <Line id="not-determined" value={undetermined} label="results not determined" />
           {reasons(trial.notDetermined, NOT_DETERMINED_LABELS, "reason")}
-          <Line id="match" value={trial.match} label="MATCH: the changed rules are in the listed policies, each listed policy changed" />
+          <Line id="match" value={trial.match} label="MATCH: the changed rules are in the listed policies, each listed policy changed or only shares a layer with one that did" />
           <Line id="missed" value={trial.missed} label="MISSED: a changed rule was not in a listed policy" />
           <Line id="extra" value={trial.extra} label="EXTRA: a listed policy shows no changed rule" />
           <Line id="not-evaluable" value={Object.values(trial.notEvaluable ?? {}).reduce((sum, n) => sum + n, 0)} label="NOT_EVALUABLE: could not be compared" />

@@ -1,20 +1,12 @@
 package com.securityexpert.nexus.ui2.persistence.policy;
 
-import static com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.ObjectKind.OBJECT;
-import static com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.ObjectKind.RULE;
-import static com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Operation.ADD;
-import static com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Operation.DELETE;
-import static com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Operation.MODIFY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Answer;
-import com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Change;
 import com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.NotDetermined;
-import com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.ObjectKind;
-import com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Operation;
 import com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Read;
 import com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Reason;
 import com.securityexpert.nexus.ui2.persistence.policy.CpChangedPolicies.Session;
@@ -25,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
@@ -44,13 +37,16 @@ class CpChangedPoliciesTest {
 
         String ref(String uid) { return PolicySnapshot.ref(id, "object", uid); }
 
-        Policy object(String uid, String type, String status, List<String> values, String... members) {
-            objects.put(ref(uid), new PolicySnapshot.PolicyObject(ref(uid), "name-" + uid, type,
-                    java.util.Arrays.stream(members).map(this::ref).toList(), values, status));
+        Policy host(String uid) {
+            objects.put(ref(uid), new PolicySnapshot.PolicyObject(ref(uid), "name-" + uid, "address", List.of(), List.of(), "RESOLVED"));
             return this;
         }
-        Policy host(String uid) { return object(uid, "address", "RESOLVED", List.of()); }
-        Policy group(String uid, String... members) { return object(uid, "group", "RESOLVED", List.of(), members); }
+
+        Policy group(String uid, String... members) {
+            objects.put(ref(uid), new PolicySnapshot.PolicyObject(ref(uid), "name-" + uid, "group",
+                    java.util.Arrays.stream(members).map(this::ref).toList(), List.of(), "RESOLVED"));
+            return this;
+        }
 
         private PolicySnapshot.Rule rule(String uid, Map<String, List<String>> extras, String... sources) {
             var empty = new PolicySnapshot.Cell(List.of(), false);
@@ -82,108 +78,60 @@ class CpChangedPoliciesTest {
         return new StoredPolicy(id, () -> Optional.ofNullable(document.get()));
     }
 
-    private static Change change(Operation operation, ObjectKind kind, String uid) { return new Change(operation, kind, uid); }
+    private static final Set<String> NONE = Set.of();
 
-    private static Answer answer(List<Policy> domain, Change... changes) {
-        return CpChangedPolicies.calculate(new Session(List.of(changes), false), domain.stream().map(Policy::stored).toList());
+    private static Answer answer(List<Policy> domain, Set<String> rules, Set<String> others) {
+        return CpChangedPolicies.calculate(new Session(rules, others, false), domain.stream().map(Policy::stored).toList());
     }
 
-    private static Answer read(String... ids) { return new Read(List.of(ids)); }
+    private static Answer read(String... ids) { return new Read(List.of(ids), Map.of()); }
     private static Answer not(Reason reason) { return new NotDetermined(reason); }
 
-    @Test void aChangedOrDeletedRuleGivesEveryPolicyThatHoldsIt() {
+    @Test void aChangedRuleGivesEveryPolicyThatHoldsIt() {
         var domain = List.of(new Policy("p1").rule("shared", "h1").rule("own", "h1"), new Policy("p2").rule("shared", "h1"),
                 new Policy("p3").rule("other", "h1"));
-        assertEquals(read("p1"), answer(domain, change(MODIFY, RULE, "own")));
-        assertEquals(read("p1", "p2"), answer(domain, change(DELETE, RULE, "shared")));
+        assertEquals(read("p1"), answer(domain, Set.of("own"), NONE));
+        assertEquals(read("p1", "p2"), answer(domain, Set.of("shared"), NONE), "a shared layer");
     }
 
     @Test void aSharedLayerRuleIsNotCappedByThePolicyCount() {
         var domain = new ArrayList<Policy>();
         for (int i = 1; i <= 5; i++) domain.add(new Policy("p" + i).rule("shared", "h1"));
-        assertEquals(read("p1", "p2", "p3", "p4", "p5"), answer(domain, change(MODIFY, RULE, "shared")));
+        assertEquals(read("p1", "p2", "p3", "p4", "p5"), answer(domain, Set.of("shared"), NONE));
     }
 
-    @Test void aUidThatNoPolicyStoresIsNotDetermined() {
-        var domain = List.of(new Policy("p1").rule("abc-1", "h1"));
-        assertEquals(not(Reason.UID_NOT_STORED), answer(domain, change(ADD, RULE, "new-rule")));
-        assertEquals(not(Reason.UID_NOT_STORED), answer(domain, change(MODIFY, OBJECT, "new-object")));
-        assertEquals(not(Reason.UID_NOT_STORED), answer(domain, change(MODIFY, RULE, " ")));
-        assertEquals(not(Reason.UID_NOT_STORED), answer(domain, change(MODIFY, RULE, null)));
+    @Test void newRulesAndObjectsBesideAChangedRuleDoNotStopTheGroup() {
+        var domain = List.of(new Policy("p1").rule("r1", "h1"), new Policy("p2").rule("r2", "h2"), new Policy("p3").rule("r3", "h3"));
+        assertEquals(read("p1"), answer(domain, Set.of("r1", "new-rule"), Set.of("new-object")));
+        assertEquals(read("p1", "p2"), answer(domain, Set.of("r1", "r2", "new-rule"), Set.of("new-object")));
+    }
+
+    @Test void aGroupWithoutAStoredRuleIsNotDetermined() {
+        var domain = List.of(new Policy("p1").host("h1").rule("abc-1", "h1").natRule("n1", "h1"));
+        assertEquals(not(Reason.NO_STORED_RULE), answer(domain, Set.of("new-rule"), NONE));
+        assertEquals(not(Reason.NO_STORED_RULE), answer(domain, NONE, Set.of("new-object", "h1", "n1")));
+        assertEquals(not(Reason.NO_STORED_RULE), answer(domain, Set.of("new-rule"), Set.of("h1")));
     }
 
     @Test void uidsAreComparedExactly() {
-        var domain = List.of(new Policy("p1").rule("abc-1", "host-a"));
-        assertEquals(not(Reason.UID_NOT_STORED), answer(domain, change(MODIFY, RULE, "ABC-1")));
-        assertEquals(not(Reason.UID_NOT_STORED), answer(domain, change(MODIFY, RULE, " abc-1")));
-        assertEquals(not(Reason.UID_NOT_STORED), answer(domain, change(MODIFY, OBJECT, "HOST-A")));
-        assertEquals(read("p1"), answer(domain, change(MODIFY, OBJECT, "host-a")));
+        var domain = List.of(new Policy("p1").rule("abc-1", "host-a"), new Policy("p2").rule("r2", "host-a"));
+        assertEquals(not(Reason.NO_STORED_RULE), answer(domain, Set.of("ABC-1", " abc-1"), NONE));
+        assertEquals(read("p1"), answer(domain, Set.of("abc-1"), Set.of("HOST-A")));
     }
 
-    @Test void anObjectIsFoundThroughNestedGroupsThatContainEachOther() {
-        var domain = List.of(
-                new Policy("p1").host("h9").group("inner", "h9", "outer").group("outer", "inner").rule("r1", "outer"),
-                new Policy("p2").rule("r2", "h1"));
-        assertEquals(read("p1"), answer(domain, change(MODIFY, OBJECT, "h9")));
-        assertEquals(read("p1"), answer(domain, change(MODIFY, OBJECT, "inner")));
+    @Test void aStoredChangedObjectNamesTheOtherPoliciesButAddsNoneToTheList() {
+        var domain = List.of(new Policy("p1").rule("r1", "busy"), new Policy("p2").rule("r2", "busy"),
+                new Policy("p3").natRule("n3", "h3"), new Policy("p4").rule("r4", "h4"));
+        assertEquals(new Read(List.of("p1"), Map.of("p2", List.of("busy"), "p3", List.of("n3"))),
+                answer(domain, Set.of("r1"), Set.of("busy", "n3", "new-object")));
+        assertEquals(read("p1", "p2"), answer(domain, Set.of("r1", "r2"), Set.of("busy")), "both are read anyway");
     }
 
-    @Test void anObjectIsFoundThroughNatRulesExclusionsAndAccessRoles() {
-        var policy = new Policy("p1").host("in").host("out").host("net");
-        policy.object("excl", "group", "UNSUPPORTED", List.of("include: " + policy.ref("in"), "except: " + policy.ref("out")))
-                .object("role", "access-role", "DYNAMIC", List.of("networks: " + policy.ref("net")))
-                .rule("r1", "excl", "role").natRule("n1", "nat-host");
-        var domain = List.of(policy, new Policy("p2").rule("r2", "h1"));
-        for (String uid : List.of("in", "out", "net", "nat-host"))
-            assertEquals(read("p1"), answer(domain, change(MODIFY, OBJECT, uid)), uid);
-    }
-
-    @Test void aNatOnlyChangeGivesThePolicyOfTheNatRule() {
-        var domain = List.of(new Policy("p1").rule("r1", "h1"), new Policy("p2").natRule("n2", "h2"));
-        assertEquals(read("p2"), answer(domain, change(MODIFY, RULE, "n2")));
-    }
-
-    @Test void anObjectInMoreThanThreePoliciesTouchesMany() {
-        var domain = new ArrayList<Policy>();
-        for (int i = 1; i <= 3; i++) domain.add(new Policy("p" + i).rule("r" + i, "busy"));
-        assertEquals(read("p1", "p2", "p3"), answer(domain, change(MODIFY, OBJECT, "busy")));
-        domain.add(new Policy("p4").rule("r4", "busy"));
-        assertEquals(not(Reason.TOUCHES_MANY), answer(domain, change(MODIFY, OBJECT, "busy")));
-    }
-
-    @Test void anObjectThatIsStoredButUsedByNoRuleIsNotDetermined() {
-        var domain = List.of(new Policy("p1").host("idle").rule("r1", "h1"));
-        assertEquals(not(Reason.USED_BY_NO_RULE), answer(domain, change(MODIFY, OBJECT, "idle")));
-    }
-
-    @Test void aPolicyWhoseRulesUseSomethingOfUnknownContentCountsAsUsingAnyObject() {
-        var user = new Policy("p1").rule("r1", "h1");
-        List<Policy> unknown = List.of(
-                new Policy("p2").object("g", "group", "UNRESOLVED", List.of()).rule("r", "g"),
-                new Policy("p2").object("g", "unresolved", "UNRESOLVED", List.of()).rule("r", "g"),
-                new Policy("p2").object("g", "group", "UNSUPPORTED", List.of()).rule("r", "g"),
-                new Policy("p2").object("g", "access-role", "DYNAMIC", List.of()).rule("r", "g"),
-                new Policy("p2").object("g", "time-group", "RESOLVED", List.of()).rule("r", "g"),
-                new Policy("p2").rule("r", "h2").failure(PolicySnapshot.VENDOR_NAME_NOT_UNIQUE, "NAT"));
-        for (Policy other : unknown)
-            assertEquals(read("p1", "p2"), answer(List.of(user, other), change(MODIFY, OBJECT, "h1")));
-        // Unknown content that no rule uses hides nothing.
-        var unused = new Policy("p2").object("g", "group", "UNRESOLVED", List.of()).rule("r", "h2");
-        assertEquals(read("p1"), answer(List.of(user, unused), change(MODIFY, OBJECT, "h1")));
-        // It does not make a uid stored.
-        assertEquals(not(Reason.UID_NOT_STORED), answer(List.of(user, unknown.get(0)), change(MODIFY, OBJECT, "nowhere")));
-    }
-
-    @Test void sessionsThatCannotBeNarrowedHaveTheirOwnReason() {
+    @Test void groupsThatCannotBeNarrowedHaveTheirOwnReason() {
         var domain = List.of(new Policy("p1").rule("r1", "h1").stored());
-        var known = change(MODIFY, RULE, "r1");
-        assertEquals(not(Reason.NO_CHANGES_SEEN), CpChangedPolicies.calculate(new Session(List.of(), false), domain));
-        assertEquals(not(Reason.TOO_MANY), CpChangedPolicies.calculate(new Session(List.of(known), true), domain));
-        assertEquals(not(Reason.OTHER_CHANGE), CpChangedPolicies.calculate(
-                new Session(List.of(known, change(MODIFY, ObjectKind.OTHER, "x")), false), domain));
-        assertEquals(not(Reason.OTHER_CHANGE), CpChangedPolicies.calculate(
-                new Session(List.of(change(Operation.OTHER, RULE, "nowhere")), false), domain));
-        assertEquals(not(Reason.NO_STORED_POLICY), CpChangedPolicies.calculate(new Session(List.of(known), false), List.of()));
+        assertEquals(not(Reason.NO_CHANGES_SEEN), CpChangedPolicies.calculate(new Session(NONE, NONE, false), domain));
+        assertEquals(not(Reason.TOO_MANY), CpChangedPolicies.calculate(new Session(Set.of("r1"), NONE, true), domain));
+        assertEquals(not(Reason.NO_STORED_POLICY), CpChangedPolicies.calculate(new Session(Set.of("r1"), NONE, false), List.of()));
     }
 
     @Test void oneUnusableSnapshotMakesTheDomainNotDetermined() {
@@ -202,43 +150,14 @@ class CpChangedPoliciesTest {
                 new Policy("p2").rule("r2", "h1").failure("POLICY_TIMEOUT", "Layer").stored());
         for (StoredPolicy policy : broken)
             assertEquals(not(Reason.SNAPSHOT_UNUSABLE), CpChangedPolicies.calculate(
-                    new Session(List.of(change(MODIFY, RULE, "r1")), false), List.of(good.stored(), policy)));
-        var advisory = new Policy("p2").rule("r2", "h1").failure("POLICY_HITS_UNAVAILABLE", "Layer");
-        assertEquals(read("p1"), answer(List.of(good, advisory), change(MODIFY, RULE, "r1")));
-    }
-
-    @Test void aMixedSessionIsTheUnionAndOneUnknownChangeSpoilsIt() {
-        var domain = List.of(new Policy("p1").rule("r1", "h1"), new Policy("p2").rule("r2", "h2"),
-                new Policy("p3").natRule("n3", "h3"));
-        var rule = change(MODIFY, RULE, "r1");
-        var object = change(MODIFY, OBJECT, "h2");
-        var nat = change(DELETE, RULE, "n3");
-        assertEquals(read("p1", "p2", "p3"), answer(domain, nat, object, rule, rule));
-        assertEquals(not(Reason.UID_NOT_STORED), answer(domain, rule, object, change(ADD, RULE, "new")));
-    }
-
-    @Test void anUnlistedOperationIsNarrowedOnlyWhenTheStoredUidsNameOnePolicy() {
-        var domain = List.of(new Policy("p1").rule("r1", "h1").rule("r2", "h1"), new Policy("p2").rule("r3", "h1"),
-                new Policy("p3").rule("shared", "h1"), new Policy("p4").rule("shared", "h1"));
-        var added = change(Operation.OTHER, RULE, "new-rule");
-        assertEquals(read("p1"), answer(domain, added, change(MODIFY, RULE, "r1"), change(MODIFY, RULE, "r2")));
-        assertEquals(read("p1"), answer(domain, change(Operation.OTHER, RULE, "r2")));
-        // A new rule named only by the measured word is taken the same way once another change carries an unlisted one.
-        assertEquals(read("p1"), answer(domain, added, change(MODIFY, RULE, "other-new"), change(MODIFY, RULE, "r1")));
-        // No stored uid, stored uids in two policies, or a shared layer: it cannot be told.
-        assertEquals(not(Reason.OTHER_CHANGE), answer(domain, added));
-        assertEquals(not(Reason.OTHER_CHANGE), answer(domain, added, change(MODIFY, RULE, "r1"), change(MODIFY, RULE, "r3")));
-        assertEquals(not(Reason.OTHER_CHANGE), answer(domain, added, change(MODIFY, RULE, "shared")));
-        // An object, or anything that is no access rule, keeps it open.
-        assertEquals(not(Reason.OTHER_CHANGE), answer(domain, change(MODIFY, RULE, "r1"), change(Operation.OTHER, OBJECT, "h1")));
-        assertEquals(not(Reason.OTHER_CHANGE),
-                answer(domain, change(MODIFY, RULE, "r1"), change(Operation.OTHER, ObjectKind.OTHER, "x")));
-        // Without an unlisted operation a missing uid stays undetermined.
-        assertEquals(not(Reason.UID_NOT_STORED), answer(domain, change(MODIFY, RULE, "r1"), change(MODIFY, RULE, "gone")));
+                    new Session(Set.of("r1"), NONE, false), List.of(good.stored(), policy)));
+        var advisory = new Policy("p2").rule("r2", "h1").failure("POLICY_HITS_UNAVAILABLE", "Layer")
+                .failure(PolicySnapshot.VENDOR_NAME_NOT_UNIQUE, "NAT");
+        assertEquals(read("p1"), answer(List.of(good, advisory), Set.of("r1"), NONE));
     }
 
     @Test void aReadIsNeverEmpty() {
-        assertThrows(IllegalArgumentException.class, () -> new Read(List.of()));
+        assertThrows(IllegalArgumentException.class, () -> new Read(List.of(), Map.of()));
     }
 
     /** 38,000 rules in four policies; documents are built only when asked for, so no two are held at once. */
@@ -248,8 +167,8 @@ class CpChangedPoliciesTest {
             int number = p;
             domain.add(raw("p" + p, () -> large(number, 9_500).document()));
         }
-        var session = new Session(List.of(change(MODIFY, RULE, "p3-r9499"), change(MODIFY, OBJECT, "p2-h17")), false);
-        assertEquals(read("p2", "p3"), CpChangedPolicies.calculate(session, domain));
+        var session = new Session(Set.of("p3-r9499"), Set.of("p2-h17"), false);
+        assertEquals(new Read(List.of("p3"), Map.of("p2", List.of("p2-h17"))), CpChangedPolicies.calculate(session, domain));
     }
 
     private static Policy large(int number, int rules) {
