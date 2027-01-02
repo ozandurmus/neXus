@@ -32,4 +32,13 @@ class RuleChangeRequestLinesTest {
         assertEquals(List.of("rule_change_c1", "rule_change_c2", "rule_change_c5", "rule_change_c7"),
                 RuleChangeRequestLines.gateIds(drivers.get(0).vendor(), "DELETE"));
     }
+
+    /** The lines the Product Owner approved for merging on 2026-12-30: no object is searched, created or changed. */
+    @Test
+    void aMergeAndItsTakeBackNameOnlyTheLinesApprovedForMerging() {
+        assertEquals(List.of("rule_change_c1", "rule_change_c2", "rule_change_c7", "rule_change_w10", "rule_change_w2",
+                "rule_change_w8", "rule_change_c3"), RuleChangeRequestLines.merge());
+        assertEquals(List.of("rule_change_c1", "rule_change_c2", "rule_change_c4", "rule_change_c5", "rule_change_c7"),
+                RuleChangeRequestLines.mergeTakeBack());
+    }
 }

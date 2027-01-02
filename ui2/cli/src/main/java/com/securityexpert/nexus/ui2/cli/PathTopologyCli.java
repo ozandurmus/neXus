@@ -109,6 +109,10 @@ final class PathTopologyCli {
                     NONE, BodyKind.JSON,
                     "the merged rule of one I5 merge insight as it would be written, with its place and both proofs (body: "
                             + "insightId, requestNumber, optional collectedAt of that insight); nothing is stored or written"),
+            new Command("policy-merge-job", "POST", "/api/v2/policy/policies/{id}/merge-job", "policyId",
+                    NONE, BodyKind.JSON,
+                    "keep that merge as a rule change job (body as policy-merge-preview, plus optional name and rehearsal, true "
+                            + "unless false); needs approval before it runs, nothing is sent to a manager"),
             new Command("path-query", "POST", "/api/v2/path-analysis/query", null,
                     NONE, BodyKind.JSON,
                     "Trace path query (body: src, dst, protocol, port[, ingress_node_id, ingress_interface_name, edge_mode])"),

@@ -14,6 +14,7 @@ import { ScreenHeader, ScreenRoot } from "../../ui-kit/ScreenLayout";
 import { StatePanel } from "../../ui-kit/States";
 import { ApprovePanel } from "./ApprovePanel";
 import { LockRelease } from "./LockRelease";
+import { MergeOrderCard, MergeTakeBackCard } from "./MergeJobParts";
 import { RunDecisions } from "./RunDecisions";
 import { RunDone } from "./RunDone";
 import { RunWatch } from "./RunWatch";
@@ -145,7 +146,7 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
   return (
     <ScreenRoot screenType="list">
       <ScreenHeader title={view.name}
-        subtitle={`${ACTION_WORDS[view.action] ?? view.action} · ${stateWord(state)} · ${kind}`}
+        subtitle={`${order?.merge ? "Merge rules" : ACTION_WORDS[view.action] ?? view.action} · ${stateWord(state)} · ${kind}`}
         actions={<>
           {back}
           {cancellable ? (
@@ -199,9 +200,11 @@ export function RuleJobPage({ jobId, canPrepare }: { readonly jobId: string; rea
         {carried ? <Typography sx={{ ...TYPE.body }}>This job holds exactly the rules the earlier job proved, with the warnings accepted there.</Typography>
           : <WarningTicks view={view} disabled={!editable || busy} onTick={(warning, ticked) => void act(() => tickRuleJob(jobId, warning, ticked))} />}
       </> : null}
-      {write ? (order ? <WriteOrder order={order} paloAlto={isPaloAlto(view)} />
+      {write ? (order ? order.merge ? <MergeOrderCard order={order} merge={order.merge} />
+        : <WriteOrder order={order} paloAlto={isPaloAlto(view)} />
         : <StatePanel variant="error" title="The order of this job could not be read" action={<M3Button emphasis="outlined" onClick={load}>Retry</M3Button>} />) : null}
-      {takeBack ? (view.takeBack ? <TakeBackOrder order={view.takeBack} />
+      {takeBack ? (view.takeBack ? view.takeBack.merge ? <MergeTakeBackCard order={view.takeBack} merge={view.takeBack.merge} />
+        : <TakeBackOrder order={view.takeBack} />
         : <StatePanel variant="error" title="The order of this job could not be read" action={<M3Button emphasis="outlined" onClick={load}>Retry</M3Button>} />) : null}
       {state === "CHECKED" && canPrepare ? <ApprovePanel view={view} onApproved={(next) => { setRun(next); load(); }} /> : null}
       {list ? <>

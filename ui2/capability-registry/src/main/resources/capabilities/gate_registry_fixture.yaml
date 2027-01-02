@@ -9997,12 +9997,12 @@ gates:
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
     retry_rule: "none, except the sign-in repeat after 15, 30 and 60 s on the answer too many logins (contract section 7)"
-    max_frequency: "sent only by ui2-change, inside an approved rule change job; as often as the job's run needs it; the first real use is in the first real test; login and logout, a new session each time"
+    max_frequency: "sent only by ui2-change, inside an approved rule change job; as often as the job's run needs it; the first real use is in the first real test; login and logout, a new session each time; new use 2026-12-30, merging rules: a session of its own for the merge or its take back and one for the proof; a rehearsal that discards before publish comes first, on test rules"
     session_reuse_rule: "one request at a time and one job per manager; no redirect followed; no earlier session is continued"
     unsupported_behavior_ref: "refused or unreadable -> the job stops before any read"
     secret_output_risk: "no password, API key, session id or raw reply is kept or shown (contract section 9)"
     safe_telemetry_fields: ["outcome", "reason"]
-    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md line C1 (RATIFIED; approved lines, poll 2026-12-26)"
+    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md line C1 (RATIFIED; approved lines, poll 2026-12-26); new use: docs/design/RULE_MERGE_WRITE_CONTRACT_2026_12_30.md line C1 (FROZEN; PO APPROVED 2026-12-30)"
   - gate_id: "rule_change_c2"
     vendor: "check_point"
     platform_role_scope: "cp_management"
@@ -10013,12 +10013,12 @@ gates:
     sign_off_state: "SIGNED_OFF"
     timeout_s: 120
     retry_rule: "none"
-    max_frequency: "sent only by ui2-change, inside an approved rule change job; as often as the job's run needs it; the first real use is in the first real test; show-access-rule, show-access-rulebase, show-package, show-task"
+    max_frequency: "sent only by ui2-change, inside an approved rule change job; as often as the job's run needs it; the first real use is in the first real test; show-access-rule, show-access-rulebase, show-package, show-task; new use 2026-12-30, merging rules: the package, the layer, the old rules, the rules in between, the merged rule and the publish task; a rehearsal that discards before publish comes first, on test rules"
     session_reuse_rule: "one request at a time and one job per manager; no redirect followed; the session of this job's sign-in, in the header only"
     unsupported_behavior_ref: "refused, unreadable or timed out -> nothing is taken as read and the job does not go on to a change"
     secret_output_risk: "no password, API key, session id or raw reply is kept or shown (contract section 9); a rule copy is stored encrypted for one year"
     safe_telemetry_fields: ["outcome", "reason"]
-    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md line C2 (RATIFIED; approved lines, poll 2026-12-26)"
+    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md line C2 (RATIFIED; approved lines, poll 2026-12-26); new use: docs/design/RULE_MERGE_WRITE_CONTRACT_2026_12_30.md line C2 (FROZEN; PO APPROVED 2026-12-30)"
   - gate_id: "rule_change_c3"
     vendor: "check_point"
     platform_role_scope: "cp_management"
@@ -10029,12 +10029,12 @@ gates:
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
     retry_rule: "none"
-    max_frequency: "sent only by ui2-change, inside an approved rule change job; one rule per request; first only on three rules made for the test that match no traffic, per vendor; 10, 100 and 500 rules are asked again; install and push stay prohibited; disable one rule and set its comment"
+    max_frequency: "sent only by ui2-change, inside an approved rule change job; one rule per request; first only on three rules made for the test that match no traffic, per vendor; 10, 100 and 500 rules are asked again; install and push stay prohibited; disable one rule and set its comment; new use 2026-12-30, merging rules: each old rule after the merged rule was created and read back, in the same session; a refusal discards everything; a rehearsal that discards before publish comes first, on test rules"
     session_reuse_rule: "one request at a time and one job per manager; no redirect followed; the session of this job's sign-in, in the header only"
     unsupported_behavior_ref: "an answer that is lost, late or not understood is settled only by a read; a changing request is never sent twice"
     secret_output_risk: "no password, API key, session id or raw reply is kept or shown (contract section 9)"
     safe_telemetry_fields: ["outcome", "reason"]
-    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md line C3 (RATIFIED; approved lines, poll 2026-12-26)"
+    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md line C3 (RATIFIED; approved lines, poll 2026-12-26); new use: docs/design/RULE_MERGE_WRITE_CONTRACT_2026_12_30.md line C3 (FROZEN; PO APPROVED 2026-12-30)"
   - gate_id: "rule_change_c4"
     vendor: "check_point"
     platform_role_scope: "cp_management"
@@ -10045,12 +10045,12 @@ gates:
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
     retry_rule: "none"
-    max_frequency: "sent only by ui2-change, inside an approved rule change job; one rule per request; first only on three rules made for the test that match no traffic, per vendor; 10, 100 and 500 rules are asked again; install and push stay prohibited; enable one rule again and restore its comment"
+    max_frequency: "sent only by ui2-change, inside an approved rule change job; one rule per request; first only on three rules made for the test that match no traffic, per vendor; 10, 100 and 500 rules are asked again; install and push stay prohibited; enable one rule again and restore its comment; new use 2026-12-30, merging rules: take back: each old rule with its old comment, before the merged rule is deleted; a rehearsal that discards before publish comes first, on test rules"
     session_reuse_rule: "one request at a time and one job per manager; no redirect followed; the session of this job's sign-in, in the header only"
     unsupported_behavior_ref: "an answer that is lost, late or not understood is settled only by a read; a changing request is never sent twice"
     secret_output_risk: "no password, API key, session id or raw reply is kept or shown (contract section 9)"
     safe_telemetry_fields: ["outcome", "reason"]
-    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md line C4 (RATIFIED; approved lines, poll 2026-12-26)"
+    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md line C4 (RATIFIED; approved lines, poll 2026-12-26); new use: docs/design/RULE_MERGE_WRITE_CONTRACT_2026_12_30.md line C4 (FROZEN; PO APPROVED 2026-12-30)"
   - gate_id: "rule_change_c5"
     vendor: "check_point"
     platform_role_scope: "cp_management"
@@ -10061,12 +10061,12 @@ gates:
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
     retry_rule: "none"
-    max_frequency: "sent only by ui2-change, inside an approved rule change job; one rule per request; first only on three rules made for the test that match no traffic, per vendor; 10, 100 and 500 rules are asked again; install and push stay prohibited; delete one rule by layer and rule UID"
+    max_frequency: "sent only by ui2-change, inside an approved rule change job; one rule per request; first only on three rules made for the test that match no traffic, per vendor; 10, 100 and 500 rules are asked again; install and push stay prohibited; delete one rule by layer and rule UID; new use 2026-12-30, merging rules: take back: the merged rule, after the old rules were read as enabled again; a rehearsal that discards before publish comes first, on test rules"
     session_reuse_rule: "one request at a time and one job per manager; no redirect followed; the session of this job's sign-in, in the header only"
     unsupported_behavior_ref: "an answer that is lost, late or not understood is settled only by a read; a changing request is never sent twice"
     secret_output_risk: "no password, API key, session id or raw reply is kept or shown (contract section 9)"
     safe_telemetry_fields: ["outcome", "reason"]
-    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md line C5 (RATIFIED; approved lines, poll 2026-12-26)"
+    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md line C5 (RATIFIED; approved lines, poll 2026-12-26); new use: docs/design/RULE_MERGE_WRITE_CONTRACT_2026_12_30.md line C5 (FROZEN; PO APPROVED 2026-12-30)"
   - gate_id: "rule_change_c6"
     vendor: "check_point"
     platform_role_scope: "cp_management"
@@ -10093,12 +10093,12 @@ gates:
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
     retry_rule: "none"
-    max_frequency: "sent only by ui2-change, inside an approved rule change job; publish, and discard of the job's own session only; first only on three rules made for the test that match no traffic, per vendor; 10, 100 and 500 rules are asked again; install and push stay prohibited"
+    max_frequency: "sent only by ui2-change, inside an approved rule change job; publish, and discard of the job's own session only; first only on three rules made for the test that match no traffic, per vendor; 10, 100 and 500 rules are asked again; install and push stay prohibited; new use 2026-12-30, merging rules: one publish; the discard at every stop and in the rehearsal; a rehearsal that discards before publish comes first, on test rules"
     session_reuse_rule: "one request at a time and one job per manager; no redirect followed; the session of this job's sign-in, in the header only; the request itself is bounded at 60 s; the job then reads the publish task every 2 s until it ends or the job's commit wait (15 to 60 min) is over, then it is unclear; the switches do not stop this follow-up"
     unsupported_behavior_ref: "an answer that is lost, late or not understood is settled only by a read; a changing request is never sent twice"
     secret_output_risk: "no password, API key, session id or raw reply is kept or shown (contract section 9)"
     safe_telemetry_fields: ["outcome", "reason"]
-    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md line C7 (RATIFIED; approved lines, poll 2026-12-26)"
+    source_document_pointer: "docs/design/PO_DECISION_RECORD_2026_12_26_RULE_CHANGE_JOBS.md line C7 (RATIFIED; approved lines, poll 2026-12-26); new use: docs/design/RULE_MERGE_WRITE_CONTRACT_2026_12_30.md line C7 (FROZEN; PO APPROVED 2026-12-30)"
   - gate_id: "rule_change_w1"
     vendor: "check_point"
     platform_role_scope: "cp_management"
@@ -10125,12 +10125,12 @@ gates:
     sign_off_state: "SIGNED_OFF"
     timeout_s: 120
     retry_rule: "none"
-    max_frequency: "sent only by ui2-change, inside an approved rule change job that writes new rules; a rehearsal that discards before publish comes first, then three test rules; install and push stay prohibited; show-object by UID; per reused object, per object of a narrowed cell of the old rule and per new object in the proof"
+    max_frequency: "sent only by ui2-change, inside an approved rule change job that writes new rules; a rehearsal that discards before publish comes first, then three test rules; install and push stay prohibited; show-object by UID; per reused object, per object of a narrowed cell of the old rule and per new object in the proof; new use 2026-12-30, merging rules: each object a proof of the merge needs, by UID; a rehearsal that discards before publish comes first, on test rules"
     session_reuse_rule: "one request at a time and one job per manager; no redirect followed; the session of this job's sign-in, in the header only"
     unsupported_behavior_ref: "refused, unreadable or timed out -> nothing is taken as read and the job does not go on to a change"
     secret_output_risk: "no password, API key, session id or raw reply is kept or shown (contract section 9)"
     safe_telemetry_fields: ["outcome", "reason"]
-    source_document_pointer: "docs/design/RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md line W2 (FROZEN 2026-12-27; lines approved by the Product Owner 2026-12-27)"
+    source_document_pointer: "docs/design/RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md line W2 (FROZEN 2026-12-27; lines approved by the Product Owner 2026-12-27); new use: docs/design/RULE_MERGE_WRITE_CONTRACT_2026_12_30.md line W2 (FROZEN; PO APPROVED 2026-12-30)"
   - gate_id: "rule_change_w3"
     vendor: "check_point"
     platform_role_scope: "cp_management"
@@ -10221,12 +10221,12 @@ gates:
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
     retry_rule: "none"
-    max_frequency: "sent only by ui2-change, inside an approved rule change job that writes new rules; a rehearsal that discards before publish comes first, then three test rules; install and push stay prohibited; add-access-rule directly above the narrowed rule; at most 100 changes in one publish and 200 new rules a day per manager (changeable)"
+    max_frequency: "sent only by ui2-change, inside an approved rule change job that writes new rules; a rehearsal that discards before publish comes first, then three test rules; install and push stay prohibited; add-access-rule directly above the narrowed rule; at most 100 changes in one publish and 200 new rules a day per manager (changeable); new use 2026-12-30, merging rules: the merged rule directly above the first old rule; a rehearsal that discards before publish comes first, on test rules"
     session_reuse_rule: "one request at a time and one job per manager; no redirect followed; the session of this job's sign-in, in the header only"
     unsupported_behavior_ref: "a refused or warned request discards the whole session; an answer that is lost, late or not understood is settled only by a read; a changing request is never sent twice"
     secret_output_risk: "no password, API key, session id or raw reply is kept or shown (contract section 9)"
     safe_telemetry_fields: ["outcome", "reason"]
-    source_document_pointer: "docs/design/RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md line W8 (FROZEN 2026-12-27; lines approved by the Product Owner 2026-12-27)"
+    source_document_pointer: "docs/design/RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md line W8 (FROZEN 2026-12-27; lines approved by the Product Owner 2026-12-27); new use: docs/design/RULE_MERGE_WRITE_CONTRACT_2026_12_30.md line W8 (FROZEN; PO APPROVED 2026-12-30)"
   - gate_id: "rule_change_w9"
     vendor: "check_point"
     platform_role_scope: "cp_management"
@@ -10253,12 +10253,12 @@ gates:
     sign_off_state: "SIGNED_OFF"
     timeout_s: 120
     retry_rule: "none"
-    max_frequency: "sent only by ui2-change, inside an approved rule change job that writes new rules; a rehearsal that discards before publish comes first, then three test rules; install and push stay prohibited; show-sessions, once before the first write"
+    max_frequency: "sent only by ui2-change, inside an approved rule change job that writes new rules; a rehearsal that discards before publish comes first, then three test rules; install and push stay prohibited; show-sessions, once before the first write; new use 2026-12-30, merging rules: once before the first write of the merge; a rehearsal that discards before publish comes first, on test rules"
     session_reuse_rule: "one request at a time and one job per manager; no redirect followed; the session of this job's sign-in, in the header only"
     unsupported_behavior_ref: "refused, unreadable or timed out -> nothing is taken as read and the job does not go on to a change"
     secret_output_risk: "no password, API key, session id or raw reply is kept or shown (contract section 9)"
     safe_telemetry_fields: ["outcome", "reason"]
-    source_document_pointer: "docs/design/RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md line W10 (FROZEN 2026-12-27; lines approved by the Product Owner 2026-12-27)"
+    source_document_pointer: "docs/design/RULE_CHANGE_JOBS_CONTRACT_V2_2026_12_27.md line W10 (FROZEN 2026-12-27; lines approved by the Product Owner 2026-12-27); new use: docs/design/RULE_MERGE_WRITE_CONTRACT_2026_12_30.md line W10 (FROZEN; PO APPROVED 2026-12-30)"
 
   # RULE_WRITING_PALO_ALTO_REQUESTS section 8: the 14 new Panorama lines the Product Owner approved on 2026-12-29 (V492).
   - gate_id: "rule_change_q1"

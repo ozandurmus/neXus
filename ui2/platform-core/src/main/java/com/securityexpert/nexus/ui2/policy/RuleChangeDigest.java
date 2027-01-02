@@ -37,16 +37,43 @@ public final class RuleChangeDigest {
     public record WriteObject(String type, String name, String value, String reusedUid) {
     }
 
+    /** An old rule of a merge, in policy order; {@code comment} is the whole comment it gets when it is disabled. */
+    public record OldRule(String uid, String name, String contentDigest, String comment) {
+    }
+
     /**
-     * What a job that writes new rules would do. {@code changes}: new objects, new rules and a changed label.
-     * {@code scopes}: on Panorama the device groups the plan read, as {@link #scopes(List, Collection)} writes them;
-     * empty on Check Point.
+     * What makes a write a merge (docs/design/RULE_MERGE_WRITE_CONTRACT_2026_12_30.md section 3): the write has one new rule,
+     * above the first of these old rules, and disables all of them.
+     *
+     * @param unionCell the one cell of the new rule that holds the objects of all old rules: source, destination or service;
+     *                  the others are those of the first old rule
+     * @param between   the UIDs of the enabled rules between the first and the last old rule, in policy order
+     */
+    public record Merge(String unionCell, List<OldRule> oldRules, List<String> between) {
+        public Merge {
+            oldRules = List.copyOf(oldRules);
+            between = List.copyOf(between);
+        }
+    }
+
+    /**
+     * What a job that writes new rules would do. {@code changes}: new objects, new rules, a changed label and disabled
+     * old rules. {@code scopes}: on Panorama the device groups the plan read, as {@link #scopes(List, Collection)} writes
+     * them; empty on Check Point. {@code merge}: null unless the write is a merge; {@code anchorUid} is then the first
+     * old rule.
      */
     public record Write(String managerId, String target, String requestNumber, String anchorUid, String anchorDigest,
             List<NewRule> rules, List<WriteObject> objects, String labelText, String anchorComment,
-            List<String> alreadyThere, int changes, List<String> scopes) {
+            List<String> alreadyThere, int changes, List<String> scopes, Merge merge) {
         public Write {
             scopes = scopes == null ? List.of() : List.copyOf(scopes);
+        }
+
+        public Write(String managerId, String target, String requestNumber, String anchorUid, String anchorDigest,
+                List<NewRule> rules, List<WriteObject> objects, String labelText, String anchorComment,
+                List<String> alreadyThere, int changes, List<String> scopes) {
+            this(managerId, target, requestNumber, anchorUid, anchorDigest, rules, objects, labelText, anchorComment,
+                    alreadyThere, changes, scopes, null);
         }
 
         public Write(String managerId, String target, String requestNumber, String anchorUid, String anchorDigest,
@@ -54,6 +81,11 @@ public final class RuleChangeDigest {
                 List<String> alreadyThere, int changes) {
             this(managerId, target, requestNumber, anchorUid, anchorDigest, rules, objects, labelText, anchorComment,
                     alreadyThere, changes, List.of());
+        }
+
+        /** The rules the order touches: the new ones and, in a merge, the old ones it disables. */
+        public int touchedRules() {
+            return rules.size() + (merge == null ? 0 : merge.oldRules().size());
         }
     }
 
@@ -74,10 +106,21 @@ public final class RuleChangeDigest {
 
     /**
      * What the take back of a finished write job would do. {@code sourceDigest} is the approved record of that job;
-     * {@code writtenComment} is what it wrote into the old rule, null when it wrote none.
+     * {@code writtenComment} is what it wrote into the old rule, null when it wrote none. {@code merge}: the merge part of
+     * that job's order when it was a merge, else null; its old rules are enabled again.
      */
     public record TakeBack(String managerId, String target, String sourceJobId, String sourceDigest, String anchorUid,
-            String writtenComment, List<CreatedRule> rules) {
+            String writtenComment, List<CreatedRule> rules, Merge merge) {
+
+        public TakeBack(String managerId, String target, String sourceJobId, String sourceDigest, String anchorUid,
+                String writtenComment, List<CreatedRule> rules) {
+            this(managerId, target, sourceJobId, sourceDigest, anchorUid, writtenComment, rules, null);
+        }
+
+        /** The rules the order touches: those it removes and, for a merge, those it enables again. */
+        public int touchedRules() {
+            return rules.size() + (merge == null ? 0 : merge.oldRules().size());
+        }
     }
 
     private RuleChangeDigest() {
@@ -121,6 +164,7 @@ public final class RuleChangeDigest {
         if (!write.scopes().isEmpty()) {
             list(digest, write.scopes());
         }
+        merge(digest, write.merge());
         return HexFormat.of().formatHex(digest.digest());
     }
 
@@ -132,7 +176,18 @@ public final class RuleChangeDigest {
         put(digest, takeBack.managerId(), takeBack.target(), takeBack.sourceJobId(), takeBack.sourceDigest(),
                 takeBack.anchorUid(), takeBack.writtenComment(), Integer.toString(takeBack.rules().size()));
         takeBack.rules().forEach(rule -> put(digest, rule.uid(), rule.name()));
+        merge(digest, takeBack.merge());
         return HexFormat.of().formatHex(digest.digest());
+    }
+
+    /** Only a merge has this part; the digest of every other order is what it was. */
+    private static void merge(MessageDigest digest, Merge merge) {
+        if (merge == null) {
+            return;
+        }
+        put(digest, "merge", merge.unionCell(), Integer.toString(merge.oldRules().size()));
+        merge.oldRules().forEach(rule -> put(digest, rule.uid(), rule.name(), rule.contentDigest(), rule.comment()));
+        list(digest, merge.between());
     }
 
     private static void list(MessageDigest digest, List<String> values) {

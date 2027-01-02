@@ -32,6 +32,7 @@ import com.securityexpert.nexus.ui2.service.device.DeviceDeletionService;
 import com.securityexpert.nexus.ui2.service.device.DeviceQueryService;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
+import com.securityexpert.nexus.ui2.service.security.ReadOnlyApiCaller;
 
 /**
  * Single-device add and its two read routes (WORKER.md "Routes" --
@@ -371,9 +372,18 @@ public final class DeviceRegistrationController {
         };
     }
 
+    public ResponseEntity<Map<String, Object>> getDevice(String deviceId) {
+        return getDevice(deviceId, vendor -> true);
+    }
+
+    /** On the read-only API port a device of a kind the account may not read is not found. */
     @GetMapping("/devices/{deviceId}")
-    public ResponseEntity<Map<String, Object>> getDevice(@PathVariable String deviceId) {
-        DeviceQueryService.DetailOutcome outcome = deviceQueryService.deviceDetail(deviceId);
+    public ResponseEntity<Map<String, Object>> getDevice(@PathVariable String deviceId, HttpServletRequest request) {
+        return getDevice(deviceId, ReadOnlyApiCaller.readableKinds(request));
+    }
+
+    private ResponseEntity<Map<String, Object>> getDevice(String deviceId, java.util.function.Predicate<String> readable) {
+        DeviceQueryService.DetailOutcome outcome = deviceQueryService.deviceDetail(deviceId, readable);
         if (outcome instanceof DeviceQueryService.DetailOutcome.NotFound) {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("error", "NOT_FOUND");

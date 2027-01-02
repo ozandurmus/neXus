@@ -447,11 +447,15 @@ export interface MergePreview {
     } | null;
     notWider: MergeProof | null; nothingLost: MergeProof | null; warnings: MergeNotice[]; refusals: MergeNotice[];
   };
-  writing: { available: boolean; reason: string };
+  /** Whether a job can be made of this merge; `reason` is the code word of what is in the way. */
+  writing: { available: boolean; reason?: string };
 }
 /** Read-only: nothing is stored and nothing is sent to a manager. `collectedAt` is the age of the insight on the screen. */
 export const previewMerge = (id: string, body: { insightId: string; requestNumber: string; collectedAt?: string }) =>
   call<MergePreview>(`/api/v2/policy/policies/${encodeURIComponent(id)}/merge-preview`, "POST", body);
+/** Stores the rehearsal job of that merge, which a person approves on its page. Nothing is sent to a manager. */
+export const createMergeJob = (id: string, body: { insightId: string; requestNumber: string; collectedAt?: string }) =>
+  call<{ jobId: string }>(`/api/v2/policy/policies/${encodeURIComponent(id)}/merge-job`, "POST", body);
 
 // ---- Pre-change what-if check of a planned rule (cleanup workflows step 5, Flow 10; read-only, zero device contact) ----
 export type WhatIfPlacement = "TOP" | "BOTTOM" | "ABOVE" | "BELOW";

@@ -93,6 +93,16 @@ class ReadOnlyApiAllowListTest {
         assertThrows(NullPointerException.class, () -> new ReadOnlyApiRoutes.Route(null, "/devices", List.of(), false, false, Set.of()));
     }
 
+    /** Amendment A-2026-12-31: only the routes of one device are asked by the feature of the other kind too. */
+    @Test
+    void onlyTheRoutesOfOneDeviceAreAskedByTwoFeatures() {
+        List<String> two = new ArrayList<>();
+        ReadOnlyApiRoutes.all().forEach(route -> java.util.Arrays.stream(Feature.values())
+                .filter(feature -> feature != route.feature() && route.openedBy(feature))
+                .forEach(feature -> two.add(route.path() + " " + feature)));
+        assertEquals(List.of("/devices/* OTHER_DEVICES", "/devices/*/inventory OTHER_DEVICES"), two);
+    }
+
     @Test
     void everyListedRouteIsServedWithGetAndHead() throws Exception {
         for (String path : CONTRACT.keySet()) {

@@ -2,11 +2,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { MERGE_WRITE_OFF } from "../src/product-modules/policy/PolicyMergePreview";
+import { MERGE_JOB_WORDS } from "../src/product-modules/policy/PolicyMergePreview";
 import { InsightDetail } from "../src/product-modules/policy/PolicyInsightDetail";
 import type { MergeEntry, MergePreview, PolicyInsight, PolicyInsightDetail } from "../src/auth/adminApi";
 
-/** The merged rule of one I5 insight as it would be written: a preview only, nothing is written. Synthetic data only. */
+/** The merged rule of one I5 insight as it would be written, and the button that makes its rehearsal job. Synthetic data only. */
 const AT = "2026-11-26T08:00:00Z", LISTED = "2026-11-25T08:00:00Z";
 const insight: PolicyInsight = {
   insightId: "55555555-5555-5555-5555-555555555555", insightType: "I5", evidenceGrade: "PROVEN", insightScope: "package",
@@ -26,7 +26,7 @@ const any: MergeEntry = { name: "Any", type: "any", value: null, uid: null };
 const old = (number: number, client: number) => ({ uid: `uid-r${number}`, number, name: `RULE-ALPHA-0${number}`, comment: number === 1 ? "old text" : null,
   source: [host(client)], destination: [server], service: [any], after: "DISABLED" });
 const answer = (over: Partial<MergePreview["plan"]> = {}): MergePreview => ({
-  vendor: "CP", policy: { id: "p1", name: "POL-ALPHA" }, dataTime: AT, insightId: insight.insightId, writing: { available: false, reason: "MERGE_NOT_SWITCHED_ON" },
+  vendor: "CP", policy: { id: "p1", name: "POL-ALPHA" }, dataTime: AT, insightId: insight.insightId, writing: { available: true },
   plan: {
     policyCollectedAt: AT, objectsCollectedAt: LISTED, state: "PROVEN",
     rule: { name: "OCO-11111111-1", comment: "OCO123456", action: "Accept", track: ["type=Log"], installOn: ["Policy Targets"],
@@ -41,7 +41,7 @@ const answer = (over: Partial<MergePreview["plan"]> = {}): MergePreview => ({
 });
 
 type Sent = { url: string; body: unknown };
-function mount({ canManage = true, reply = answer() as unknown, status = 200, of = insight, vendor = "CP" } = {}) {
+function mount({ canManage = true, reply = answer() as unknown, status = 200, of = insight, vendor = "CP", jobReply = { jobId: "job-7" } as unknown, jobStatus = 201 } = {}) {
   const sent: Sent[] = [];
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = String(url);
@@ -49,6 +49,10 @@ function mount({ canManage = true, reply = answer() as unknown, status = 200, of
     if (path.endsWith("/merge-preview")) {
       sent.push({ url: path, body: JSON.parse(String(init?.body)) });
       return new Response(JSON.stringify(reply), { status });
+    }
+    if (path.endsWith("/merge-job")) {
+      sent.push({ url: path, body: JSON.parse(String(init?.body)) });
+      return new Response(JSON.stringify(jobReply), { status: jobStatus });
     }
     return new Response(JSON.stringify(path.includes("/insight?") ? detail(of) : {}), { status: 200 });
   });
@@ -70,14 +74,16 @@ async function show(dialog: HTMLElement, number = "OCO123456") {
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
 }
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
+const WRITE = { name: "Write these rules" };
 
 describe("Show the merged rule", { timeout: 20_000 }, () => {
-  it("shows the new rule, the old rules, the place and both proofs, and has no write button", async () => {
+  it("shows the new rule, the old rules, the place and both proofs, and offers the rehearsal job", async () => {
     const { sent } = mount();
     const dialog = await openDialog();
     expect(screen.getByLabelText("Merge evidence")).toBeInTheDocument();
-    expect(dialog).toHaveTextContent(MERGE_WRITE_OFF);
+    expect(dialog).toHaveTextContent("Show the preview first.");
+    expect(within(dialog).queryByRole("button", WRITE)).toBeNull();
     expect(within(dialog).getByRole("button", { name: "Show the preview" })).toBeDisabled();
     await show(dialog);
 
@@ -99,8 +105,68 @@ describe("Show the merged rule", { timeout: 20_000 }, () => {
     expect(dialog.querySelector('[data-proof="nothingLost"]')).toHaveTextContent("Nothing is lost. Everything the old rules allow");
     expect(within(dialog).getByRole("list", { name: "Look first" })).toHaveTextContent("no hit count and no log history");
     expect(dialog).toHaveTextContent("Oldest stored object list of this domain: ");
-    expect(dialog).toHaveTextContent(MERGE_WRITE_OFF);
-    expect(within(dialog).getAllByRole("button").map(b => b.textContent)).toEqual(["Show the preview", "Close"]);
+    expect(dialog).toHaveTextContent(MERGE_JOB_WORDS);
+    expect(within(dialog).getAllByRole("button").map(b => b.textContent)).toEqual(["Show the preview", "Close", "Write these rules"]);
+  });
+
+  it("sends the finding, the number and the age of the shown preview, and opens the job page", async () => {
+    const { sent } = mount();
+    const dialog = await openDialog();
+    await show(dialog);
+    fireEvent.click(await within(dialog).findByRole("button", WRITE));
+    await waitFor(() => expect(window.location.pathname).toBe("/m/change/rule-jobs/job-7"));
+    expect(sent[1]).toEqual({ url: expect.stringContaining("/api/v2/policy/policies/p1/merge-job"),
+      body: { insightId: insight.insightId, requestNumber: "OCO123456", collectedAt: AT } });
+    expect(sent).toHaveLength(2);
+    expect(screen.queryByRole("dialog", { name: "Preview: merged rule" })).toBeNull();
+  });
+
+  it("says each refusal of the job button in words and stays", async () => {
+    const said = "This merge cannot be written: Rule 1 carries a time condition.";
+    for (const [code, message, words] of [
+      ["ADMIN_REQUIRED", "x", "Your role may not make a rule change job."],
+      ["MERGE_REQUEST_INVALID", "x", "The request was not accepted. Open the insight again."],
+      ["REQUEST_NUMBER_INVALID", "x", "The OCO number was not accepted."],
+      ["POLICY_NOT_FOUND", "x", "No stored collection of this policy was found."],
+      ["POLICY_CHANGED", "x", "The policy was collected again since this insight was shown. Open the insight again."],
+      ["NOT_CHECK_POINT", "x", "Writing a merge is prepared for Check Point only."],
+      ["INSIGHT_GONE", "x", "This merge is no longer a finding of the stored policy. Open the insights again."],
+      ["INSIGHT_NOT_PROVEN", "x", "Whether these rules can be merged is not proven, so no job was made."],
+      ["PLAN_REFUSED", said, said],
+      ["CANNOT_TELL", "This merge cannot be proven (CANNOT_TELL), so it is not written: one object", "so it is not written: one object"],
+      ["NAME_REQUIRED", "x", "The job name was not accepted."],
+      ["REHEARSAL_REQUIRED", "x", "A rehearsal of this same order that ended Done in the last 7 days is needed before a real run."],
+      ["REHEARSAL_FACT_OPEN", "The disable beside the new rule is not proven.", "The disable beside the new rule is not proven."],
+      ["MERGE_WRITING_OFF", "x", "Writing a merge is not available here."],
+    ]) {
+      mount({ jobStatus: 409, jobReply: { code, message } });
+      const dialog = await openDialog();
+      await show(dialog);
+      fireEvent.click(await within(dialog).findByRole("button", WRITE));
+      // The plan's "Look first" box is an alert too; the refusal stands after it.
+      await waitFor(() => expect(within(dialog).getAllByRole("alert").at(-1), code).toHaveTextContent(words));
+      expect(window.location.pathname).toBe("/");
+      cleanup();
+    }
+  });
+
+  it("has no button where the server says no job can be made, and says why", async () => {
+    for (const [reason, words] of [
+      ["NOT_PERMITTED", "Your role may not make a rule change job."],
+      ["VENDOR_SWITCH_OFF", "The switch for Check Point is off."],
+      ["TARGET_NOT_PERMITTED", "Writing to this domain is not permitted."],
+      ["NOT_CHECK_POINT", "Writing to Palo Alto is not switched on yet."],
+      ["GLOBAL_DOMAIN", "Rules of the Global domain are not written."],
+      ["MERGE_WRITING_OFF", "Writing a merge is not available here."],
+    ]) {
+      mount({ reply: { ...answer(), writing: { available: false, reason } } });
+      const dialog = await openDialog();
+      await show(dialog);
+      await within(dialog).findByRole("table", { name: "Merged rule and old rules" });
+      expect(dialog, reason).toHaveTextContent(words);
+      expect(within(dialog).queryByRole("button", WRITE)).toBeNull();
+      cleanup();
+    }
   });
 
   it("says a refusal and the rule in the way, and never calls them proven", async () => {
@@ -114,6 +180,7 @@ describe("Show the merged rule", { timeout: 20_000 }, () => {
     expect(within(dialog).getByRole("list", { name: "Rules in the way" })).toHaveTextContent(reason);
     expect(within(dialog).getByRole("group", { name: "Place" })).toHaveTextContent("Not safe");
     expect(dialog).not.toHaveTextContent("Proven:");
+    expect(within(dialog).queryByRole("button", WRITE)).toBeNull();
   });
 
   it("shows cannot tell as cannot tell, an unknown list age as UNKNOWN and a long cell with the rest counted", async () => {
@@ -129,6 +196,7 @@ describe("Show the merged rule", { timeout: 20_000 }, () => {
     await waitFor(() => expect(more).toBeEnabled());
     fireEvent.click(more);
     expect(dialog.querySelector("[data-merged-rule]")).toHaveTextContent("OBJ-CLIENT-8");
+    expect(within(dialog).queryByRole("button", WRITE)).toBeNull();
   });
 
   it("shows only the old rules, unchanged, when they cannot be merged at all", async () => {

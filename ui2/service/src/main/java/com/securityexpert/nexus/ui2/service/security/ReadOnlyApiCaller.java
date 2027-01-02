@@ -1,7 +1,11 @@
 package com.securityexpert.nexus.ui2.service.security;
 
 import java.util.Set;
+import java.util.function.Predicate;
 
+import jakarta.servlet.http.HttpServletRequest;
+
+import com.securityexpert.nexus.ui2.persistence.device.GenericDevices;
 import com.securityexpert.nexus.ui2.service.policy.TopologyController;
 
 /**
@@ -20,9 +24,34 @@ public record ReadOnlyApiCaller(String accountId, String keyId, boolean realName
         features = features == null ? Set.of() : Set.copyOf(features);
     }
 
-    /** Whether the feature of the route is chosen for the account. */
+    /** Set on a request that asked for a device of a kind the account may not read; it is answered as an unknown device. */
+    public static final String HIDDEN_DEVICE_ATTRIBUTE = "ui2.gate.apiHiddenDevice";
+
+    /** Whether a feature that opens the route is chosen for the account. */
     public boolean mayRead(ReadOnlyApiRoutes.Route route) {
-        return features.contains(route.feature());
+        return features.stream().anyMatch(route::openedBy);
+    }
+
+    /**
+     * Whether a device of this vendor is covered by a chosen feature: the Generic Devices are {@code OTHER_DEVICES}, every
+     * other device is {@code FIREWALLS}. The same rule ({@link GenericDevices}) separates the two device lists.
+     */
+    public boolean mayReadKind(String vendorHint) {
+        return features.contains(GenericDevices.isGeneric(vendorHint)
+                ? ReadOnlyApiRoutes.Feature.OTHER_DEVICES : ReadOnlyApiRoutes.Feature.FIREWALLS);
+    }
+
+    /**
+     * The vendors whose devices the request may read. Every request without an API account (people, port 8080) reads all of
+     * them. A {@code false} answer marks the request, so that the usage record says why the device was not found.
+     */
+    public static Predicate<String> readableKinds(HttpServletRequest request) {
+        if (!(request.getAttribute(ATTRIBUTE) instanceof ReadOnlyApiCaller caller)) return vendor -> true;
+        return vendor -> {
+            if (caller.mayReadKind(vendor)) return true;
+            request.setAttribute(HIDDEN_DEVICE_ATTRIBUTE, true);
+            return false;
+        };
     }
 
     /** The actor of the account; it has no role binding. */

@@ -199,4 +199,22 @@ class InventoryQueryServiceTest {
         assertEquals(2, found.members().size(), "only devices carrying cluster-1 are members");
         assertEquals(1, found.contexts().size());
     }
+
+    /** The read-only API port: a member of a vendor the caller may not read makes the cluster unknown to it. */
+    @Test
+    void aClusterWithAMemberTheCallerMayNotReadIsNotFound() {
+        FakeDeviceRepository devices = new FakeDeviceRepository();
+        devices.summaries = List.of(
+                new DeviceSummaryRecord("dev-a", "gateway", "check_point", DeviceEnrollmentState.ENROLLED, Optional.of("member-a"),
+                        Optional.empty(), Optional.empty(), Optional.empty(), Optional.of("cluster-1")),
+                new DeviceSummaryRecord("dev-b", "gateway", "cisco_nxos", DeviceEnrollmentState.ENROLLED, Optional.of("member-b"),
+                        Optional.empty(), Optional.empty(), Optional.empty(), Optional.of("cluster-1")));
+        InventoryQueryService service = new InventoryQueryService(devices, new FakeJobRecordDao(),
+                new FakeDeviceInventoryRepository());
+
+        assertTrue(service.clusterInventory("cluster-1", "check_point"::equals)
+                instanceof InventoryQueryService.ClusterInventoryOutcome.NotFound);
+        assertTrue(service.clusterInventory("cluster-1", vendor -> true)
+                instanceof InventoryQueryService.ClusterInventoryOutcome.Found);
+    }
 }

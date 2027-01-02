@@ -27,6 +27,10 @@ codes = open(seq_file).read().split()
 rc = int(codes.pop(0)) if codes else 0
 open(seq_file, "w").write(" ".join(codes))
 report = args[args.index("--report") + 1]
+cut = os.path.join(state, "cut_once")   # the test server is lost while this run is going on
+if os.path.exists(cut):
+    os.remove(cut)
+    open(os.path.join(os.environ["OPS_TMP"], "server"), "w").write("down\n")
 checks_file = os.path.join(state, "checks.json")
 if rc == 10 and os.path.exists(checks_file):
     checks = json.load(open(checks_file))
@@ -846,3 +850,73 @@ def test_a_failed_check_beside_a_guarded_path_gets_the_repair_turn_and_names_bot
     log = gate(ops)
     assert len(repair_briefs(ops)) == 1 and not (ops.sq / "held" / f"{LANE}.ship").exists()
     assert "java_scoped" in log and "also held: tier C" in log
+
+
+# ---- class 9: a gate waits while the test server cannot be reached; a run cut off from it runs again ------------------
+
+def gate_with_server(ops, prelude, extra=""):
+    """gate_main with the fake server; it answers again once the fake clock reaches 1200."""
+    back = ('sleep() { tick "${1%.*}"; [ -e "$STUB_DIR/calls" ] && wc -l < "$STUB_DIR/calls" >> "$OPS_TMP/calls-while-waiting";\n'
+            '  [ "$(cat "$OPS_TMP/clock")" -ge 1200 ] && echo up > "$OPS_TMP/server"; return 0; }\n')
+    r = ops.source("harness-gate.sh", f'set -u\n{prelude}{back}{extra}gate_main "{LANE}"')   # set -u: as the script runs
+    assert r.returncode == 0, r.stderr
+    return (ops.logs / "lane-runner.log").read_text()
+
+
+def waits(log):
+    return [line.split(" ", 2)[2] for line in log.splitlines() if " WAIT " in line]
+
+
+def test_a_gate_starts_nothing_while_the_server_is_down_and_goes_on_by_itself(ops):
+    done_lane(ops, checks_yaml=CARRIER_YAML)
+    prelude = ops.test_server()
+    (ops.tmp / "server").write_text("down\n")
+    log = gate_with_server(ops, prelude)
+    assert not (ops.tmp / "calls-while-waiting").exists() and len(harness_calls(ops)) == 1
+    start, end = waits(log)
+    assert start.startswith("WAIT test server unreachable since ") and end == f"{start} ended: reachable again"
+    assert "ALERT" not in log and "test-server.invalid" not in log
+    assert fields(ops.sq / f"{LANE}.ship")["harness"] == "PASS" and not list((ops.sq / "held").glob("*"))
+    assert not list(ops.state.glob(".harness-lock*")) and not (ops.sq / "PAUSED").exists()
+    assert all("ConnectTimeout=10" in c and "BatchMode=yes" in c for c in ops.ssh_calls())
+
+
+@pytest.mark.parametrize("code", [10, 20, 50])
+def test_a_run_that_lost_the_server_is_run_again_without_a_repair_turn_or_a_held_record(ops, code):
+    done_lane(ops, checks_yaml=CARRIER_YAML)
+    prelude = ops.test_server()
+    set_codes(ops, code, 0)
+    (ops.stub_dir / "report_extra.json").write_text(json.dumps({"infra_alert": "ALERT infra: synthetic"} if code == 20 else {}))
+    (ops.stub_dir / "cut_once").write_text("x")
+    log = gate_with_server(ops, prelude)
+    assert len(harness_calls(ops)) == 2 and "--reuse-report" not in harness_calls(ops)[1]
+    assert fields(ops.sq / f"{LANE}.ship")["harness"] == "PASS" and not list((ops.sq / "held").glob("*"))
+    assert repair_briefs(ops) == [] and "ALERT" not in log and log.count("HARNESS INFRA") == 1 and len(waits(log)) == 2
+
+
+def test_a_cut_connection_with_the_server_back_at_once_runs_again_only_once(ops):
+    done_lane(ops, checks_yaml=CARRIER_YAML)
+    prelude = ops.test_server()
+    set_codes(ops, 20, 20)
+    (ops.stub_dir / "report_extra.json").write_text(json.dumps(
+        {"infra_alert": "ALERT infra: HOST-A unreachable or its runner failed (exit 2, ERROR/no_host_result)"}))
+    log = gate_with_server(ops, prelude)
+    assert len(harness_calls(ops)) == 2 and (ops.sq / "held" / f"{LANE}.ship").exists()
+    assert "ALERT HARNESS INFRA" in log and waits(log) == []
+
+
+def test_a_guarded_path_hold_stays_a_verdict_when_the_server_goes_away_afterwards(ops):
+    done_lane(ops, checks_yaml=CARRIER_YAML)
+    prelude = ops.test_server()
+    set_codes(ops, 20)
+    (ops.stub_dir / "cut_once").write_text("x")
+    gate_with_server(ops, prelude)
+    assert len(harness_calls(ops)) == 1 and (ops.sq / "held" / f"{LANE}.ship").exists()
+
+
+def test_a_lane_without_a_remote_part_does_not_ask_for_the_server(ops):
+    done_lane(ops)
+    prelude = ops.test_server()
+    (ops.tmp / "server").write_text("down\n")
+    log = gate_with_server(ops, prelude)
+    assert ops.ssh_calls() == [] and waits(log) == [] and fields(ops.sq / f"{LANE}.ship")["harness"] == "PASS"

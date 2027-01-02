@@ -2,12 +2,10 @@ package com.securityexpert.nexus.ui2.service.change;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 
 import com.securityexpert.nexus.ui2.platform.policyedit.Containment;
@@ -15,6 +13,7 @@ import com.securityexpert.nexus.ui2.platform.policyedit.EditRefusal;
 import com.securityexpert.nexus.ui2.platform.policyedit.EditRefusedException;
 import com.securityexpert.nexus.ui2.platform.policyedit.FormatRenderer;
 import com.securityexpert.nexus.ui2.platform.policyedit.MergeOrder;
+import com.securityexpert.nexus.ui2.platform.policyedit.MergeProof;
 import com.securityexpert.nexus.ui2.platform.policyedit.NameFormats;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeVendor;
 import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
@@ -27,11 +26,7 @@ import com.securityexpert.nexus.ui2.policy.StoredRuleContent;
  * database, no network, no write. Check Point only. It finds no merges of its own: which rules and which cell come with the
  * order. Every comparison of two cells is asked of {@link Containment}, through {@link EditContainment}.
  *
- * <p><b>Not wider.</b> A connection that no old rule allows is missing from each of them in at least one cell. So for every way
- * to name one such cell per old rule it is asked whether each cell of the merged rule is inside what the cells named for it
- * hold together. When one is, that way holds no connection. The merged rule is not wider when this is so for all ways, and
- * certainly wider when for one way every named cell is certainly wider. This is exact for any number of old rules and any
- * number of differing cells.</p>
+ * <p><b>Not wider.</b> {@link MergeProof} says it, for any number of old rules and any number of differing cells.</p>
  *
  * <p><b>Nothing lost.</b> Each old rule is inside the merged rule.</p>
  *
@@ -241,77 +236,22 @@ final class MergeCompiler {
     // ---- the two proofs ----
 
     private EditPlan.Proof notWider(PolicySnapshot.Rule merged, List<PolicySnapshot.Rule> old) {
-        var search = new Outside(merged, old);
-        return switch (search.from(0)) {
+        var answer = MergeProof.notWider(old, (part, named) -> containment.inside(part,
+                cells(merged).get(CELLS.indexOf(part)), together(named, CELLS.indexOf(part))).state());
+        return switch (answer.state()) {
             case INSIDE -> proof(Containment.State.INSIDE, null, "Everything the merged rule allows is allowed by one of the old rules.");
             case WIDER -> {
-                List<String> words = search.found.stream().map(MergeCompiler::word).toList();
+                List<String> words = answer.cells().stream().map(MergeCompiler::word).toList();
                 yield proof(Containment.State.WIDER, words.get(0), words.size() == 1
                         ? "The merged rule's " + words.get(0) + " holds more than the old rules hold together."
                         : "The merged rule allows new combinations of " + String.join(" and ", words) + " that no old rule allows.");
             }
             case CANNOT_TELL -> {
-                String cell = word(search.found.get(0));
+                String cell = word(answer.cells().get(0));
                 yield proof(Containment.State.CANNOT_TELL, cell, "The " + cell
                         + " of the rules holds an object whose content cannot be read, so it is not proven that nothing new is allowed.");
             }
         };
-    }
-
-    /** Looks for a connection the merged rule allows and no old rule does. */
-    private final class Outside {
-        private final PolicySnapshot.Rule merged;
-        private final List<PolicySnapshot.Rule> old;
-        /** Per cell the old rules that are taken to miss the connection there. */
-        private final List<List<PolicySnapshot.Rule>> missing = List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
-        private final Map<List<String>, Containment.State> asked = new HashMap<>();
-        /** The cells of the first answer that is not INSIDE; those of a WIDER answer replace them. */
-        private List<Containment.Part> found = List.of();
-
-        Outside(PolicySnapshot.Rule merged, List<PolicySnapshot.Rule> old) {
-            this.merged = merged;
-            this.old = old;
-        }
-
-        Containment.State from(int next) {
-            if (next == old.size()) return decided();
-            var worst = Containment.State.INSIDE;
-            for (int cell = 0; cell < CELLS.size(); cell++) {
-                var here = missing.get(cell);
-                here.add(old.get(next));
-                // A cell that is already inside stays inside when more old rules are named for it.
-                var state = ask(cell) == Containment.State.INSIDE ? Containment.State.INSIDE : from(next + 1);
-                here.remove(here.size() - 1);
-                if (state == Containment.State.WIDER) return state;
-                if (state == Containment.State.CANNOT_TELL) worst = state;
-            }
-            return worst;
-        }
-
-        private Containment.State decided() {
-            List<Containment.Part> named = new ArrayList<>(), open = new ArrayList<>();
-            for (int cell = 0; cell < CELLS.size(); cell++) {
-                if (missing.get(cell).isEmpty()) continue;
-                named.add(CELLS.get(cell));
-                if (ask(cell) == Containment.State.CANNOT_TELL) open.add(CELLS.get(cell));
-            }
-            if (open.isEmpty()) {
-                found = named;
-                return Containment.State.WIDER;
-            }
-            if (found.isEmpty()) found = open;
-            return Containment.State.CANNOT_TELL;
-        }
-
-        private Containment.State ask(int cell) {
-            List<String> key = new ArrayList<>(List.of(CELLS.get(cell).name()));
-            missing.get(cell).forEach(rule -> key.add(rule.id()));
-            var known = asked.get(key);
-            if (known != null) return known;
-            var state = containment.inside(CELLS.get(cell), cells(merged).get(cell), together(missing.get(cell), cell)).state();
-            asked.put(key, state);
-            return state;
-        }
     }
 
     private EditPlan.Proof nothingLost(PolicySnapshot.Rule merged, RuleComparison.Content content, List<PolicySnapshot.Rule> old) {
@@ -340,12 +280,12 @@ final class MergeCompiler {
         var top = members.get(0).rule();
         List<PolicySnapshot.Rule> old = members.stream().map(Member::rule).toList();
         int last = position(layerRules, old.get(old.size() - 1));
-        int between = 0;
+        List<String> between = new ArrayList<>();
         List<MergePlan.InTheWay> inTheWay = new ArrayList<>();
         for (int at = position(layerRules, top) + 1; at < last; at++) {
             var rule = layerRules.get(at);
             if (Boolean.FALSE.equals(rule.enabled()) || old.contains(rule)) continue;
-            between++;
+            between.add(rule.uuid());
             var worst = Containment.Overlap.NONE;
             PolicySnapshot.Rule with = null;
             for (PolicySnapshot.Rule later : old) {
@@ -374,7 +314,7 @@ final class MergeCompiler {
         var state = inTheWay.stream().anyMatch(each -> each.state() == MergePlan.PlaceState.UNSAFE) ? MergePlan.PlaceState.UNSAFE
                 : inTheWay.isEmpty() ? MergePlan.PlaceState.SAFE : MergePlan.PlaceState.CANNOT_TELL;
         return new MergePlan.Place(top.uuid(), EditCompiler.number(top), top.name(),
-                PolicySnapshot.layerName(List.of(members.get(0).section())), state, between, inTheWay);
+                PolicySnapshot.layerName(List.of(members.get(0).section())), state, between.size(), inTheWay, between);
     }
 
     // ---- warnings ----

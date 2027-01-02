@@ -4,8 +4,7 @@ import java.util.HashSet;
 import java.util.List;
 
 /**
- * What a merge preview is asked for: the finding of the merge analysis and the request number. It is planned only; writing a
- * merge has no approved request list.
+ * What a merge preview and a merge job are asked for: the finding of the merge analysis and the request number.
  *
  * @param ruleIds       the stored ids of the rules to merge, at least two
  * @param differingCell the one cell the merge analysis says the rules differ in: source, destination or service

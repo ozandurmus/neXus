@@ -361,7 +361,11 @@ if [ $image_fault = 1 ]; then
   echo "ENV_FAILURE $BR: BLAME none: IMAGE_TRANSFER_FAULT (a download broke off during an image build; nothing was rolled out)" >> $OUT
 elif [ -n "$infra_reason" ]; then
   echo "INFRA $BR: $infra_reason" >> $OUT
-  pause_pipeline "$OPS_STATE/ship-queue/PAUSED" "INFRA $BR: $infra_reason"
+  # Class 9: while the test server cannot be reached nothing is paused (ship-runner.sh keeps the items queued and waits);
+  # a changed live service or a merged batch still pauses for a person.
+  if ship_live_service_changed "$S/$LOG.log" || grep -q '"merged": "' "$S/$LOG.log" || server_reachable fresh; then
+    pause_pipeline "$OPS_STATE/ship-queue/PAUSED" "INFRA $BR: $infra_reason"
+  fi
   if ship_live_service_changed "$S/$LOG.log"; then
     RBMARK=$S/$LOG.rollback-mark; touch "$RBMARK"
     bash "$J/rollback-now.sh" --auto "$BR: $infra_reason" >> $S/$LOG.log 2>&1; rb=$?
