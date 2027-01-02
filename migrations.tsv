@@ -231,3 +231,4 @@
 506	20261224-2100-G3081-D356-rule-merge-write-job-engine	2026-12-30T23:08:53	u-8040b9763e
 507	peer-fg609-risky-months	2027-01-01T03:52:46	u-8040b9763e
 508	q-20261224-2100-G3096-D371-splunk-certificate-check-is-optional	2027-01-01T15:48:15	u-8040b9763e
+509	q-20261224-2100-G3093-D368-policy-read-changes-and-one-full-read-a-day	2027-01-02T12:48:30	u-8040b9763e
