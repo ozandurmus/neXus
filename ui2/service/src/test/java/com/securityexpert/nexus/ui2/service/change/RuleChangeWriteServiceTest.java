@@ -45,6 +45,7 @@ import com.securityexpert.nexus.ui2.platform.policyedit.NameFormats;
 import com.securityexpert.nexus.ui2.platform.policyedit.Place;
 import com.securityexpert.nexus.ui2.platform.policyedit.RuleWriteJobs;
 import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeLock;
+import com.securityexpert.nexus.ui2.platform.rulechange.RuleChangeRequestLines;
 import com.securityexpert.nexus.ui2.policy.PanRehearsalFacts;
 import com.securityexpert.nexus.ui2.policy.CpObjectInventory;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
@@ -137,9 +138,9 @@ class RuleChangeWriteServiceTest {
         assertEquals("DELIVERED", stored.part().delivery());
     }
 
-    /** Writing to Palo Alto is not switched on: the service itself refuses, whoever calls it. */
+    /** A Palo Alto policy has its own planner: the Check Point one makes no job of it, whoever calls it. */
     @Test
-    void noJobIsMadeForAPaloAltoPolicy() {
+    void theCheckPointPlannerMakesNoJobForAPaloAltoPolicy() {
         var panorama = new PanFixture();
         var snapshot = panorama.snapshot();
         var rule = PanFixture.anchor(snapshot);
@@ -154,15 +155,15 @@ class RuleChangeWriteServiceTest {
                     new RuleWriteJobs.Settings(null, "EXACT", rehearsal, "person"));
 
             assertEquals(409, answer.status(), answer.body()::toString);
-            assertEquals("PAN_WRITING_OFF", answer.body().get("code"));
-            assertEquals("Writing to Palo Alto is not switched on yet.", answer.body().get("message"));
+            assertEquals("PLAN_REFUSED", answer.body().get("code"));
+            assertEquals("This order is made for a Check Point policy only.", answer.body().get("message"));
         }
         verifyNoInteractions(jobs, settings);
     }
 
-    /** Panorama: the plan from a narrowing is kept as a rehearsal job; the real run is refused and nothing is stored. */
+    /** Panorama: the plan from a narrowing is kept as a rehearsal job; before a rehearsal of it there is no real run. */
     @Test
-    void aPaloAltoPlanIsKeptAsARehearsalJobOnly() {
+    void aPaloAltoPlanIsKeptAsARehearsalJobAndItsRealRunNeedsThatRehearsal() {
         var panorama = new PanFixture();
         var snapshot = panorama.snapshot();
         var rule = PanFixture.anchor(snapshot);
@@ -175,10 +176,11 @@ class RuleChangeWriteServiceTest {
                                 "narrowed")));
         Map<String, String> labelled = Map.of("narrowed", "TO-NARROW");
 
+        rehearsed(null);
         var real = service.createPanorama(order, snapshot, panorama.objects(), NameFormats.DEFAULTS, labelled,
                 new RuleWriteJobs.Settings(null, "EXACT", false, "person"));
         assertEquals(409, real.status(), real.body()::toString);
-        assertEquals("PAN_REAL_RUN_OFF", real.body().get("code"));
+        assertEquals("REHEARSAL_REQUIRED", real.body().get("code"));
         nothingStored();
 
         var answer = service.createPanorama(order, snapshot, panorama.objects(), NameFormats.DEFAULTS, labelled,
@@ -204,6 +206,93 @@ class RuleChangeWriteServiceTest {
         assertEquals(List.of("line:" + PanFixture.GROUP, "below:" + PanFixture.CHILD), kept.write().scopes());
         assertEquals(stored.job().digest(), RuleChangeDigest.write(null, kept.settings(), requestLines, kept.write()),
                 "what is read back is what was approved");
+    }
+
+    /**
+     * PO 2027-01-01: the finished rehearsal of a Palo Alto order becomes its real run, also when a person accepted the
+     * validation warning, and what that run wrote can be taken back.
+     */
+    @Test
+    void aFinishedPaloAltoRehearsalBecomesTheRealRunAndThatIsTakenBack() {
+        var panorama = new PanFixture();
+        var snapshot = panorama.snapshot();
+        String digest = StoredRuleContent.of(snapshot, PanFixture.anchor(snapshot)).map(RuleComparison::digest)
+                .orElseThrow();
+        var order = new EditOrder(PanFixture.SOURCE, snapshot.metadata().containerId(), EditOrder.Basis.NARROWING,
+                new EditOrder.Origin("order-1", REQUEST, "person", Optional.empty()),
+                List.of(new EditOperation.AddRule(new Place(PanFixture.ANCHOR, digest), List.of(CLIENT), List.of(SERVER),
+                        List.of(HTTPS), Optional.empty()),
+                        new EditOperation.SetComment(PanFixture.ANCHOR, digest, EditOperation.CommentKind.LABEL,
+                                "narrowed")));
+        assertEquals(201, service.createPanorama(order, snapshot, panorama.objects(), NameFormats.DEFAULTS,
+                Map.of("narrowed", "TO-NARROW"), new RuleWriteJobs.Settings(null, "EXACT", true, "person")).status());
+        var kept = stored();
+        // As the run left it: everything taken back, each item with its last note.
+        var rehearsal = new Stored(inState(kept.job(), "DONE"), kept.part(), new RuleChangeJobRepository.Write(true,
+                kept.write().header(), kept.write().items().stream().map(item -> new RuleChangeJobRepository.WriteItem(
+                        item.seq(), item.kind(), item.name(), item.requestLine(), item.requestBodyJson(), "TAKEN_BACK",
+                        "REMOVED")).toList()));
+        String id = rehearsal.job().jobId();
+        var runs = mock(RuleChangeRunRepository.class);
+        var run = running(rehearsal, runs, "DONE");
+        var made = new AtomicReference<Stored>();
+        doAnswer(call -> {
+            made.set(new Stored(call.getArgument(0), call.getArgument(1), call.getArgument(2)));
+            holds(made.get());
+            return null;
+        }).when(jobs).createWrite(any(), any(), any(), eq("person"));
+        var realRun = new RuleChangeJobApi.FollowUpRequest("REAL_RUN", null);
+        var facts = new LinkedHashMap<String, String>();
+        PanRehearsalFacts.needed(RuleChangeWriteService.ordered(kept.write().header().planJson()).orElseThrow().write())
+                .forEach(fact -> facts.put(fact.key(), "YES"));
+
+        facts.put(PanRehearsalFacts.VALIDATED.key(), "NO");
+        rehearsed(new RehearsalProof.Rehearsal(Map.copyOf(facts), Set.of()));
+        assertEquals("REHEARSAL_FACT_OPEN", refusal(() -> run.followUp(id, realRun, "person")));
+        assertNull(made.get());
+
+        facts.put(PanRehearsalFacts.VALIDATED.key(), PanRehearsalFacts.WARNED_ACCEPTED);
+        rehearsed(new RehearsalProof.Rehearsal(Map.copyOf(facts), Set.of()));
+        var view = run.followUp(id, realRun, "person");
+
+        assertNotEquals(id, view.jobId());
+        assertFalse(view.write().rehearsal());
+        assertTrue(view.write().realRunAllowed(), view.write().realRunBlockedBy()::toString);
+        verify(jobs, never()).cancel(any(), any());
+        var real = made.get();
+        var lines = new ArrayList<>(kept.write().header().requestLines());
+        lines.add("rule_change_p9");
+        assertEquals(lines, real.write().header().requestLines());
+        assertEquals(Set.of("PLANNED"), real.write().items().stream().map(RuleChangeJobRepository.WriteItem::state)
+                .collect(java.util.stream.Collectors.toSet()));
+        assertEquals(kept.write().items().stream().map(RuleChangeJobRepository.WriteItem::requestBodyJson).toList(),
+                real.write().items().stream().map(RuleChangeJobRepository.WriteItem::requestBodyJson).toList());
+        var direct = service.createPanorama(order, snapshot, panorama.objects(), NameFormats.DEFAULTS,
+                Map.of("narrowed", "TO-NARROW"), new RuleWriteJobs.Settings(null, "EXACT", false, "person"));
+        assertEquals(201, direct.status(), direct.body()::toString);
+        assertEquals(made.get().job().digest(), real.job().digest(), "as a real run ordered from the preview");
+
+        // The take back: the rule by its UUID and the old description; the objects stay and have no UID on Panorama.
+        String realId = real.job().jobId();
+        when(runs.writeItems(realId)).thenReturn(real.write().items().stream().map(item ->
+                new RuleChangeRunRepository.WriteItem(item.seq(), item.kind(), item.name(), "PROVEN", "",
+                        "RULE".equals(item.kind()) ? "uid-rule" : null, item.requestLine(), null)).toList());
+        var takeBack = madeTakeBack();
+        running(real, runs, "DONE").followUp(realId, new RuleChangeJobApi.FollowUpRequest("TAKE_BACK", null), "person");
+
+        assertEquals(RuleChangeRequestLines.panTakeBack(true), takeBack.get().write().header().requestLines());
+        for (var item : takeBack.get().write().items()) {
+            assertEquals("OBJECT".equals(item.kind()) ? "SKIPPED" : "PLANNED", item.state(), item.kind());
+        }
+        assertEquals(real.write().items().size(), takeBack.get().write().items().size());
+    }
+
+    private static RuleChangeJobRepository.Job inState(RuleChangeJobRepository.Job job, String state) {
+        return new RuleChangeJobRepository.Job(job.jobId(), job.name(), job.action(), state, job.revision(),
+                job.chosenCandidateId(), job.listMadeAt(), job.tickedClasses(), job.firstBatch(), job.rulesPerCommit(),
+                job.description(), job.afterBatch(), job.commitWaitMinutes(), job.stopAfterFailures(), job.startAt(),
+                job.digest(), job.lineCount(), job.selectedRules(), job.partCount(), job.candidatesJson(),
+                job.createdAt(), job.updatedAt(), job.checkedAt(), job.cancelledAt());
     }
 
     /** No refusal by a number: above the day number a Palo Alto job is kept, warned of before approval and approved. */

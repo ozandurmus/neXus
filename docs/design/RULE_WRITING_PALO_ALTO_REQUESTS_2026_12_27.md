@@ -8,6 +8,7 @@ differs from the older text, the amendment counts. Amended 2026-12-30 by
 `PO_DECISION_RECORD_2026_12_30_PAN_VALIDATION_WARNING_ASKS.md` (decision d): a warning of the validation job (V2) is
 shown and a person decides; wherever this document says that such a warning takes everything back, that record counts.
 Amended 2026-12-30 (section 10: a narrowed rule with a negated source or destination).
+Amended 2027-01-01 by `PO_DECISION_RECORD_2027_01_01_PAN_REAL_RUN_ON.md` (section 10: the real run is switched on).
 
 Authority: `AGENTS.md`, amendment of 2026-12-27 (rule writing); `PO_DECISION_RECORD_2026_12_29_PAN_RULE_WRITING_REQUESTS.md`
 (RATIFIED). Until then it was a draft; the request texts are those the Product Owner approved, unchanged.
@@ -366,3 +367,17 @@ It replaces "a negated source or destination" in the refusals of section 1:
    is a field of the narrowed rule's own content sent with A4; no request line changes. The narrowed rule keeps its negation.
 3. The proof, on the stored policy and again live, is that no new address is among the excluded ones. An excluded object that
    cannot be read is refused as before.
+
+### Amendment 2027-01-01: the real run is switched on
+
+Product Owner, 2027-01-01: "hayır abi niye kapalı aç ... denedin ya bunu"
+(`PO_DECISION_RECORD_2027_01_01_PAN_REAL_RUN_ON.md`). Section 5.3 is in use, with these points:
+
+1. The rehearsal a real run needs may have ended with a validation warning a person accepted (`WARNED_ACCEPTED`). Every other
+   fact has to be proven as before. In the real run a warning asks again; an error takes everything back.
+2. A finished rehearsal becomes the real run of the same order: a new job with the same lines and P9 added last.
+3. The take back after a commit is the job of section 5.3. Its lines are P1, P2, P3, P4, P6 when a description was written, P7
+   and P9. Stopped after its first change and before its commit it ends `UNCLEAR` with its lock, because no approved line
+   writes a deleted rule again.
+
+No request line is added and no push is approved.

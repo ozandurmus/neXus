@@ -346,8 +346,7 @@ function Result({ analysed, target, busy, view, onView, choices, onSkip, onLeave
   const positions = several.map((_r, i) => i + 1).filter(p => !unticked.has(p));
   const exported = ticking ? positions.length : rules.length;
   const tick = (position: number, on: boolean) => { const next = new Set(unticked); if (on) next.delete(position); else next.add(position); setUnticked(next); };
-  // Writing is prepared for Check Point; an answer without the digest of its levels cannot be previewed.
-  // Palo Alto has the preview only: the dialog says that writing is not switched on.
+  // Writing is prepared for Check Point and Palo Alto; an answer without the digest of its levels cannot be previewed.
   const writable = (target.vendor === "CP" || target.vendor === "PAN") && !!result.levelsSha256;
   const writeRules = isPractical ? practical?.rules ?? [] : level ? level.rules : several;
   const skipped = choices.skipped[shownView] ?? NONE_SKIPPED;

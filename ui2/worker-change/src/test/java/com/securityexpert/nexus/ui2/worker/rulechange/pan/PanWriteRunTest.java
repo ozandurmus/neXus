@@ -38,6 +38,7 @@ import com.securityexpert.nexus.ui2.testsupport.rulechange.SimFault;
 import com.securityexpert.nexus.ui2.worker.rulechange.EngineLeases;
 import com.securityexpert.nexus.ui2.worker.rulechange.InMemoryRunRecords;
 import com.securityexpert.nexus.ui2.worker.rulechange.RuleChangeRequestGate;
+import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.Action;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.ApprovedBatch;
 import com.securityexpert.nexus.ui2.worker.rulechange.run.ApprovedJobs.ApprovedJob;
@@ -52,7 +53,8 @@ import com.securityexpert.nexus.ui2.worker.transcript.JobLiveRecorder;
 
 /**
  * The rehearsal of a Palo Alto write job against the Panorama simulator
- * (docs/design/RULE_WRITING_PALO_ALTO_REQUESTS_2026_12_27.md section 5), and the real run that stays switched off.
+ * (docs/design/RULE_WRITING_PALO_ALTO_REQUESTS_2026_12_27.md section 5), the real run
+ * with its switch on and off, and the take back of a committed one.
  */
 class PanWriteRunTest {
 
@@ -254,11 +256,15 @@ class PanWriteRunTest {
         assertEquals(PanRehearsalFacts.WARNED_ACCEPTED, records.facts.get("job-1 T10 VALIDATE_OK"));
         assertEquals("YES", records.facts.get("job-1 T7 TAKE_BACK_PROVEN"));
         assertTrue(notes().contains(RuleChangeLiveLines.DECISION_REASON + "the warning is known"), window());
-        // A warned validation does not count as the clean one a real run needs.
+        // It is recorded as warned, never as clean, and opens the real run like a clean one (PO 2027-01-01).
         Map<String, String> facts = new LinkedHashMap<>();
         records.facts.forEach((key, value) -> facts.put(key.substring("job-1 ".length()), value));
-        assertEquals(1, PanRehearsalFacts.open(order.write(), facts).size(),
-                () -> PanRehearsalFacts.open(order.write(), facts).toString());
+        assertEquals(List.of(), PanRehearsalFacts.open(order.write(), facts));
+        facts.put(PanRehearsalFacts.VALIDATED.key(), "NO");
+        assertEquals(1, PanRehearsalFacts.open(order.write(), facts).size());
+        facts.put(PanRehearsalFacts.VALIDATED.key(), "YES");
+        facts.put(PanRehearsalFacts.LOCK_REMOVED.key(), PanRehearsalFacts.WARNED_ACCEPTED);
+        assertEquals(1, PanRehearsalFacts.open(order.write(), facts).size(), "only the validation can be warned");
     }
 
     @Test
@@ -425,7 +431,7 @@ class PanWriteRunTest {
     // ---- the real run ---------------------------------------------------------------------------------------------
 
     @Test
-    void theRealRunIsSwitchedOffAndSendsNothing() {
+    void withTheSwitchOffARealRunSendsNothing() {
         assertEquals(JobStatus.STOPPED, run(job("job-1", false, order())));
 
         assertEquals("PAN_REAL_RUN_OFF", records.reasons.get(records.reasons.size() - 1));
@@ -433,7 +439,7 @@ class PanWriteRunTest {
     }
 
     @Test
-    void theSwitchedOnRunWouldCommitOnceAfterItsRehearsalAndProveWhatRuns() {
+    void theRealRunCommitsOnceAfterItsRehearsalAndProvesWhatRuns() {
         ApprovedJob job = rehearsedRealJob();
 
         assertEquals(JobStatus.DONE, runSwitchedOn(job), () -> records.reasons + " " + window());
@@ -442,6 +448,152 @@ class PanWriteRunTest {
         assertEquals(List.of("rule-above", "RULE-A", "RULE-B", OLD, "rule-below"), runningNames());
         assertEquals(LABEL, panorama.running(DG, PanoramaSimulator.PRE).get(3).text("description"));
         assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        // The take back finds the new rules by the UUID they run with; an object of Panorama has none.
+        assertEquals(panorama.running(DG, PanoramaSimulator.PRE).get(1).uuid(), records.item("job-1", 5).managerUid());
+        assertEquals(panorama.running(DG, PanoramaSimulator.PRE).get(2).uuid(), records.item("job-1", 6).managerUid());
+        assertEquals(RuleStatus.PROVEN, records.item("job-1", 2).state());
+    }
+
+    @Test
+    void theRealRunAsksAgainOnAWarningAndTakesEverythingBackWhenItIsNotAccepted() {
+        ApprovedJob job = rehearsedRealJob();
+        records.rehearsalFacts.put(PanRehearsalFacts.VALIDATED.key(), PanRehearsalFacts.WARNED_ACCEPTED);
+        List<PanoramaSimulator.Rule> before = panorama.candidate(DG, PanoramaSimulator.PRE);
+        panorama.validationWarns("something to look at");
+        records.answerValidation("job-1", false, "person-one", "not wanted");
+
+        assertEquals(JobStatus.STOPPED, runSwitchedOn(job), () -> records.reasons + " " + window());
+
+        assertTrue(records.reasons.contains("WAITING_FOR_VALIDATION_ANSWER"), () -> records.reasons.toString());
+        assertEquals("VALIDATE_WARNING_TAKEN_BACK", records.reasons.get(records.reasons.size() - 1));
+        asBefore(before);
+        assertEquals(0, count(RuleChangeRequestKind.PAN_COMMIT));
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+    }
+
+    @Test
+    void anErrorOfTheValidationTakesTheRealRunBackWithoutAsking() {
+        ApprovedJob job = rehearsedRealJob();
+        List<PanoramaSimulator.Rule> before = panorama.candidate(DG, PanoramaSimulator.PRE);
+        panorama.validationNamesError("something is broken");
+
+        assertEquals(JobStatus.STOPPED, runSwitchedOn(job), () -> records.reasons + " " + window());
+
+        assertEquals("VALIDATE_FAILED", records.reasons.get(records.reasons.size() - 1));
+        assertFalse(records.reasons.contains("WAITING_FOR_VALIDATION_ANSWER"), () -> records.reasons.toString());
+        asBefore(before);
+        assertEquals(0, count(RuleChangeRequestKind.PAN_COMMIT));
+    }
+
+    // ---- the take back of a committed job ----------------------------------------------------------------------------
+
+    @Test
+    void theTakeBackPutsTheDescriptionBackDeletesTheRulesCommitsOnceAndLeavesTheObjects() {
+        ApprovedJob written = committed();
+        ApprovedJob back = takeBack(written);
+        int creations = (int) count(RuleChangeRequestKind.PAN_CREATE);
+
+        assertEquals(JobStatus.DONE, run(back), () -> records.reasons + " " + window());
+
+        assertEquals("PUBLISHED_NOT_INSTALLED", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(List.of("rule-above", OLD, "rule-below"), runningNames());
+        assertEquals(OLD_TEXT, panorama.running(DG, PanoramaSimulator.PRE).get(1).text("description"));
+        assertEquals(panorama.running(DG, PanoramaSimulator.PRE), panorama.candidate(DG, PanoramaSimulator.PRE));
+        assertEquals(2, count(RuleChangeRequestKind.PAN_COMMIT), "the write and its take back");
+        assertEquals(2, count(RuleChangeRequestKind.PAN_DELETE));
+        assertEquals(0, count(RuleChangeRequestKind.PAN_DELETE_OBJECT), "objects stay");
+        assertTrue(panorama.candidateObjects(DG, "address").containsKey("H_192.0.2.10"));
+        assertEquals(creations, count(RuleChangeRequestKind.PAN_CREATE));
+        assertEquals(0, count(RuleChangeRequestKind.PAN_REVERT));
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+        for (int seq : List.of(1, 5, 6)) {
+            assertEquals(RuleStatus.PROVEN, records.item("job-2", seq).state(), "item " + seq);
+            assertEquals(RuleStatus.TAKEN_BACK, records.item("job-1", seq).state(), "item " + seq);
+        }
+        assertEquals(RuleStatus.PROVEN, records.item("job-1", 2).state(), "the object is still there");
+    }
+
+    @Test
+    void theTakeBackGoesThroughOtherAdministratorsPendingWorkAndLeavesItAlone() {
+        ApprovedJob back = takeBack(committed());
+        otherAdministratorWorks();
+
+        assertEquals(JobStatus.DONE, run(back), () -> records.reasons + " " + window());
+
+        assertEquals(List.of("rule-above", OLD, "rule-below"), runningNames());
+        assertTrue(panorama.pendingChanges("other-admin") > 0, "their work is neither committed nor reverted");
+    }
+
+    @Test
+    void theTakeBackLeavesAndNamesWhatChangedSinceTheWrite() {
+        ApprovedJob back = takeBack(committed());
+        var other = panorama.administrator("other-admin");
+        assertTrue(other.set(DG, PanoramaSimulator.PRE, "RULE-A", "<action>deny</action>"));
+        assertTrue(other.set(DG, PanoramaSimulator.PRE, OLD, "<description>their text</description>"));
+
+        assertEquals(JobStatus.DONE, run(back), () -> records.reasons + " " + window());
+
+        assertEquals("CONTENT_CHANGED", records.item("job-2", 5).note());
+        assertEquals("COMMENT_CHANGED", records.item("job-2", 1).note());
+        assertEquals(RuleStatus.SKIPPED, records.item("job-2", 5).state());
+        assertEquals(RuleStatus.PROVEN, records.item("job-2", 6).state());
+        assertEquals(RuleStatus.PROVEN, records.item("job-1", 5).state(), "it is still there");
+        assertEquals(List.of("rule-above", "RULE-A", OLD, "rule-below"), runningNames());
+        assertEquals(LABEL, panorama.running(DG, PanoramaSimulator.PRE).get(2).text("description"));
+    }
+
+    @Test
+    void aSecondTakeBackFindsNothingWritesNothingAndRemovesItsLock() {
+        ApprovedJob written = committed();
+        ApprovedJob again = takeBack(written, "job-3");
+        assertEquals(JobStatus.DONE, run(takeBack(written)), () -> records.reasons + " " + window());
+
+        assertEquals(JobStatus.DONE, run(again), () -> records.reasons + " " + window());
+
+        assertEquals("NOTHING_TO_TAKE_BACK", records.reasons.get(records.reasons.size() - 1));
+        assertEquals("ALREADY_GONE", records.item("job-3", 5).note());
+        assertEquals(2, count(RuleChangeRequestKind.PAN_COMMIT));
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+    }
+
+    @Test
+    void aTakeBackWhoseFirstChangeIsRefusedStopsWithItsLockRemoved() {
+        ApprovedJob back = takeBack(committed());
+        List<PanoramaSimulator.Rule> before = panorama.candidate(DG, PanoramaSimulator.PRE);
+        // The first one is the write job's label.
+        panorama.fault(RuleChangeRequestKind.PAN_SET_DESCRIPTION, 2, SimFault.errorCode("12", "refused"));
+
+        assertEquals(JobStatus.STOPPED, run(back), () -> records.reasons + " " + window());
+
+        assertEquals("REFUSED_12", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(before, panorama.candidate(DG, PanoramaSimulator.PRE));
+        assertEquals(1, count(RuleChangeRequestKind.PAN_COMMIT), "only the write job's");
+        assertEquals(Optional.empty(), panorama.configLockHolder(DG));
+    }
+
+    @Test
+    void aTakeBackRefusedAfterItsFirstChangeIsUnclearAndKeepsItsLock() {
+        ApprovedJob back = takeBack(committed());
+        panorama.fault(RuleChangeRequestKind.PAN_DELETE, 2, SimFault.errorCode("12", "refused"));
+
+        assertEquals(JobStatus.UNCLEAR, run(back), () -> records.reasons + " " + window());
+
+        assertEquals("REFUSED_12", records.reasons.get(records.reasons.size() - 1));
+        assertEquals(List.of("rule-above", "RULE-A", "RULE-B", OLD, "rule-below"), runningNames(), "nothing is committed");
+        assertEquals(1, count(RuleChangeRequestKind.PAN_COMMIT));
+        assertEquals(Optional.of(ACCOUNT), panorama.configLockHolder(DG));
+        assertEquals(RuleStatus.PROVEN, records.item("job-1", 5).state(), "nothing counts as taken back");
+    }
+
+    @Test
+    void aLostAnswerOfADeleteIsSettledByOneReadAndTheTakeBackGoesOn() {
+        ApprovedJob back = takeBack(committed());
+        panorama.fault(RuleChangeRequestKind.PAN_DELETE, 1, SimFault.lostAfter());
+
+        assertEquals(JobStatus.DONE, run(back), () -> records.reasons + " " + window());
+
+        assertEquals(2, count(RuleChangeRequestKind.PAN_DELETE), "never sent again");
+        assertEquals(List.of("rule-above", OLD, "rule-below"), runningNames());
     }
 
     @Test
@@ -557,6 +709,35 @@ class PanWriteRunTest {
         return job("job-1", false, order);
     }
 
+    /** A write job that ran for real and committed. */
+    private ApprovedJob committed() {
+        ApprovedJob job = rehearsedRealJob();
+        assertEquals(JobStatus.DONE, runSwitchedOn(job), () -> records.reasons + " " + window());
+        return job;
+    }
+
+    private ApprovedJob takeBack(ApprovedJob written) {
+        return takeBack(written, "job-2");
+    }
+
+    /** The take back as the service makes it from the proven items of the write job. */
+    private ApprovedJob takeBack(ApprovedJob written, String id) {
+        WriteOrder order = written.write().orElseThrow();
+        List<RuleChangeDigest.CreatedRule> rules = order.items().stream().filter(item -> "RULE".equals(item.kind()))
+                .map(item -> new RuleChangeDigest.CreatedRule(records.item(written.jobId(), item.seq()).managerUid(),
+                        item.name())).toList();
+        var back = new RuleChangeDigest.TakeBack("manager-1", DG, written.jobId(), "d".repeat(64), anchorUid, LABEL, rules);
+        return new ApprovedJob(id, Action.TAKE_BACK, RuleChangeVendor.PALO_ALTO, "manager-1", "credential-1",
+                written.settings(), Optional.of(written.jobId()), List.of(new ApprovedBatch(1, DG, List.of())),
+                Optional.empty(), Optional.of(new ApprovedJobs.TakeBackOrder("Pre rules", OLD,
+                        lines(RuleChangeRequestLines.panTakeBack(true)), back, order.items())));
+    }
+
+    private static List<RuleChangeRequestLine> lines(List<String> gateIds) {
+        return gateIds.stream().map(gateId -> RuleChangeRequestLine
+                .valueOf(gateId.substring("rule_change_".length()).toUpperCase(Locale.ROOT))).toList();
+    }
+
     private JobStatus runSwitchedOn(ApprovedJob job) {
         records.approve("engine-on", job);
         leases.state = JobState.CLAIMED;
@@ -634,11 +815,8 @@ class PanWriteRunTest {
     }
 
     private ApprovedJob job(String id, boolean rehearsal, Order order, Duration wait) {
-        List<RuleChangeRequestLine> lines = RuleChangeRequestLines
-                .panWrite(List.of("A1", "A2", "A3", "A4", "A6"), rehearsal).stream()
-                .map(gateId -> RuleChangeRequestLine
-                        .valueOf(gateId.substring("rule_change_".length()).toUpperCase(Locale.ROOT)))
-                .toList();
+        List<RuleChangeRequestLine> lines = lines(
+                RuleChangeRequestLines.panWrite(List.of("A1", "A2", "A3", "A4", "A6"), rehearsal));
         return new ApprovedJob(id, Action.WRITE, RuleChangeVendor.PALO_ALTO, "manager-1", "credential-1",
                 new Settings(Optional.empty(), false, wait, 5), Optional.empty(),
                 List.of(new ApprovedBatch(1, DG, List.of())),

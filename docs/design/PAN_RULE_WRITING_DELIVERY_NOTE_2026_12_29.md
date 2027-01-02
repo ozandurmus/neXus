@@ -44,6 +44,7 @@ configuration); its form is UNKNOWN and it needs its own approval.
 - The service checks a rehearsal of a real run with the Check Point fact list (`RehearsalProof.open`, for example
   `T8 SESSIONS_UNDERSTOOD`), which a Panorama rehearsal never records. A Palo Alto real run would be refused with
   `REHEARSAL_FACT_OPEN` once switched on.
+  Settled: each vendor has its own list (`PanRehearsalFacts`), and the real run is on since 2027-01-01.
 - V2 (validate) may fail or warn because of another administrator's uncommitted work: `UNKNOWN` (T10). A warning or failure
   still takes everything back (decision d).
 - An object a rule names that differs between candidate and running is still read as unknown by the containment proof, and

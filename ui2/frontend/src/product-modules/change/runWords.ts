@@ -49,7 +49,7 @@ const NOTE_WORDS: Readonly<Record<string, string>> = {
   PUBLISHED_STATE_NOT_PROVEN: "published, but not proven by reading back",
   // A take back and the write job it takes from; no other job records these.
   REMOVED: "removed", OLD_COMMENT_BACK: "the old comment is back", STAYS: "it stays on the manager",
-  ALREADY_GONE: "it was already gone", NAME_CHANGED: "its name changed since the write",
+  ALREADY_GONE: "it was already gone", REMOVED_NOT_COMMITTED: "it is removed in the candidate configuration, not committed, and still runs", NAME_CHANGED: "its name changed since the write",
   COMMENT_CHANGED: "the comment changed since the write", DISABLED: "it was disabled since the write",
   CONTENT_CHANGED: "it changed since the write", OLD_RULE_GONE: "the narrowed rule is gone",
   REMOVED_BY_TAKE_BACK: "removed by a take back",

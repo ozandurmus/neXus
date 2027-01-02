@@ -52,7 +52,8 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.WriteRecords;
  * The Panorama batch of {@code RULE_CHANGE_JOBS_CONTRACT} 6.1, and its part of 6.3. A changing request is sent once; an
  * unclear answer is settled by a read. Before the first write a stop removes our lock again; after it the lock stays.
  *
- * <p>The job that writes new rules is another run ({@link PanWriteRun}); it takes the lock and leaves it as this one does.</p>
+ * <p>The job that writes new rules and the take back of a committed one are other runs ({@link PanWriteRun},
+ * {@link PanTakeBackRun}); they take the lock and leave it as this one does.</p>
  *
  * <p>A listed lock is ours by its holder and the job's text; its place is compared only when it can be read (contract 6.1,
  * amendment of 2026-12-29 about the lock).</p>
@@ -109,21 +110,25 @@ public final class PanRunDriver implements VendorDriver {
 
     @Override
     public VendorRun open(RunFrame frame) {
-        if (frame.job().action() != ApprovedJobs.Action.WRITE) {
+        boolean takeBack = frame.job().action() == ApprovedJobs.Action.TAKE_BACK;
+        if (frame.job().action() != ApprovedJobs.Action.WRITE && !takeBack) {
             return new Run(frame);
         }
         if (records == null) {
             throw new IllegalStateException("this driver has no records for a job that writes new rules");
         }
+        if (takeBack) {
+            return new PanTakeBackRun(new Run(frame), frame, records);
+        }
         return new PanWriteRun(new Run(frame), frame, records, realRunSwitchedOn);
     }
 
-    private enum Commit {
+    enum Commit {
         SUCCEEDED, FAILED, QUEUED, UNKNOWN
     }
 
     /** A lock that stands in the way of the job: a commit lock or a configuration lock, and its holder. */
-    private record Standing(boolean commit, String holder) {
+    record Standing(boolean commit, String holder) {
     }
 
     final class Run implements VendorRun {
@@ -150,7 +155,7 @@ public final class PanRunDriver implements VendorDriver {
             this.lockText = "Overwatch rule change job " + jobId;
         }
 
-        /** The client of the sign-in, for {@link PanWriteRun}. */
+        /** The client of the sign-in, for the runs of a job with an order. */
         PanRuleChangeClient client() {
             return client;
         }
@@ -493,7 +498,7 @@ public final class PanRunDriver implements VendorDriver {
          * ({@code PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP}). A lock on the device group or on shared
          * is waited for.
          */
-        private void checkBeforeLock(String group) {
+        void checkBeforeLock(String group) {
             Reply<Boolean> pending = frame.read("ask for pending changes", "",
                     () -> reply(client.pendingChanges(session)));
             if (pending instanceof Reply.NotSent<Boolean> notSent) {
@@ -523,7 +528,7 @@ public final class PanRunDriver implements VendorDriver {
          *
          * @param look one look at the manager; empty when nothing stands in the way
          */
-        private void waitWhileBlocked(Supplier<List<Standing>> look) {
+        void waitWhileBlocked(Supplier<List<Standing>> look) {
             List<Standing> standing = look.get();
             if (standing.isEmpty()) {
                 return;
@@ -651,7 +656,7 @@ public final class PanRunDriver implements VendorDriver {
             });
         }
 
-        private List<Standing> otherCommitLocks(String group) {
+        List<Standing> otherCommitLocks(String group) {
             return standing(locks(group, true), true,
                     lock -> covers(lock, group) && !lock.holder().equals(session.account()));
         }
@@ -987,7 +992,7 @@ public final class PanRunDriver implements VendorDriver {
         }
 
         /** A commit that was sent is followed to its end, whatever the switches say meanwhile. */
-        private Commit follow(String group, PanJobId commit) {
+        Commit follow(String group, PanJobId commit) {
             long deadline = System.nanoTime() + job.settings().commitWait().toNanos();
             String before = frame.jobReason();
             boolean queued = false;
@@ -1259,7 +1264,7 @@ public final class PanRunDriver implements VendorDriver {
 
         // ---- small things ---------------------------------------------------------------------------------------
 
-        private Map<PanRulebase.Position, List<PanRule>> readAll(String group, PanRuleChangeClient.View view) {
+        Map<PanRulebase.Position, List<PanRule>> readAll(String group, PanRuleChangeClient.View view) {
             Map<PanRulebase.Position, List<PanRule>> all = new LinkedHashMap<>();
             for (PanRulebase.Position position : PanRulebase.Position.values()) {
                 PanRulebase rulebase = new PanRulebase(group, position);
@@ -1329,11 +1334,11 @@ public final class PanRunDriver implements VendorDriver {
         return path.find() ? Optional.of(path.group(1) != null ? path.group(1) : path.group(2)) : Optional.empty();
     }
 
-    private static String word(PanRulebase.Position position) {
+    static String word(PanRulebase.Position position) {
         return position == PanRulebase.Position.PRE ? "pre" : "post";
     }
 
-    private static PanRulebase.Position position(String rulebase) {
+    static PanRulebase.Position position(String rulebase) {
         return "post".equals(rulebase) ? PanRulebase.Position.POST : PanRulebase.Position.PRE;
     }
 

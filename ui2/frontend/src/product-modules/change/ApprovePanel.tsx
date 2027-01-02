@@ -83,12 +83,15 @@ function mergeTakeBackLines(merge: RuleJobMerge, managers: string, targets: stri
 
 /** What the take back of a write job will do: what is still as written goes, all or nothing, one publish. */
 function takeBackPlan(view: RuleJobView, count: number, managers: string, targets: string): string[] {
+  const paloAlto = isPaloAlto(view);
   return [
     `Overwatch signs in to ${managers} with the account you choose and checks locks and pending changes of ${targets}.`,
     `It reads the ${plural(count, "rule")} again and removes what is still as written`
       + `${view.takeBack?.comment ? ", after putting the old comment back" : ""}. What changed is left and named.`,
-    "It publishes once and reads the result back to prove it. Nothing is installed on a firewall.",
-    "One refused or warned change discards all of them.",
+    paloAlto ? "It commits once and reads the result back to prove it. Nothing is pushed to a firewall."
+      : "It publishes once and reads the result back to prove it. Nothing is installed on a firewall.",
+    paloAlto ? "A refused change stops the job before its commit. After a first change the lock then stays until a person has looked at the device group."
+      : "One refused or warned change discards all of them.",
     "It starts at once.",
   ];
 }

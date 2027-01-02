@@ -175,7 +175,8 @@ describe("Write these rules", { timeout: 20_000 }, () => {
     expect(whyNotWritable({ ...proven(), writing: { available: false, reason: "NOT_PERMITTED" } }).join(" ")).toContain("Your role may not make a rule change job.");
     expect(whyNotWritable({ ...proven(), writing: undefined }).join(" ")).toContain("did not say");
     expect(whyNotWritable({ ...proven(), vendor: "FGT" })).toEqual(["Writing rules is prepared for Check Point only."]);
-    expect(whyNotWritable({ ...proven(), vendor: "PAN" })).toEqual(["Writing to Palo Alto is not switched on yet."]);
+    expect(whyNotWritable({ ...proven(), vendor: "PAN", writing: { available: true, rehearsal: true } })).toEqual([]);
+    expect(whyNotWritable({ ...proven(), vendor: "PAN", writing: { available: false, reason: "NOT_PERMITTED", rehearsal: false } }).join(" ")).toContain("Your role may not make a rule change job.");
     const refused = proven();
     refused.plan.refusals.push({ code: "NAME_TAKEN", text: "The name is taken." });
     expect(whyNotWritable(refused)).toEqual(["The plan has a refusal; see Look first."]);
@@ -240,11 +241,11 @@ describe("Write these rules", { timeout: 20_000 }, () => {
 
   it("shows a Palo Alto plan with one sentence in place of the write button", async () => {
     const plan = { ...proven(), vendor: "PAN", layer: "Pre rules", policy: { id: "p1", name: "DG-ALPHA" },
-      writing: { available: false, reason: "PAN_NOT_SWITCHED_ON" } };
+      writing: { available: false, reason: "NOT_PERMITTED", rehearsal: false } };
     const sent = mount("PAN", { ...plan, plan: { ...plan.plan, objectsCollectedAt: "2026-10-09T11:00:00Z" } });
     await analyse();
     const dialog = await open();
-    expect(dialog.textContent).toContain("Writing to Palo Alto is not switched on yet.");
+    expect(dialog.textContent).toContain("Writing to Palo Alto starts with a rehearsal.");
     await show(dialog);
     await table(dialog);
     expect(sent[1].url).toContain("/write-preview");
@@ -253,19 +254,21 @@ describe("Write these rules", { timeout: 20_000 }, () => {
     expect(dialog.textContent).toContain("Zones, user, application, category, profile, log setting, tags, group tag and target are copied from rule 470");
     expect(dialog.textContent).toContain("committed on Panorama, not pushed");
     expect(dialog.textContent).not.toContain("published, not installed");
-    expect(within(dialog).getByText("Writing to Palo Alto is not switched on yet.")).toBeTruthy();
+    expect(dialog.textContent).toContain("Your role may not make a rule change job.");
+    expect(dialog.textContent).not.toContain("not switched on");
+    expect(within(dialog).queryByRole("button", { name: "Make rehearsal job" })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: /^Write \d+ rules?$/ })).toBeNull();
   });
 
   it("makes only a rehearsal job for Palo Alto when the server says this person may", async () => {
     const plan = { ...proven(), vendor: "PAN", layer: "Pre rules", policy: { id: "p1", name: "DG-ALPHA" },
-      writing: { available: false, reason: "PAN_NOT_SWITCHED_ON", rehearsal: true } };
+      writing: { available: true, rehearsal: true } };
     const sent = mount("PAN", plan);
     await analyse();
     const dialog = await open();
     await show(dialog);
     await table(dialog);
-    expect(dialog.textContent).toContain("Writing to Palo Alto is not switched on yet.");
+    expect(dialog.textContent).toContain("its page offers the real run, which is committed on Panorama, not pushed");
     expect(dialog.textContent).toContain("commits nothing");
     expect(within(dialog).queryByRole("button", { name: /^Write \d+ rules?$/ })).toBeNull();
     const rehearse = within(dialog).getByRole("button", { name: "Make rehearsal job" }) as HTMLButtonElement;
@@ -277,7 +280,7 @@ describe("Write these rules", { timeout: 20_000 }, () => {
   });
 
   it("keeps the rehearsal button off while a rule of the plan is not proven", async () => {
-    const plan = { ...preview(), vendor: "PAN", writing: { available: false, reason: "PAN_NOT_SWITCHED_ON", rehearsal: true } };
+    const plan = { ...preview(), vendor: "PAN", writing: { available: true, rehearsal: true } };
     mount("PAN", plan);
     await analyse();
     const dialog = await open();

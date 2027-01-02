@@ -40,9 +40,13 @@ final class RuleChangeTakeBack {
     private RuleChangeTakeBack() {
     }
 
-    /** A rule or an object this write job itself created, or an old rule it disabled: proven, with its UID on the manager. */
+    /**
+     * A rule or an object this write job itself created, or an old rule it disabled: proven, with its UID on the manager.
+     * An object of Panorama has a name and no UID.
+     */
     static boolean created(RuleChangeRunRepository.WriteItem item) {
-        return !"LABEL".equals(item.kind()) && "PROVEN".equals(item.state()) && item.managerUid() != null
+        return !"LABEL".equals(item.kind()) && "PROVEN".equals(item.state())
+                && (item.managerUid() != null || "OBJECT".equals(item.kind()))
                 && !"ALREADY_THERE".equals(item.note());
     }
 
@@ -71,7 +75,8 @@ final class RuleChangeTakeBack {
         var takeBack = new RuleChangeDigest.TakeBack(part.managerId(), part.target(), old.jobId(), old.digest(),
                 header.anchorUid(), label ? written : null,
                 rules.stream().map(item -> new RuleChangeDigest.CreatedRule(item.managerUid(), item.name())).toList());
-        List<String> lines = RuleChangeRequestLines.takeBack(label);
+        List<String> lines = "PAN".equals(part.vendor()) ? RuleChangeRequestLines.panTakeBack(label)
+                : RuleChangeRequestLines.takeBack(label);
 
         List<RuleChangeJobRepository.WriteItem> own = new ArrayList<>();
         Map<Integer, String> uids = new LinkedHashMap<>();

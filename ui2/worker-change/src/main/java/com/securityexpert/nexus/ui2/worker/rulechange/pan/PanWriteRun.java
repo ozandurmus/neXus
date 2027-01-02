@@ -51,8 +51,9 @@ import com.securityexpert.nexus.ui2.worker.rulechange.run.WriteRecords;
  * sections 3 to 5): one order, one device group. A rehearsal locks the group, creates the objects and rules and writes the
  * label, reads everything back and compares it, asks the manager to validate, takes everything back, proves that and
  * releases the lock; it never commits. A validation that ends OK with warning lines waits, inside the run and with the lock
- * standing, for a person to go on or to stop ({@code PO_DECISION_RECORD_2026_12_30_PAN_VALIDATION_WARNING_ASKS}). The real run is the same up to the take back and then commits once; it is built and
- * {@linkplain PanRuleWriting switched off}.
+ * standing, for a person to go on or to stop ({@code PO_DECISION_RECORD_2026_12_30_PAN_VALIDATION_WARNING_ASKS}). The real run is the same up to the
+ * take back, asks again on a warning, and then commits once and proves the running configuration; it never pushes
+ * ({@code PO_DECISION_RECORD_2027_01_01_PAN_REAL_RUN_ON}). Its take back after the commit is {@link PanTakeBackRun}.
  *
  * <p>Uncommitted work on the manager stops nothing and is never reverted
  * ({@code PO_DECISION_RECORD_2026_12_29_PAN_PENDING_WORK_DOES_NOT_STOP}): taking back removes only what the job wrote, and
@@ -1057,7 +1058,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         }
     }
 
-    // ---- section 5.3: the real run, switched off ----------------------------------------------------------------
+    // ---- section 5.3: the commit of the real run ----------------------------------------------------------------
 
     private void commit(ApprovedBatch batch, Before before) {
         String group = before.group();
@@ -1103,9 +1104,15 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         status(BatchStatus.PROVING_RUNNING);
         try {
             shared.signInAgain();
-            if (!runs(before, candidate, rulebases(group, PanRuleChangeClient.View.RUNNING, true),
+            Map<PanRulebase.Position, List<PanRule>> running = rulebases(group, PanRuleChangeClient.View.RUNNING, true);
+            if (!runs(before, candidate, running,
                     groupObjects(group, PanRuleChangeClient.View.RUNNING, true))) {
                 throw notProven("RUNNING_DIFFERS");
+            }
+            // The take back finds a rule by the UUID it runs with.
+            for (RuleChangeDigest.NewRule rule : order.rules()) {
+                PanRuleState.find(running.get(before.rulebase().position()), rule.name()).ifPresent(found -> records
+                        .setItem(jobId, seq("RULE", rule.name()), RuleStatus.PROVEN, "", found.uuid()));
             }
             written(RuleStatus.PROVEN, "");
             shared.releaseOwnLock(batch);
@@ -1172,7 +1179,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         return proven;
     }
 
-    private static List<RuleCopies.Seen> labelled(List<RuleCopies.Seen> view, List<RuleCopies.Seen> wanted,
+    static List<RuleCopies.Seen> labelled(List<RuleCopies.Seen> view, List<RuleCopies.Seen> wanted,
             String anchor) {
         Optional<RuleCopies.Seen> now = wanted.stream().filter(rule -> rule.name().equals(anchor)).findFirst();
         return view.stream().map(rule -> rule.name().equals(anchor) ? now.orElse(rule) : rule).toList();
@@ -1495,7 +1502,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
         return PanXml.children(entry).stream().map(PanXml::canonical).sorted().toList();
     }
 
-    private static boolean sameEntry(PanRule rule, String content) {
+    static boolean sameEntry(PanRule rule, String content) {
         return fields(PanXml.parse(rule.xml())).equals(fields(PanXml.parse("<entry>" + content + "</entry>")));
     }
 
@@ -1507,7 +1514,7 @@ final class PanWriteRun implements VendorDriver.VendorRun {
                 .filter(name -> !sent.contains(name)).toList();
     }
 
-    private static List<String> withoutDescription(PanRule rule) {
+    static List<String> withoutDescription(PanRule rule) {
         return PanXml.children(PanXml.parse(rule.xml())).stream()
                 .filter(field -> !"description".equals(field.getTagName())).map(PanXml::canonical).toList();
     }

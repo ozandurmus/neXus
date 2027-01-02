@@ -155,7 +155,7 @@ describe("Show the merged rule", { timeout: 20_000 }, () => {
       ["NOT_PERMITTED", "Your role may not make a rule change job."],
       ["VENDOR_SWITCH_OFF", "The switch for Check Point is off."],
       ["TARGET_NOT_PERMITTED", "Writing to this domain is not permitted."],
-      ["NOT_CHECK_POINT", "Writing to Palo Alto is not switched on yet."],
+      ["NOT_CHECK_POINT", "Writing a merge is prepared for Check Point only."],
       ["GLOBAL_DOMAIN", "Rules of the Global domain are not written."],
       ["MERGE_WRITING_OFF", "Writing a merge is not available here."],
     ]) {
